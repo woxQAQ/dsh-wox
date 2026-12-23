@@ -566,6 +566,7 @@ function buildReplayTranscript(history: readonly RequestMessage[]): string {
 export async function buildPromptBlocks(input: {
   history: readonly RequestMessage[]
   messages: readonly RequestMessage[]
+  deferredToolNames?: ReadonlyMap<string, string> | undefined
   toolDelta?: string
   imageResolver?: ImageResolver | undefined
   allowImages: boolean
@@ -584,6 +585,43 @@ export async function buildPromptBlocks(input: {
   }
 
   for (const msg of input.messages) {
+    if (msg.role === 'tool') {
+      const textParts: string[] = []
+      const imageBlocks: AcpPromptBlock[] = []
+      for (const block of msg.content) {
+        if (block.type === 'text' && block.text.length > 0) {
+          textParts.push(block.text)
+        } else if (block.type === 'image') {
+          if (input.allowImages && !block.offloaded && input.imageResolver !== undefined) {
+            const resolved = await input.imageResolver(block)
+            if (resolved !== undefined) {
+              imageBlocks.push({ type: 'image', data: resolved.data, mimeType: resolved.mimeType })
+              continue
+            }
+          }
+          imageBlocks.push({ type: 'text', text: '[image attachment]' })
+        }
+      }
+      const toolName = input.deferredToolNames?.get(msg.toolCallId)
+      const label = toolName !== undefined ? `${AGENT_TOOL_PREFIX}${toolName}` : 'harness tool'
+      const status = msg.isError === true ? 'error' : 'ok'
+      const body = boundToolOutput(textParts.join('\n'))
+      blocks.push({
+        type: 'text',
+        text: [
+          '[DeepSeek Harness deferred tool result]',
+          `Tool: ${label} (id=${msg.toolCallId}, status=${status})`,
+          'The earlier MCP HTTP wait ended before DeepSeek Harness finished executing this tool. Here is the completed result:',
+          `<tool_result name="${toolName ?? 'unknown'}" id="${msg.toolCallId}">`,
+          body,
+          '</tool_result>',
+          'Continue the task using this tool result.',
+        ].join('\n'),
+      })
+      blocks.push(...imageBlocks)
+      continue
+    }
+
     for (const block of msg.content) {
       if (block.type === 'text' && block.text.length > 0) {
         blocks.push({ type: 'text', text: block.text })
@@ -602,6 +640,8 @@ export async function buildPromptBlocks(input: {
 
   if (blocks.length === 0) {
     blocks.push({ type: 'text', text: 'Continue the task from the latest context above.' })
+  } else if (input.messages.length === 0 && input.history.at(-1)?.role === 'tool') {
+    blocks.push({ type: 'text', text: 'Continue the task using the latest tool result above.' })
   }
   return blocks
 }

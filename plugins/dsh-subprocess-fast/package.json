@@ -1,0 +1,50 @@
+{
+  "name": "dsh-subprocess-fast",
+  "version": "0.1.0",
+  "description": "Drop-in optimized LocalSubprocessRuntime bundle for DeepSeek Harness (dsh) that eliminates synchronous systemctl kill stalls, repeated /proc/net/unix reads, and redundant process.env scrubs on Linux.",
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "dsh-bundle",
+    "subprocess",
+    "performance"
+  ],
+  "license": "MIT",
+  "type": "module",
+  "main": "lib/index.js",
+  "exports": {
+    ".": "./lib/index.js",
+    "./locale/*.json": "./locale/*.json",
+    "./package.json": "./package.json"
+  },
+  "engines": {
+    "node": ">=22.19",
+    "dsh": ">=0.3.0-rc.4 <0.4.0-0"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "files": [
+    "lib",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "bun scripts/build.ts",
+    "typecheck": "bun scripts/build.ts --check",
+    "test": "bun scripts/test.ts"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "*",
+    "@deepseek-ai/dsh-lazy-require": "*",
+    "@deepseek-ai/dsh-subprocess": "*",
+    "@deepseek-ai/dsh-subprocess-local": "*",
+    "@deepseek-ai/dsh-timeout": "*",
+    "@deepseek-ai/dsh-win32-process": "*",
+    "koffi": "*",
+    "node-pty": "*"
+  }
+}

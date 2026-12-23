@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "插件管理器（性能优化版）",
+    "description": "兼容原版契约的异步缓存插件管理器，消除 listBundles() 导致的 Host 主线程同步卡顿。"
+  }
+}

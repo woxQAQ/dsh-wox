@@ -1,0 +1,10 @@
+# Replace stock plugin-manager with the async, cached implementation.
+# Removing or disabling this bundle restores stock @deepseek-ai/dsh-plugin-manager.
+- id: plugin-manager
+  disabled: true
+
+- insert:
+    - id: plugin-manager-fast
+      name: dsh-plugin-manager-fast
+      disabled: !!js "!ctx.get('profileContext')"
+      config: {}

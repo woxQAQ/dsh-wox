@@ -38,6 +38,13 @@ export interface Config {
   parkSettleMs: number
   /** SSE keepalive interval (ms) while a DSH tool call is parked. */
   keepAliveMs: number
+  /**
+   * Maximum time (ms) an ACP turn stays parked inside an open MCP HTTP
+   * `tools/call` before proactively detaching and awaiting DSH's tool result
+   * out-of-band. Set below `agy`'s 3-minute MCP client timeout (`0` disables
+   * proactive detach and relies solely on disconnect detection).
+   */
+  mcpParkTimeoutMs: number
   /** Start the ACP front process and probe the model catalog on plugin load. */
   warmup: boolean
   /** Emit `agy/step-*` and `todo/write` session events so native `agy` steps render directly in the conversation panel. */
@@ -63,6 +70,7 @@ export const Config: z<Config> = z.object({
   auxiliarySessionTtlMs: z.number().step(1).min(5_000).default(60_000),
   parkSettleMs: z.number().step(1).min(0).max(5_000).default(250),
   keepAliveMs: z.number().step(1).min(1_000).default(15_000),
+  mcpParkTimeoutMs: z.number().step(1).min(0).default(150_000),
   warmup: z.boolean().default(true),
   mirrorNativeTools: maybeVolatile(z.boolean().default(true)),
   traceNativeTools: maybeVolatile(z.boolean().default(true)),

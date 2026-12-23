@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "子进程运行时（性能优化版）",
+    "description": "兼容原版契约的本地子进程运行时，消除 Linux 下的同步 systemctl kill 阻塞、重复 /proc/net/unix 读取与高频环境变量扫描。"
+  }
+}

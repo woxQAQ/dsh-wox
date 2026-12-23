@@ -58,6 +58,12 @@
           dsh-file-icons = pkgs.callPackage ./nix/packages/dsh-file-icons.nix {
             inherit dsh;
           };
+          dsh-plugin-manager-fast = pkgs.callPackage ./nix/packages/dsh-plugin-manager-fast.nix {
+            inherit dsh;
+          };
+          dsh-subprocess-fast = pkgs.callPackage ./nix/packages/dsh-subprocess-fast.nix {
+            inherit dsh;
+          };
           dsh-shell-viewer = pkgs.callPackage ./nix/packages/dsh-shell-viewer.nix { };
           dsh-shell = pkgs.callPackage ./nix/packages/dsh-shell.nix {
             inherit dsh dsh-shell-viewer;
@@ -76,6 +82,8 @@
             dsh-sidebar-enhance
             dsh-mermaid
             dsh-file-icons
+            dsh-plugin-manager-fast
+            dsh-subprocess-fast
             ;
           default = dsh-shell;
         }
@@ -181,6 +189,32 @@
               ./plugins/dsh-file-icons/scripts
               ./plugins/dsh-file-icons/src
               ./plugins/dsh-file-icons/tests
+            ];
+          };
+          pluginManagerFastSrc = pkgs.lib.fileset.toSource {
+            root = ./plugins/dsh-plugin-manager-fast;
+            fileset = pkgs.lib.fileset.unions [
+              ./plugins/dsh-plugin-manager-fast/package.json
+              ./plugins/dsh-plugin-manager-fast/cordis.patch.yml
+              ./plugins/dsh-plugin-manager-fast/tsconfig.json
+              ./plugins/dsh-plugin-manager-fast/README.md
+              ./plugins/dsh-plugin-manager-fast/locale
+              ./plugins/dsh-plugin-manager-fast/scripts
+              ./plugins/dsh-plugin-manager-fast/src
+              ./plugins/dsh-plugin-manager-fast/tests
+            ];
+          };
+          subprocessFastSrc = pkgs.lib.fileset.toSource {
+            root = ./plugins/dsh-subprocess-fast;
+            fileset = pkgs.lib.fileset.unions [
+              ./plugins/dsh-subprocess-fast/package.json
+              ./plugins/dsh-subprocess-fast/cordis.patch.yml
+              ./plugins/dsh-subprocess-fast/tsconfig.json
+              ./plugins/dsh-subprocess-fast/README.md
+              ./plugins/dsh-subprocess-fast/locale
+              ./plugins/dsh-subprocess-fast/scripts
+              ./plugins/dsh-subprocess-fast/src
+              ./plugins/dsh-subprocess-fast/tests
             ];
           };
         in
@@ -299,6 +333,60 @@
             dsh plugin --profile web add "file:${self.packages.${system}.dsh-file-icons}"
             dumped="$(dsh --profile web --dump-config)"
             echo "$dumped" | grep -Fq "name: dsh-file-icons"
+            touch "$out"
+          '';
+
+          plugin-manager-fast-test = pkgs.runCommand "dsh-plugin-manager-fast-test" {
+            nativeBuildInputs = [
+              pkgs.bun
+              pkgs.typescript
+              dsh
+              pkgs.pnpm
+              pkgs.nodejs
+            ];
+          } ''
+            export HOME="$(mktemp -d)"
+            export DSH_HOME="$HOME/.dsh"
+            export DSH_NODE_MODULES="${dsh}/lib/node_modules/@deepseek-ai/dsh/node_modules"
+            cp -r "${pluginManagerFastSrc}" ./plugin
+            chmod -R u+w ./plugin
+            cd ./plugin
+            bun scripts/build.ts --check
+            bun scripts/build.ts
+            bun scripts/test.ts
+
+            # Verify real dsh profile composition disables stock plugin-manager and mounts dsh-plugin-manager-fast.
+            dsh plugin --profile web add "file:${self.packages.${system}.dsh-plugin-manager-fast}"
+            dumped="$(dsh --profile web --dump-config)"
+            echo "$dumped" | grep -Fq "name: dsh-plugin-manager-fast"
+            echo "$dumped" | grep -A3 "id: plugin-manager$" | grep -Fq "disabled: true"
+            touch "$out"
+          '';
+
+          subprocess-fast-test = pkgs.runCommand "dsh-subprocess-fast-test" {
+            nativeBuildInputs = [
+              pkgs.bun
+              pkgs.typescript
+              dsh
+              pkgs.pnpm
+              pkgs.nodejs
+            ];
+          } ''
+            export HOME="$(mktemp -d)"
+            export DSH_HOME="$HOME/.dsh"
+            export DSH_NODE_MODULES="${dsh}/lib/node_modules/@deepseek-ai/dsh/node_modules"
+            cp -r "${subprocessFastSrc}" ./plugin
+            chmod -R u+w ./plugin
+            cd ./plugin
+            bun scripts/build.ts --check
+            bun scripts/build.ts
+            bun scripts/test.ts
+
+            # Verify real dsh profile composition disables stock subprocess and mounts dsh-subprocess-fast.
+            dsh plugin --profile web add "file:${self.packages.${system}.dsh-subprocess-fast}"
+            dumped="$(dsh --profile web --dump-config)"
+            echo "$dumped" | grep -Fq "name: dsh-subprocess-fast"
+            echo "$dumped" | grep -A3 "id: subprocess$" | grep -Fq "disabled: true"
             touch "$out"
           '';
 

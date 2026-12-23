@@ -1135,4 +1135,239 @@ describe('dsh-llm-agy-acp end-to-end behavior', () => {
     const reply = nextChunks.find(c => c.type === 'block-end' && c.block.type === 'text')
     expect(reply?.type === 'block-end' && reply.block.type === 'text' ? reply.block.text : '').toBe('fresh reply')
   })
+
+  it('recovers when agy times out and drops a parked MCP call before the user answers, discarding stale fallback text and delivering the answer on the live session', async () => {
+    let promptCount = 0
+    let mcpAbortController: AbortController | undefined
+
+    const fake = createFakeAgyServer(async (session, prompt, signal) => {
+      promptCount += 1
+      const promptText = prompt.map(b => (b as { text?: string }).text ?? '').join('\n')
+      if (promptCount === 1) {
+        await session.callMcp('initialize', { protocolVersion: '2025-06-18' })
+        session.emitUpdate({ sessionUpdate: 'tool_call', toolCallId: 'mcp-ask', name: 'mcp_dsh_ask_user_question', kind: 'other' })
+        await session.requestPermission({ toolCallId: 'mcp-ask', name: 'mcp_dsh_ask_user_question', kind: 'other' })
+        mcpAbortController = new AbortController()
+        try {
+          await session.callMcp(
+            'tools/call',
+            { name: 'ask_user_question', arguments: { questions: [{ id: 'scope', question: 'Which scope?' }] } },
+            undefined,
+            mcpAbortController.signal,
+          )
+        } catch {
+          // Simulate `agy`'s 3m0s MCP client timeout: immediately emit stale fallback text before/despite cancel.
+          session.emitUpdate({
+            sessionUpdate: 'agent_message_chunk',
+            content: { type: 'text', text: 'STALE_TIMEOUT_FALLBACK: 刚才交互提问超时了' },
+          })
+          return { stopReason: signal.aborted ? 'cancelled' : 'end_turn' }
+        }
+        return { stopReason: 'end_turn' }
+      }
+
+      // Prompt 2: must receive the user's deferred answer on the SAME live ACP session.
+      session.emitUpdate({
+        sessionUpdate: 'agent_message_chunk',
+        content: { type: 'text', text: `Proceeding with user choice: ${promptText}` },
+      })
+      return { stopReason: 'end_turn' }
+    })
+
+    // Disable proactive timer (`mcpParkTimeoutMs: 0`) to exercise pure reactive disconnect + premature done handling.
+    const { adapter } = makeHarness(fake, { mcpParkTimeoutMs: 0 })
+    const tools: ToolSchema[] = [
+      { name: 'ask_user_question', description: 'Ask user', parameters: { type: 'object', properties: { questions: { type: 'array' } } } },
+    ]
+    const sessionId = 'ask-timeout-reactive' as GenerateOptions['sessionId']
+    const user1 = createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'optimize dsh' }] })
+
+    const step1 = await collectStream(adapter.stream({
+      provider: 'agy',
+      model: 'gemini-4-neon',
+      sessionId,
+      tools,
+      messages: [user1],
+    }))
+    const askCall = step1.find((c): c is Extract<StreamChunk, { type: 'block-end' }> => c.type === 'block-end' && c.block.type === 'tool-call')
+    expect(askCall?.block.type === 'tool-call' ? askCall.block.name : '').toBe('ask_user_question')
+    expect(step1.at(-1)).toEqual({ type: 'finish', reason: { kind: 'tool-calls' } })
+
+    // Simulate `agy` hitting its 3m0s MCP client timeout while the user is still reading the question.
+    mcpAbortController!.abort(new Error('MCP tool call to server "dsh" timed out after 3m0s'))
+    await new Promise(resolve => setTimeout(resolve, 60))
+
+    // User finally submits their answer in DSH UI.
+    const assistantAsk = createAssistantMessage({
+      source: { provider: 'agy', model: 'gemini-4-neon' },
+      content: [askCall!.block as Extract<typeof askCall.block, { type: 'tool-call' }>],
+    })
+    const userAnswer = createToolResultMessage({
+      callId: (askCall!.block as Extract<typeof askCall.block, { type: 'tool-call' }>).id,
+      content: [{ type: 'text', text: '{"answers":{"scope":"both-bottlenecks","delivery":"bundle"}}' }],
+      isError: false,
+    })
+
+    const step2 = await collectStream(adapter.stream({
+      provider: 'agy',
+      model: 'gemini-4-neon',
+      sessionId,
+      tools,
+      messages: [user1, assistantAsk, userAnswer],
+    }))
+
+    const replyText = step2
+      .filter((c): c is Extract<StreamChunk, { type: 'block-end' }> => c.type === 'block-end' && c.block.type === 'text')
+      .map(c => (c.block.type === 'text' ? c.block.text : ''))
+      .join('')
+    expect(replyText).not.toContain('STALE_TIMEOUT_FALLBACK')
+    expect(replyText).toContain('mcp_dsh_ask_user_question')
+    expect(replyText).toContain('both-bottlenecks')
+    expect(fake.sessionsCreated.length).toBe(1)
+    expect(fake.prompts.length).toBe(2)
+    expect(fake.prompts[1]?.sessionId).toBe(fake.prompts[0]?.sessionId)
+  })
+
+  it('proactively detaches parked parallel MCP calls before agy timeout, delivers all results on the same live session, and falls back to replay if the session was closed', async () => {
+    let promptCount = 0
+    let spuriousPostTimeoutStep = false
+    let wedgeOnCancel = false
+
+    const fake = createFakeAgyServer(async (session, prompt, signal) => {
+      promptCount += 1
+      const promptText = prompt.map(b => (b as { text?: string }).text ?? '').join('\n')
+      if (promptCount === 1) {
+        await session.callMcp('initialize', { protocolVersion: '2025-06-18' })
+        session.emitUpdate({ sessionUpdate: 'tool_call', toolCallId: 'p1', name: 'mcp_dsh_todo_write', kind: 'other' })
+        session.emitUpdate({ sessionUpdate: 'tool_call', toolCallId: 'p2', name: 'mcp_dsh_ask_user_question', kind: 'other' })
+        await session.requestPermission({ toolCallId: 'p1', name: 'mcp_dsh_todo_write', kind: 'other' })
+        await session.requestPermission({ toolCallId: 'p2', name: 'mcp_dsh_ask_user_question', kind: 'other' })
+
+        const results = await Promise.allSettled([
+          session.callMcp('tools/call', { name: 'todo_write', arguments: { items: ['a'] } }, undefined, signal),
+          session.callMcp('tools/call', { name: 'ask_user_question', arguments: { q: 'confirm?' } }, undefined, signal),
+        ])
+        if (!signal.aborted && results.every(r => r.status === 'fulfilled')) {
+          spuriousPostTimeoutStep = true
+        }
+        return { stopReason: signal.aborted ? 'cancelled' : 'end_turn' }
+      }
+
+      if (!wedgeOnCancel && promptText.includes('TRIGGER_WEDGE')) {
+        await session.callMcp('initialize', { protocolVersion: '2025-06-18' })
+        session.emitUpdate({ sessionUpdate: 'tool_call', toolCallId: 'p3', name: 'mcp_dsh_ask_user_question', kind: 'other' })
+        await session.requestPermission({ toolCallId: 'p3', name: 'mcp_dsh_ask_user_question', kind: 'other' })
+        wedgeOnCancel = true
+        // Ignore `signal` to force cancelGraceMs escalation -> session/close.
+        await session.callMcp('tools/call', { name: 'ask_user_question', arguments: { q: 'stuck?' } }).catch(() => undefined)
+        return await new Promise(() => undefined)
+      }
+
+      session.emitUpdate({
+        sessionUpdate: 'agent_message_chunk',
+        content: { type: 'text', text: `OK:${promptText}` },
+      })
+      return { stopReason: 'end_turn' }
+    })
+
+    const { adapter } = makeHarness(fake, { mcpParkTimeoutMs: 70 }, { cancelGraceMs: 80 })
+    const tools: ToolSchema[] = [
+      { name: 'todo_write', description: 'Write todo', parameters: { type: 'object', properties: { items: { type: 'array' } } } },
+      { name: 'ask_user_question', description: 'Ask user', parameters: { type: 'object', properties: { q: { type: 'string' } } } },
+    ]
+    const sessionId = 'proactive-detach-1' as GenerateOptions['sessionId']
+    const user1 = createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'plan and confirm' }] })
+
+    const step1 = await collectStream(adapter.stream({
+      provider: 'agy',
+      model: 'gemini-4-neon',
+      sessionId,
+      tools,
+      messages: [user1],
+    }))
+    const callBlocks = step1
+      .filter((c): c is Extract<StreamChunk, { type: 'block-end' }> => c.type === 'block-end' && c.block.type === 'tool-call')
+      .map(c => c.block as Extract<typeof c.block, { type: 'tool-call' }>)
+    expect(callBlocks.map(b => b.name)).toEqual(['todo_write', 'ask_user_question'])
+
+    // Wait past `mcpParkTimeoutMs` so proactive detach sends `session/cancel`.
+    await new Promise(resolve => setTimeout(resolve, 130))
+    expect(fake.cancelledSessions.length).toBe(1)
+    expect(fake.closedSessions.length).toBe(0)
+    expect(spuriousPostTimeoutStep).toBe(false)
+
+    // Deliver both DSH tool results after proactive detach -> same live ACP session receives both.
+    const assistant1 = createAssistantMessage({
+      source: { provider: 'agy', model: 'gemini-4-neon' },
+      content: callBlocks,
+    })
+    const res1 = createToolResultMessage({ callId: callBlocks[0]!.id, content: [{ type: 'text', text: 'todo-saved' }], isError: false })
+    const res2 = createToolResultMessage({ callId: callBlocks[1]!.id, content: [{ type: 'text', text: 'user-approved' }], isError: false })
+
+    const step2 = await collectStream(adapter.stream({
+      provider: 'agy',
+      model: 'gemini-4-neon',
+      sessionId,
+      tools,
+      messages: [user1, assistant1, res1, res2],
+    }))
+    const step2Text = step2.find(c => c.type === 'block-end' && c.block.type === 'text')
+    const reply2 = step2Text?.type === 'block-end' && step2Text.block.type === 'text' ? step2Text.block.text : ''
+    expect(reply2).toContain('todo-saved')
+    expect(reply2).toContain('user-approved')
+    expect(fake.sessionsCreated.length).toBe(1)
+
+    // A subsequent normal user turn still reuses the exact same ACP session cleanly.
+    const assistant2 = createAssistantMessage({
+      source: { provider: 'agy', model: 'gemini-4-neon' },
+      content: [{ type: 'text', text: reply2 }],
+    })
+    const user2 = createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'next question' }] })
+    await collectStream(adapter.stream({
+      provider: 'agy',
+      model: 'gemini-4-neon',
+      sessionId,
+      tools,
+      messages: [user1, assistant1, res1, res2, assistant2, user2],
+    }))
+    expect(fake.sessionsCreated.length).toBe(1)
+    expect(fake.prompts.at(-1)?.prompt).toEqual([{ type: 'text', text: 'next question' }])
+
+    // Now verify fallback to fresh session + <dsh_history> replay if worker ignored session/cancel and got closed.
+    const session2 = 'proactive-detach-closed' as GenerateOptions['sessionId']
+    const uWedge = createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'TRIGGER_WEDGE' }] })
+    const wedgeStep = await collectStream(adapter.stream({
+      provider: 'agy',
+      model: 'gemini-4-neon',
+      sessionId: session2,
+      tools,
+      messages: [uWedge],
+    }))
+    const wedgeCall = wedgeStep.find((c): c is Extract<StreamChunk, { type: 'block-end' }> => c.type === 'block-end' && c.block.type === 'tool-call')
+    await new Promise(resolve => setTimeout(resolve, 220))
+    expect(wedgeOnCancel).toBe(true)
+    expect(fake.closedSessions.length).toBeGreaterThanOrEqual(1)
+
+    const aWedge = createAssistantMessage({
+      source: { provider: 'agy', model: 'gemini-4-neon' },
+      content: [wedgeCall!.block as Extract<typeof wedgeCall.block, { type: 'tool-call' }>],
+    })
+    const rWedge = createToolResultMessage({
+      callId: (wedgeCall!.block as Extract<typeof wedgeCall.block, { type: 'tool-call' }>).id,
+      content: [{ type: 'text', text: 'late-answer-after-close' }],
+      isError: false,
+    })
+    const recovered = await collectStream(adapter.stream({
+      provider: 'agy',
+      model: 'gemini-4-neon',
+      sessionId: session2,
+      tools,
+      messages: [uWedge, aWedge, rWedge],
+    }))
+    const recoveredText = recovered.find(c => c.type === 'block-end' && c.block.type === 'text')
+    const recoveredReply = recoveredText?.type === 'block-end' && recoveredText.block.type === 'text' ? recoveredText.block.text : ''
+    expect(recoveredReply).toContain('<dsh_history>')
+    expect(recoveredReply).toContain('late-answer-after-close')
+    expect(recoveredReply).toContain('Continue the task using the latest tool result above.')
+  })
 })

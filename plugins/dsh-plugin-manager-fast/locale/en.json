@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Plugin Manager (Fast)",
+    "description": "Async, cached drop-in replacement for DSH Plugin Manager that eliminates synchronous listBundles() event-loop stalls."
+  }
+}

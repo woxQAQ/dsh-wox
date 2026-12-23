@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Subprocess Runtime (Fast)",
+    "description": "Drop-in LocalSubprocessRuntime replacement eliminating synchronous systemctl kill stalls, repeated /proc/net/unix reads, and redundant process.env scrubs on Linux."
+  }
+}

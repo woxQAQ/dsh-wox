@@ -97,6 +97,8 @@ export interface ParkedCall {
   readonly name: string
   readonly argumentsJson: string
   readonly result: Deferred<BridgeToolResult>
+  /** Set when `agy` drops the MCP HTTP connection before DSH delivers the tool result. */
+  disconnected: boolean
 }
 
 type TurnEvent =
@@ -143,8 +145,22 @@ export interface AcpTurnOptions {
   readonly emitSessionEvent?: ((type: string, data: Record<string, unknown>) => void) | undefined
   /** Fallback reasoning trace when `emitSessionEvent` is unavailable (e.g. standalone headless usage). */
   readonly traceNativeTools: boolean
+  /**
+   * Maximum time (ms) to stay parked inside an open MCP HTTP `tools/call`
+   * before proactively detaching to await DSH's tool result out-of-band.
+   */
+  readonly mcpParkTimeoutMs?: number | undefined
   /** Invoked at most once when DSH aborts or prematurely closes this turn. */
   readonly onCancel?: (() => void) | undefined
+  /**
+   * Invoked when parked MCP calls lose their HTTP wait (disconnect, proactive
+   * pre-timeout, or premature ACP prompt settlement) before DSH delivers results.
+   */
+  readonly onParkedDetach?: ((
+    pending: readonly ParkedCall[],
+    reason: string,
+    options: { proactive: boolean },
+  ) => void) | undefined
 }
 
 export class AcpTurn {
@@ -161,18 +177,19 @@ export class AcpTurn {
   private readonly emittedToolIds = new Set<string>()
   /** ACP `toolCallId`s identified as internal MCP plumbing (filtered across follow-up updates). */
   private readonly ignoredToolIds = new Set<string>()
-  /** All DSH `ToolCallId`s emitted by this turn (supplemental MCP calls). */
-  readonly issuedIds = new Set<string>()
   private nextCallSeq = 0
   private nextStepSeq = 0
   private noticeHold = ''
   private readonly usageTracker = new TurnUsageTracker()
   private observedToolCalls = 0
   private cancelNotified = false
+  private parkTimer: ReturnType<typeof setTimeout> | undefined
   private watchedSignal: AbortSignal | undefined
   private watchedAbortHandler: (() => void) | undefined
   finished = false
   abandoned = false
+  /** Set when detached because a parked MCP call disconnected or reached pre-timeout. */
+  detachedForDeferred = false
   produced = false
 
   constructor(private readonly options: AcpTurnOptions) {}
@@ -269,15 +286,50 @@ export class AcpTurn {
       name,
       argumentsJson: JSON.stringify(args),
       result: deferred<BridgeToolResult>(),
+      disconnected: false,
     }
     this.unsettledCalls.add(call)
-    this.issuedIds.add(id)
     this.events.push({ kind: 'park', call })
     return call
   }
 
+  /**
+   * Called when `agy` closes a parked MCP HTTP `tools/call` response before DSH
+   * delivers the tool result (e.g. `agy`'s 3-minute MCP client timeout).
+   */
+  markCallDisconnected(call: ParkedCall): void {
+    call.disconnected = true
+    this.unsettledCalls.delete(call)
+    if (this.abandoned || this.finished) return
+    if (this.pendingCalls.has(call.id)) {
+      this.detachForDeferredResults(
+        `MCP client disconnected while awaiting DSH tool "${call.name}"`,
+        false,
+      )
+    }
+  }
+
+  /** Reject any still-open parked MCP HTTP calls held by this turn. */
+  rejectUnsettled(reason: Error): void {
+    for (const call of this.unsettledCalls) {
+      call.result.reject(reason)
+    }
+    this.unsettledCalls.clear()
+  }
+
   pushDone(result: AcpPromptResult): void {
     if (this.abandoned) return
+    if (this.hasPendingDshResults()) {
+      // `agy` settled `session/prompt` while DSH is still executing parked MCP
+      // calls; discard any stale post-timeout output and hand the calls off for
+      // deferred delivery once DSH finishes.
+      this.detachForDeferredResults(
+        `ACP prompt ended (${result.stopReason}) while awaiting parked DSH tool result`,
+        false,
+      )
+      return
+    }
+    this.clearParkTimer()
     this.unwatchSignal()
     this.flushPendingDescriptions()
     this.flushNoticeHold(true)
@@ -288,6 +340,14 @@ export class AcpTurn {
 
   pushError(error: Error): void {
     if (this.abandoned) return
+    if (this.hasPendingDshResults()) {
+      this.detachForDeferredResults(
+        `ACP prompt failed (${error.message}) while awaiting parked DSH tool result`,
+        false,
+      )
+      return
+    }
+    this.clearParkTimer()
     this.unwatchSignal()
     this.settleAllOpenSteps('failed', error.message)
     this.events.push({ kind: 'error', error })
@@ -297,37 +357,74 @@ export class AcpTurn {
     if (this.abandoned) return
     this.abandoned = true
     this.finished = true
+    this.clearParkTimer()
     this.unwatchSignal()
-    for (const call of this.unsettledCalls) {
-      call.result.reject(reason)
-    }
-    this.unsettledCalls.clear()
+    this.rejectUnsettled(reason)
     this.pendingCalls.clear()
     this.settleAllOpenSteps('cancelled', reason.message)
     this.events.push({ kind: 'error', error: reason })
+  }
+
+  private clearParkTimer(): void {
+    if (this.parkTimer !== undefined) {
+      clearTimeout(this.parkTimer)
+      this.parkTimer = undefined
+    }
+  }
+
+  private armParkTimer(): void {
+    this.clearParkTimer()
+    const timeoutMs = this.options.mcpParkTimeoutMs
+    if (timeoutMs === undefined || timeoutMs <= 0) return
+    this.parkTimer = setTimeout(() => {
+      this.parkTimer = undefined
+      if (this.abandoned || this.finished || !this.hasPendingDshResults()) return
+      this.detachForDeferredResults(
+        `parked MCP wait reached ${timeoutMs}ms pre-timeout limit`,
+        true,
+      )
+    }, timeoutMs)
+    this.parkTimer.unref?.()
+  }
+
+  private detachForDeferredResults(reason: string, proactive: boolean): void {
+    if (this.abandoned || this.finished) return
+    const pending = [...this.pendingCalls.values()]
+    if (pending.length === 0) return
+    this.detachedForDeferred = true
+    this.abandoned = true
+    this.finished = true
+    this.clearParkTimer()
+    this.unwatchSignal()
+    this.pendingCalls.clear()
+    this.settleAllOpenSteps('cancelled', reason)
+    this.options.onParkedDetach?.(pending, reason, { proactive })
+    if (!proactive) {
+      this.rejectUnsettled(new LlmError(reason, 'ABORTED'))
+    }
   }
 
   /** Deliver DSH `role: 'tool'` results for parked MCP calls. */
   async deliverToolResults(
     messages: readonly RequestMessage[],
     imageResolver: ImageResolver | undefined,
-  ): Promise<boolean> {
-    if (!this.hasPendingDshResults()) return false
-    const matchedMcp: Array<{ call: ParkedCall; message: Extract<RequestMessage, { role: 'tool' }> }> = []
+  ): Promise<readonly ToolCallId[]> {
+    if (!this.hasPendingDshResults() || this.abandoned || this.finished) return []
+    this.clearParkTimer()
 
+    const matchedMcp: Array<{ call: ParkedCall; message: Extract<RequestMessage, { role: 'tool' }> }> = []
     for (const msg of messages) {
       if (msg.role !== 'tool') continue
       const mcpCall = this.pendingCalls.get(msg.toolCallId)
-      if (mcpCall !== undefined) {
+      if (mcpCall !== undefined && !mcpCall.disconnected) {
         matchedMcp.push({ call: mcpCall, message: msg })
       }
     }
 
-    if (matchedMcp.length === 0) return false
+    if (matchedMcp.length === 0) return []
 
+    const resolvedPayloads: Array<{ call: ParkedCall; result: BridgeToolResult }> = []
     for (const { call, message } of matchedMcp) {
-      this.pendingCalls.delete(call.id)
-      this.unsettledCalls.delete(call)
       const content: BridgeContent[] = []
       const textParts: string[] = []
       for (const block of message.content) {
@@ -343,12 +440,28 @@ export class AcpTurn {
       if (textParts.length > 0 || content.length === 0) {
         content.unshift({ type: 'text', text: boundToolOutput(textParts.join('\n')) })
       }
-      call.result.resolve({
-        content,
-        ...(message.isError === true ? { isError: true } : {}),
+      resolvedPayloads.push({
+        call,
+        result: {
+          content,
+          ...(message.isError === true ? { isError: true } : {}),
+        },
       })
     }
-    return true
+
+    // Re-check after awaiting async image reads: the parked MCP call may have
+    // disconnected or detached in the meantime.
+    if (this.abandoned || this.finished) return []
+
+    const deliveredIds: ToolCallId[] = []
+    for (const { call, result } of resolvedPayloads) {
+      if (call.disconnected || !this.pendingCalls.has(call.id)) continue
+      this.pendingCalls.delete(call.id)
+      this.unsettledCalls.delete(call)
+      call.result.resolve(result)
+      deliveredIds.push(call.id)
+    }
+    return deliveredIds
   }
 
   /** Pump one DSH step until MCP tool calls park, the turn completes, or abort fires. */
@@ -422,7 +535,6 @@ export class AcpTurn {
         }
 
         if (event.kind === 'park') {
-          this.produced = true
           const mcpBatch: ParkedCall[] = [event.call]
 
           if (options.parkSettleMs > 0) {
@@ -443,10 +555,16 @@ export class AcpTurn {
             }
           }
 
+          const liveBatch = mcpBatch.filter(call => !call.disconnected)
+          if (liveBatch.length === 0) continue
+
+          this.produced = true
           yield* closeActiveBlock()
 
-          for (const call of mcpBatch) {
+          for (const call of liveBatch) {
             this.pendingCalls.set(call.id, call)
+          }
+          for (const call of liveBatch) {
             yield { type: 'block-start', index: blockIndex, blockType: 'tool-call' }
             yield {
               type: 'tool-call-delta',
@@ -471,6 +589,9 @@ export class AcpTurn {
           const stepUsage: TokenUsage | undefined = this.usageTracker.takeStepUsage()
           if (stepUsage !== undefined) {
             yield { type: 'usage', usage: stepUsage }
+          }
+          if (!this.abandoned && !this.finished) {
+            this.armParkTimer()
           }
           stepSettled = true
           yield { type: 'finish', reason: { kind: 'tool-calls' } }

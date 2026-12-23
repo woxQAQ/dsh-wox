@@ -1,0 +1,9 @@
+# Replace stock subprocess-local with the non-blocking, cached Linux-scope implementation.
+# Removing or disabling this bundle restores stock @deepseek-ai/dsh-subprocess-local.
+- id: subprocess
+  disabled: true
+
+- insert:
+    - id: subprocess-fast
+      name: dsh-subprocess-fast
+      config: {}

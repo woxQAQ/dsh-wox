@@ -32,7 +32,12 @@ export interface FakeSessionHandle {
     toolCall: Record<string, unknown>,
     options?: Array<{ optionId: string; name: string; kind: string }>,
   ): Promise<{ outcome: { outcome: string; optionId?: string } }>
-  callMcp(method: string, params?: unknown, overrideAuth?: string): Promise<{ status: number; body: unknown }>
+  callMcp(
+    method: string,
+    params?: unknown,
+    overrideAuth?: string,
+    signal?: AbortSignal,
+  ): Promise<{ status: number; body: unknown }>
 }
 
 export type PromptScenario = (
@@ -239,7 +244,7 @@ export function createFakeAgyServer(initialHandler?: PromptScenario): FakeAgySer
                 { optionId: 'reject', name: 'Reject once', kind: 'reject_once' },
               ],
             }),
-            callMcp: async (mcpMethod, mcpParams, overrideAuth) => {
+            callMcp: async (mcpMethod, mcpParams, overrideAuth, mcpSignal) => {
               if (handle.mcpServer === undefined) throw new Error('no MCP server attached to session')
               const headers: Record<string, string> = { 'content-type': 'application/json' }
               const auth = overrideAuth !== undefined ? overrideAuth : handle.mcpServer.authHeader
@@ -248,6 +253,7 @@ export function createFakeAgyServer(initialHandler?: PromptScenario): FakeAgySer
                 method: 'POST',
                 headers,
                 body: JSON.stringify({ jsonrpc: '2.0', id: ++clientReqId, method: mcpMethod, params: mcpParams ?? {} }),
+                ...(mcpSignal !== undefined ? { signal: mcpSignal } : {}),
               })
               const contentType = res.headers.get('content-type') ?? ''
               const text = await res.text()
