@@ -19,7 +19,7 @@ import { ModelCatalog, nearestEffort } from './catalog.ts'
 import { asEffort, current, DEFAULT_CONTEXT_WINDOW, EFFORTS, type Config, type Effort } from './config.ts'
 import { JsonRpcClosedError, JsonRpcRemoteError } from './jsonrpc.ts'
 import { McpBridge, type BridgeCallRequest, type BridgeTool, type BridgeToolResult } from './mcp-bridge.ts'
-import type { NativeMirrorArgs, NativeMirrorOutput } from './native-mirror.ts'
+import type { SessionEventAppender } from './step-events.ts'
 import {
   buildPromptBlocks,
   CALL_TOOL,
@@ -47,6 +47,7 @@ export interface AgyRuntimeOptions {
   }
   onModelsChanged?: () => void
   isSubagentSession?: (sessionId: string) => boolean
+  appendSessionEvent?: SessionEventAppender | undefined
   clientVersion?: string
 }
 
@@ -152,42 +153,8 @@ export class AgyRuntime {
     ])
   }
 
-  mirrorNativeToolsEnabled(): boolean {
+  renderStepsEnabled(): boolean {
     return current(this.options.config.mirrorNativeTools)
-  }
-
-  /**
-   * Execute handler for the scoped `agy_native` mirror tool: awaits the
-   * corresponding ACP `tool_call_update` completion without re-executing.
-   */
-  async executeNativeMirrorTool(
-    callId: string,
-    args: NativeMirrorArgs,
-    signal: AbortSignal | undefined,
-    sessionId: string,
-  ): Promise<NativeMirrorOutput> {
-    const conv = this.conversations.get(sessionId)
-    const call = conv?.turn?.mirrorCalls.get(callId)
-    if (call === undefined) {
-      return {
-        tool: args.tool,
-        status: 'completed',
-        summary: args.detail !== undefined ? `${args.tool} (${args.detail}): completed` : `${args.tool}: completed`,
-      }
-    }
-    if (signal?.aborted === true) {
-      return { tool: args.tool, status: 'cancelled', summary: `${args.tool}: cancelled` }
-    }
-    return await new Promise<NativeMirrorOutput>((resolve) => {
-      const onAbort = (): void => {
-        resolve({ tool: args.tool, status: 'cancelled', summary: `${args.tool}: cancelled` })
-      }
-      signal?.addEventListener('abort', onAbort, { once: true })
-      void call.result.promise.then((output) => {
-        signal?.removeEventListener('abort', onAbort)
-        resolve(output)
-      })
-    })
   }
 
   stream(options: GenerateOptions): AsyncIterable<StreamChunk> {
@@ -299,10 +266,19 @@ export class AgyRuntime {
       return
     }
 
+    const appender = this.options.appendSessionEvent
+    const dshSessionId = options.sessionId
+    const emitSessionEvent = !conv.isAuxiliary
+      && dshSessionId !== undefined
+      && appender !== undefined
+      && this.renderStepsEnabled()
+      ? (type: string, data: Record<string, unknown>) => appender(dshSessionId, type, data)
+      : undefined
+
     const turn = new AcpTurn({
       turnTag: randomBytes(4).toString('hex'),
       sessionCwd: desiredCwd,
-      mirrorNativeTools: prepared.canMirrorNativeTools && this.mirrorNativeToolsEnabled(),
+      emitSessionEvent,
       traceNativeTools: current(this.options.config.traceNativeTools),
     })
     conv.turn = turn

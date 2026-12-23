@@ -1,0 +1,6 @@
+# Register native Mermaid diagram rendering for Markdown fences (`mermaid`/`mmd`)
+# and standalone `.mmd`/`.mermaid` file previews in the right sidebar.
+- insert:
+    - id: mermaid
+      name: dsh-mermaid
+      config: {}

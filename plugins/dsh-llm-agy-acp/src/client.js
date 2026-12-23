@@ -1,8 +1,12 @@
 /**
- * Minimal browser half of `dsh-llm-agy-acp`: registers a dedicated
- * `tool.call.toolview` renderer for `agy_native` using DSH's native
- * `DisclosureRow`, `TerminalBlock`, and `DiffBlock` primitives so mirrored
- * built-in tool steps never fall back to raw JSON parameter dumps.
+ * Browser half of `dsh-llm-agy-acp`:
+ * 1. Projects durable `agy/step-start` and `agy/step-end` session events into
+ *    first-class `agy-step` Chat nodes via `ctx.uiConversation.events.register`
+ *    so Antigravity native tool steps render directly in the conversation panel
+ *    across both standard and PTC modes (and survive page reloads and folding).
+ * 2. Registers a keyed `conversation.chat.node` renderer (`key: 'agy-step'`)
+ *    matching DSH's native `ToolRow` visual grammar (`DisclosureRow`,
+ *    `TextShimmer`, `TerminalBlock`, `DiffBlock`, clickable `openFile` links).
  */
 ;(() => {
   window.__ModuleLoader__.load({
@@ -10,7 +14,7 @@
     factory: (require) => {
       const React = require('react')
       const h = React.createElement
-      const { useCallback, useState } = React
+      const { useCallback, useMemo, useState } = React
 
       function loadPrimitives() {
         for (const id of ['@deepseek-ai/dsh-client-ui-primitives/client', '@deepseek-ai/dsh-client-ui-primitives']) {
@@ -29,7 +33,9 @@
         DisclosureRow,
         TerminalBlock,
         DiffBlock,
+        TextShimmer,
         FileTypeIcon,
+        diffTotals,
         IconTerminalOutlineRegular,
         IconEditOutlineRegular,
         IconSearchOutlineRegular,
@@ -39,7 +45,7 @@
 
       const isZh = () => typeof navigator !== 'undefined' && /^zh/i.test(navigator.language || '')
       const t = (en, zh) => (isZh() ? zh : en)
-      const noop = () => undefined
+      const shimmer = (text, extraProps) => (TextShimmer ? h(TextShimmer, extraProps || null, text) : h('span', extraProps || null, text))
 
       const terminalLabels = () => ({
         commandLine: (line) => t(`Command line ${line}`, `命令第 ${line} 行`),
@@ -70,30 +76,157 @@
         expand: (hidden) => t(`Show ${hidden} more lines`, `展开其余 ${hidden} 行`),
       })
 
-      function parseArgs(raw) {
-        if (typeof raw !== 'string' || raw.trim().length === 0) return {}
-        try {
-          const parsed = JSON.parse(raw)
-          return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {}
-        } catch {
-          return {}
+      function asString(value) {
+        return typeof value === 'string' && value.length > 0 ? value : undefined
+      }
+
+      function normalizeStartState(event) {
+        const data = event && event.data && typeof event.data === 'object' ? event.data : {}
+        return {
+          stepId: asString(data.stepId) || String(event.seq),
+          tool: asString(data.tool) || 'agy',
+          kind: asString(data.kind) || 'other',
+          status: asString(data.status) || 'running',
+          title: asString(data.title),
+          detail: asString(data.detail),
+          command: asString(data.command),
+          cwd: asString(data.cwd),
+          path: asString(data.path),
+          line: typeof data.line === 'number' && Number.isFinite(data.line) ? data.line : undefined,
+          diff: data.diff && typeof data.diff === 'object' ? data.diff : undefined,
+          output: asString(data.output),
+          exitCode: typeof data.exitCode === 'number' && Number.isFinite(data.exitCode) ? data.exitCode : undefined,
+          seq: event.seq,
+          time: event.time,
         }
       }
 
-      function flattenResultText(block) {
-        if (!block || !('kind' in block) || !Array.isArray(block.content)) return ''
-        const parts = []
-        for (const item of block.content) {
-          if (item && item.type === 'text' && typeof item.text === 'string' && item.text.length > 0) {
-            parts.push(item.text)
+      function mergeEndState(prev, event) {
+        const data = event && event.data && typeof event.data === 'object' ? event.data : {}
+        return {
+          ...prev,
+          status: asString(data.status) || 'completed',
+          title: asString(data.title) || prev.title,
+          detail: asString(data.detail) || prev.detail,
+          command: asString(data.command) || prev.command,
+          cwd: asString(data.cwd) || prev.cwd,
+          path: asString(data.path) || prev.path,
+          line: typeof data.line === 'number' && Number.isFinite(data.line) ? data.line : prev.line,
+          diff: data.diff && typeof data.diff === 'object' ? data.diff : prev.diff,
+          output: asString(data.output) !== undefined ? asString(data.output) : prev.output,
+          exitCode: typeof data.exitCode === 'number' && Number.isFinite(data.exitCode) ? data.exitCode : prev.exitCode,
+          endTime: event.time,
+        }
+      }
+
+      function fallbackState(matches) {
+        let state = undefined
+        for (const match of matches || []) {
+          const ev = match && match.event
+          if (!ev) continue
+          if (ev.type === 'agy/step-start') state = normalizeStartState(ev)
+          else if (ev.type === 'agy/step-end') {
+            state = state ? mergeEndState(state, ev) : normalizeStartState(ev)
           }
         }
-        return parts.join('\n').trim()
+        return state
       }
 
-      function activityTitle(args) {
-        const kind = args.kind || 'other'
-        const tool = typeof args.tool === 'string' ? args.tool : 'agy'
+      function isClosedLocation(loc) {
+        if (!loc || typeof loc !== 'object') return false
+        if (loc.kind === 'step' && loc.step && loc.step.status === 'closed') return true
+        if ((loc.kind === 'step' || loc.kind === 'turn') && loc.turn && loc.turn.status === 'closed') return true
+        return false
+      }
+
+      function computeStepAnchorSeq(loc, startSeq) {
+        if (loc && loc.kind === 'step' && loc.step && loc.step.start && typeof loc.step.start.seq === 'number') {
+          const stepStartSeq = loc.step.start.seq
+          const offset = Math.max(1, startSeq - stepStartSeq)
+          // Keep every `agy-step` strictly ordered in (stepStartSeq, stepStartSeq + 0.4),
+          // ahead of live `assistant/live-chunk` (>= stepStartSeq + 0.5) and settled
+          // `assistant/message` so steps never jump below the final reply while streaming.
+          return stepStartSeq + 0.4 * (1 - 1 / (offset + 1))
+        }
+        return startSeq
+      }
+
+      function sameStepData(left, right) {
+        if (left === right) return true
+        if (!left || !right) return false
+        return left.stepId === right.stepId
+          && left.tool === right.tool
+          && left.kind === right.kind
+          && left.status === right.status
+          && left.title === right.title
+          && left.detail === right.detail
+          && left.command === right.command
+          && left.cwd === right.cwd
+          && left.path === right.path
+          && left.line === right.line
+          && left.output === right.output
+          && left.exitCode === right.exitCode
+          && left.diff === right.diff
+      }
+
+      const agyStepDefinition = {
+        kind: 'agy-step',
+        target: 'chat',
+        match: {
+          'agy/step-start': (event) => {
+            const id = event && event.data && asString(event.data.stepId)
+            return { id: id || String(event.seq), role: 'start' }
+          },
+          'agy/step-end': (event) => {
+            const id = event && event.data && asString(event.data.stepId)
+            return id ? { id, role: 'update' } : null
+          },
+        },
+        start: (_context, match) => normalizeStartState(match.event),
+        update: (context, match) => {
+          if (match.event.type === 'agy/step-end') return mergeEndState(context.state, match.event)
+          return context.state
+        },
+        publication: () => 'immediate',
+        buildViewNode: (context) => {
+          const current = context.current.get('chat')
+          const raw = context.state || fallbackState(context.matches)
+          if (!raw) return current == null ? null : { ...current, visibility: 'hidden' }
+          const loc = (context.start && context.start.location)
+            || (context.matches[0] && context.matches[0].location)
+            || { kind: 'unresolved' }
+          const effectiveStatus = raw.status === 'running' && isClosedLocation(loc) ? 'stopped' : raw.status
+          const data = effectiveStatus === raw.status ? raw : { ...raw, status: effectiveStatus }
+          const startSeq = (context.start && context.start.event && context.start.event.seq)
+            ?? raw.seq
+            ?? (context.matches[0] && context.matches[0].event && context.matches[0].event.seq)
+            ?? 0
+          const anchorSeq = computeStepAnchorSeq(loc, startSeq)
+          if (
+            current
+            && current.anchorSeq === anchorSeq
+            && current.visibility === 'visible'
+            && current.location === loc
+            && sameStepData(current.data, data)
+          ) {
+            return current
+          }
+          return {
+            key: context.key,
+            kind: 'agy-step',
+            id: context.id,
+            target: 'chat',
+            anchorSeq,
+            location: loc,
+            visibility: 'visible',
+            data,
+          }
+        },
+      }
+
+      function activityTitle(data) {
+        const kind = data.kind || 'other'
+        const tool = typeof data.tool === 'string' ? data.tool : 'agy'
         if (kind === 'execute') return t('Run command', '运行命令')
         if (kind === 'edit') return tool.includes('write') ? t('Write file', '写入文件') : t('Edit file', '编辑文件')
         if (kind === 'read') return tool.includes('list') ? t('List directory', '列出目录') : t('Read file', '读取文件')
@@ -102,119 +235,196 @@
         return tool
       }
 
-      function activityIcon(args) {
-        const kind = args.kind || 'other'
+      function activityIcon(data) {
+        const kind = data.kind || 'other'
         if (kind === 'execute' && IconTerminalOutlineRegular) return h(IconTerminalOutlineRegular, { size: 14 })
         if (kind === 'edit' && IconEditOutlineRegular) return h(IconEditOutlineRegular, { size: 14 })
         if (kind === 'search' && IconSearchOutlineRegular) return h(IconSearchOutlineRegular, { size: 14 })
         if (kind === 'fetch' && IconGlobeOutlineRegular) return h(IconGlobeOutlineRegular, { size: 14 })
-        if (kind === 'read' && args.path && FileTypeIcon) return h(FileTypeIcon, { path: args.path, size: 14 })
+        if (kind === 'read' && data.path && FileTypeIcon) return h(FileTypeIcon, { path: data.path, size: 14 })
         if (IconCodeOutlineRegular) return h(IconCodeOutlineRegular, { size: 14 })
         return null
       }
 
-      function isMeaningfulOutput(text, args) {
+      function isMeaningfulOutput(text, data) {
         if (!text) return false
         const trimmed = text.trim()
-        if (trimmed === 'Completed.' || trimmed === 'completed') return false
-        if (args.tool && trimmed === `${args.tool}: completed`) return false
+        if (!trimmed || trimmed === 'Completed.' || trimmed === 'completed') return false
+        if (data.tool && trimmed === `${data.tool}: completed`) return false
         return true
       }
 
-      function AgyNativeRow(props) {
+      function AgyStepNodeView(props) {
         if (!DisclosureRow) return null
-        if (props.phase === 'preparing') {
-          return h(DisclosureRow, {
-            icon: IconCodeOutlineRegular ? h(IconCodeOutlineRegular, { size: 14 }) : null,
-            title: 'Antigravity',
-            open: false,
-            expandable: false,
-            onToggle: noop,
-            running: true,
-          })
-        }
+        const node = props.node
+        const data = node && node.data ? node.data : {}
+        const [localExpanded, setLocalExpanded] = useState(false)
+        const localToggle = useCallback(() => setLocalExpanded((v) => !v), [])
+        const injectedDisclosure = typeof props.useDisclosure === 'function' ? props.useDisclosure() : null
+        const expanded = injectedDisclosure ? injectedDisclosure.expanded : localExpanded
+        const toggle = injectedDisclosure ? injectedDisclosure.toggle : localToggle
 
-        const block = props.block
-        const settled = Boolean(block && 'kind' in block)
-        const argsRaw = (settled ? block.call?.argsRaw : block?.argsRaw) || ''
-        const args = parseArgs(argsRaw)
-        const running = !settled
-        const failed = settled && block.isError === true
-        const output = flattenResultText(block)
+        const status = data.status || 'completed'
+        const running = status === 'running'
+        const failed = status === 'failed'
+        const stopped = status === 'cancelled' || status === 'stopped'
+        const output = typeof data.output === 'string' ? data.output : ''
+        const hasOutput = isMeaningfulOutput(output, data)
 
-        const isTerminal = args.kind === 'execute' && typeof args.command === 'string' && args.command.length > 0 && Boolean(TerminalBlock)
-        const isDiff = Boolean(args.diff && typeof args.diff === 'object' && DiffBlock)
-        const hasOutput = isMeaningfulOutput(output, args)
+        const isTerminal = data.kind === 'execute' && typeof data.command === 'string' && data.command.length > 0 && Boolean(TerminalBlock)
+        const isDiff = Boolean(data.diff && typeof data.diff === 'object' && DiffBlock)
         const expandable = isTerminal || isDiff || hasOutput
+        const open = expanded && expandable
 
-        const [open, setOpen] = useState(false)
-        const onToggle = useCallback(() => setOpen((v) => !v), [])
+        const diffStat = useMemo(() => {
+          if (!isDiff || typeof diffTotals !== 'function') return null
+          try {
+            return diffTotals([data.diff])
+          } catch {
+            return null
+          }
+        }, [isDiff, data.diff])
 
-        const summaryText = args.title || args.path || args.command || args.detail || ''
-        const canOpenPath = typeof args.path === 'string' && args.path.length > 0 && typeof props.openFile === 'function'
+        const isFileStep = data.kind === 'read' || data.kind === 'edit' || data.kind === 'delete' || data.kind === 'move'
+        const summaryText = isFileStep
+          ? (data.path || data.title || data.detail || '')
+          : (data.title || data.command || data.path || data.detail || '')
+        const canOpenPath = typeof data.path === 'string'
+          && data.path.length > 0
+          && typeof props.openFile === 'function'
+          && !failed
+          && !stopped
+          && summaryText === data.path
+
+        const onOpenFile = useCallback((event) => {
+          event.stopPropagation()
+          if (typeof props.openFile !== 'function' || !data.path) return
+          if (typeof data.line === 'number') props.openFile(data.path, { line: data.line })
+          else props.openFile(data.path)
+        }, [props.openFile, data.path, data.line])
+
+        const onLinkKeyDown = useCallback((event) => {
+          if (event.key === 'Enter' || event.key === ' ') event.stopPropagation()
+        }, [])
+
+        const summaryColor = failed
+          ? 'var(--dsw-alias-state-error-primary)'
+          : stopped
+            ? 'var(--dsw-alias-state-warn-label)'
+            : 'inherit'
 
         const collapsedContent = summaryText
           ? h(
-              'span',
-              {
+              React.Fragment,
+              null,
+              h('span', {
+                'data-shimmer-decoration': true,
+                'aria-hidden': true,
                 style: {
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '6px',
-                  minWidth: 0,
-                  overflow: 'hidden',
-                  textOverflow: 'ellipsis',
-                  whiteSpace: 'nowrap',
-                  opacity: 0.78,
-                  fontSize: '12px',
+                  flex: 'none',
+                  width: '2px',
+                  height: '2px',
+                  borderRadius: '1px',
+                  margin: '0 8px',
+                  background: 'var(--dsw-alias-label-caption)',
                 },
-              },
-              canOpenPath && summaryText === args.path
+              }),
+              canOpenPath
                 ? h(
-                    'a',
+                    'button',
                     {
-                      href: '#',
-                      onClick: (e) => {
-                        e.preventDefault()
-                        e.stopPropagation()
-                        props.openFile(args.path, args.line)
-                      },
+                      type: 'button',
+                      onClick: onOpenFile,
+                      onKeyDown: onLinkKeyDown,
                       style: {
+                        flex: '0 1 auto',
+                        minWidth: 0,
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                        whiteSpace: 'nowrap',
+                        margin: 0,
+                        padding: 0,
+                        border: 'none',
+                        background: 'none',
+                        font: 'inherit',
+                        fontSize: 'var(--dsh-content-font-size-secondary, 13px)',
+                        lineHeight: 'calc(24px + var(--dsh-content-font-delta, 0px))',
                         color: 'inherit',
-                        textDecoration: 'none',
-                        fontFamily: 'var(--dsh-font-family-code-default, ui-monospace, monospace)',
+                        textDecoration: 'underline dotted',
+                        textDecorationColor: 'currentColor',
+                        textDecorationThickness: '1px',
+                        textUnderlineOffset: '3px',
+                        cursor: 'pointer',
                       },
                     },
-                    summaryText,
+                    shimmer(data.path),
                   )
                 : h(
                     'span',
                     {
                       style: {
-                        fontFamily: (args.kind === 'execute' || args.path)
-                          ? 'var(--dsh-font-family-code-default, ui-monospace, monospace)'
-                          : 'inherit',
+                        flex: '1 1 auto',
+                        minWidth: 0,
                         overflow: 'hidden',
                         textOverflow: 'ellipsis',
+                        whiteSpace: 'nowrap',
+                        fontSize: 'var(--dsh-content-font-size-secondary, 13px)',
+                        lineHeight: 'calc(24px + var(--dsh-content-font-delta, 0px))',
+                        color: summaryColor,
                       },
                     },
-                    summaryText,
+                    shimmer(summaryText),
                   ),
+              typeof data.exitCode === 'number' && data.exitCode !== 0
+                ? h(
+                    'span',
+                    {
+                      style: {
+                        flex: 'none',
+                        marginLeft: '8px',
+                        padding: '0 6px',
+                        borderRadius: '999px',
+                        fontSize: '11px',
+                        lineHeight: '18px',
+                        fontFamily: 'var(--ds-font-family-code, ui-monospace, monospace)',
+                        color: 'var(--dsw-alias-state-error-primary)',
+                        border: '0.5px solid var(--dsw-alias-state-error-primary)',
+                      },
+                    },
+                    t(`Exit ${data.exitCode}`, `退出码 ${data.exitCode}`),
+                  )
+                : null,
+              diffStat && !failed && !stopped
+                ? h(
+                    'span',
+                    {
+                      style: {
+                        flex: 'none',
+                        marginLeft: '10px',
+                        whiteSpace: 'nowrap',
+                        fontFamily: 'var(--ds-font-family-code, ui-monospace, monospace)',
+                        fontSize: 'calc(var(--dsh-content-font-size-secondary, 13px) - 2px)',
+                      },
+                    },
+                    h('span', { style: { color: 'var(--dsw-alias-state-success-primary)' } }, `+${diffStat.added}`),
+                    ' ',
+                    h('span', { style: { color: 'var(--dsw-alias-state-error-primary)' } }, `-${diffStat.removed}`),
+                  )
+                : null,
             )
           : null
 
         let body = null
-        if (open && expandable) {
+        if (open) {
           if (isTerminal) {
             body = h(
               'div',
-              { style: { marginTop: '4px' } },
+              { style: { margin: '4px 0 4px 4px' } },
               h(TerminalBlock, {
-                command: args.command,
-                cwd: args.cwd || props.cwd,
-                home: props.home,
+                command: data.command,
+                cwd: data.cwd || props.cwd,
                 output: hasOutput ? output : undefined,
-                exitCode: settled ? (failed ? 1 : 0) : undefined,
+                exitCode: running ? undefined : (typeof data.exitCode === 'number' ? data.exitCode : (failed ? 1 : 0)),
                 running,
                 runStateDot: false,
                 labels: terminalLabels(),
@@ -223,28 +433,28 @@
           } else if (isDiff) {
             body = h(
               'div',
-              { style: { marginTop: '4px' } },
+              { style: { margin: '4px 0 4px 4px' } },
               h(DiffBlock, {
-                diffs: [args.diff],
+                diffs: [data.diff],
                 labels: diffLabels(),
               }),
             )
           } else if (hasOutput) {
             body = h(
-              'pre',
+              'div',
               {
                 style: {
-                  margin: '4px 0 0',
-                  padding: '8px 10px',
-                  borderRadius: '6px',
-                  background: 'var(--dsh-surface-secondary, rgba(127, 127, 127, 0.08))',
-                  fontSize: '12px',
-                  lineHeight: 1.45,
+                  margin: '4px 0 4px 4px',
+                  padding: '10px 14px',
+                  border: '0.5px solid var(--dsw-alias-border-l1, rgba(127, 127, 127, 0.2))',
+                  borderRadius: 'var(--dsw-radius-lg, 8px)',
+                  background: 'var(--dsw-alias-markdown-code-block, rgba(127, 127, 127, 0.08))',
+                  font: 'var(--dsw-font-markdown-code-block-small, 12px/1.5 ui-monospace, monospace)',
+                  color: failed ? 'var(--dsw-alias-state-error-primary)' : 'var(--dsw-alias-label-secondary)',
                   whiteSpace: 'pre-wrap',
                   wordBreak: 'break-word',
-                  maxHeight: '280px',
-                  overflow: 'auto',
-                  fontFamily: 'var(--dsh-font-family-code-default, ui-monospace, monospace)',
+                  maxHeight: '240px',
+                  overflowY: 'auto',
                 },
               },
               output,
@@ -253,32 +463,44 @@
         }
 
         return h(
-          DisclosureRow,
+          'div',
           {
-            icon: activityIcon(args),
-            title: activityTitle(args),
-            open: open && expandable,
-            expandable,
-            onToggle,
-            running,
-            expandOnRowClick: expandable,
-            keepContentWhenOpen: true,
-            collapsedContent,
+            'data-agy-step': data.tool || 'agy',
+            'data-state': failed ? 'error' : stopped ? 'stopped' : running ? 'running' : 'ok',
+            style: { display: 'flex', flexDirection: 'column' },
           },
-          body,
+          h(
+            DisclosureRow,
+            {
+              icon: activityIcon(data),
+              title: activityTitle(data),
+              open,
+              expandable,
+              onToggle: toggle,
+              running,
+              expandOnRowClick: expandable,
+              keepContentWhenOpen: true,
+              collapsedContent,
+            },
+            body,
+          ),
         )
       }
 
       return {
         name: 'llm-agy-acp',
-        inject: ['slots'],
+        inject: ['slots', 'uiConversation'],
         apply(ctx) {
           ctx.effect(
+            () => ctx.uiConversation.events.register(agyStepDefinition),
+            'agy-acp: step conversation node',
+          )
+          ctx.effect(
             () =>
-              ctx.slots.inject('tool.call.toolview', () =>
-                ctx.slots.register({ name: 'tool.call.toolview', key: 'agy_native' }, AgyNativeRow),
+              ctx.slots.inject('conversation.chat.node', () =>
+                ctx.slots.register({ name: 'conversation.chat.node', key: 'agy-step' }, AgyStepNodeView),
               ),
-            'agy-acp: native toolview',
+            'agy-acp: step node renderer',
           )
         },
       }

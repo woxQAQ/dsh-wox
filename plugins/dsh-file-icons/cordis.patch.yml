@@ -1,0 +1,5 @@
+# Register custom file-type icons (Nix and Justfile) for the DSH web UI.
+- insert:
+    - id: file-icons
+      name: dsh-file-icons
+      config: {}

@@ -18,12 +18,7 @@ import type {
   AcpUsage,
 } from './acp-client.ts'
 import type { BridgeTool } from './mcp-bridge.ts'
-import {
-  hasNativeMirrorTool,
-  NATIVE_MIRROR_TOOL_NAME,
-  type NativeCardKind,
-  type NativeMirrorArgs,
-} from './native-mirror.ts'
+import type { AgyStepDetail, AgyStepKind } from './step-events.ts'
 
 /** Server name mounted on ACP `mcpServers`; `agy` prefixes tools as `mcp_dsh_<name>`. */
 export const MCP_SERVER_NAME = 'dsh'
@@ -117,12 +112,10 @@ export interface PreparedRequest {
   messages: readonly RequestMessage[]
   sessionContext: NativeSessionContext
   supplementalTools: BridgeTool[]
-  /** Exact DSH tool names directly callable on this step (excluding `agy_native`). */
+  /** Exact DSH tool names directly callable on this step. */
   activeToolNames: readonly string[]
   /** True when `options.tools` declares `deferLoading: true` tools that may activate mid-session. */
   hasDeferredTools: boolean
-  /** True when the agent's active tool registry directly admits `agy_native` (false in PTC mode). */
-  canMirrorNativeTools: boolean
 }
 
 export type AcpPromptBlock =
@@ -353,9 +346,9 @@ function compactBridgeTool(tool: BridgeTool): BridgeTool {
 }
 
 /**
- * Filter out tools overlapping with `agy` built-ins (and our internal
- * `agy_native` mirror), compacting oversized schemas for eager MCP loading
- * while preserving compacted full descriptions for `<harness_tool_contracts>`.
+ * Filter out tools overlapping with `agy` built-ins, compacting oversized
+ * schemas for eager MCP loading while preserving compacted full descriptions
+ * for `<harness_tool_contracts>`.
  */
 export function toSupplementalBridgeTools(tools: readonly ToolSchema[]): {
   tools: BridgeTool[]
@@ -365,7 +358,7 @@ export function toSupplementalBridgeTools(tools: readonly ToolSchema[]): {
   const compactedContracts: string[] = []
 
   for (const t of tools) {
-    if (t.name === NATIVE_MIRROR_TOOL_NAME || NATIVE_OVERLAPPING_DSH_TOOLS.has(t.name)) continue
+    if (NATIVE_OVERLAPPING_DSH_TOOLS.has(t.name)) continue
     const parameters = t.parameters.type === undefined ? { type: 'object', ...t.parameters } : t.parameters
     const raw: BridgeTool = {
       name: t.name,
@@ -436,7 +429,6 @@ export function prepareRequest(options: GenerateOptions): PreparedRequest {
   }
 
   const activeSchemas = resolveActiveToolSchemas(options.tools, remaining)
-  const canMirrorNativeTools = !isAuxiliary && hasNativeMirrorTool(activeSchemas)
   const hasDeferredTools = !isAuxiliary && (options.tools?.some(t => t.deferLoading === true) ?? false)
   const { tools: supplementalTools, fullContracts } = isAuxiliary
     ? { tools: [] as BridgeTool[], fullContracts: '' }
@@ -484,7 +476,6 @@ export function prepareRequest(options: GenerateOptions): PreparedRequest {
     supplementalTools,
     activeToolNames,
     hasDeferredTools,
-    canMirrorNativeTools,
   }
 }
 
@@ -1020,18 +1011,15 @@ export interface NormalizeUsageOptions {
   contextUsed?: number | undefined
   /** Estimated number of internal model calls in this turn (fallback divisor when `contextUsed` is absent). */
   internalCalls?: number | undefined
-  /** Share of this turn's output streamed during the current DSH step (`0..1`, default `1`). */
-  outputShare?: number | undefined
 }
 
 /**
- * Convert ACP turn-level `AcpUsage` + optional `usage_update.used` into a
- * single-step disjoint DSH `TokenUsage` so `ContextMeter`, cache hit rate,
- * and `tok/s` stay accurate across multi-tool turns.
+ * Fallback converter from cumulative ACP `AcpUsage` + optional `usage_update.used`
+ * into a single-step disjoint DSH `TokenUsage` when the ACP peer does not emit
+ * per-call `_meta.antigravity.turnUsage` snapshots.
  *
- * Note: `agy acp`'s `inputTokens` is already uncached input (disjoint from
- * `cachedReadTokens` / `cachedWriteTokens`), and `result.usage` is cumulative
- * across every internal model call within one `session/prompt` turn.
+ * `agy acp`'s `inputTokens` is already uncached input (disjoint from
+ * `cachedReadTokens` / `cachedWriteTokens`).
  */
 export function normalizeUsage(
   usage: AcpUsage | undefined,
@@ -1040,7 +1028,7 @@ export function normalizeUsage(
   const rawInput = Math.max(0, usage?.inputTokens ?? 0)
   const rawCacheRead = Math.max(0, usage?.cachedReadTokens ?? 0)
   const rawCacheWrite = Math.max(0, usage?.cachedWriteTokens ?? 0)
-  const rawOutput = Math.max(0, usage?.outputTokens ?? 0)
+  const output = Math.max(0, usage?.outputTokens ?? 0)
   const rawThought = Math.max(0, usage?.thoughtTokens ?? 0)
   const rawPromptSum = rawInput + rawCacheRead + rawCacheWrite
 
@@ -1055,10 +1043,12 @@ export function normalizeUsage(
   if (contextUsed !== undefined && rawPromptSum > 0) {
     // Anchor prompt occupancy to ACP's live `usage_update.used` while preserving
     // the real cache-read/write ratios observed in `result.usage`.
-    const ratio = Math.min(1, contextUsed / rawPromptSum)
+    const promptBudget = Math.max(0, contextUsed - output)
+    const targetPrompt = promptBudget > 0 ? promptBudget : contextUsed
+    const ratio = Math.min(1, targetPrompt / rawPromptSum)
     cacheRead = Math.round(rawCacheRead * ratio)
     cacheWrite = Math.round(rawCacheWrite * ratio)
-    input = Math.max(0, contextUsed - cacheRead - cacheWrite)
+    input = Math.max(0, targetPrompt - cacheRead - cacheWrite)
   } else if (contextUsed !== undefined) {
     input = contextUsed
     cacheRead = 0
@@ -1070,11 +1060,7 @@ export function normalizeUsage(
     cacheWrite = Math.round(rawCacheWrite / divisor)
   }
 
-  const share = options.outputShare !== undefined && Number.isFinite(options.outputShare)
-    ? Math.max(0, Math.min(1, options.outputShare))
-    : 1
-  const output = Math.round(rawOutput * share)
-  const reasoning = rawThought > 0 ? Math.min(output, Math.round(rawThought * share)) : 0
+  const reasoning = rawThought > 0 ? Math.min(output, rawThought) : 0
   const total = input + cacheRead + cacheWrite + output
 
   if (total === 0 && output === 0 && input === 0) return undefined
@@ -1085,6 +1071,118 @@ export function normalizeUsage(
     ...(cacheRead > 0 ? { cacheReadTokens: cacheRead } : {}),
     ...(cacheWrite > 0 ? { cacheWriteTokens: cacheWrite } : {}),
     ...(reasoning > 0 ? { reasoningTokens: reasoning } : {}),
+  }
+}
+
+interface CumulativeUsageSnapshot {
+  readonly inputTokens: number
+  readonly outputTokens: number
+  readonly cacheReadTokens: number
+  readonly cacheWriteTokens: number
+  readonly thoughtTokens: number
+}
+
+const ZERO_USAGE: CumulativeUsageSnapshot = {
+  inputTokens: 0,
+  outputTokens: 0,
+  cacheReadTokens: 0,
+  cacheWriteTokens: 0,
+  thoughtTokens: 0,
+}
+
+function toUsageSnapshot(usage: AcpUsage): CumulativeUsageSnapshot {
+  return {
+    inputTokens: Math.max(0, Math.round(usage.inputTokens ?? 0)),
+    outputTokens: Math.max(0, Math.round(usage.outputTokens ?? 0)),
+    cacheReadTokens: Math.max(0, Math.round(usage.cachedReadTokens ?? 0)),
+    cacheWriteTokens: Math.max(0, Math.round(usage.cachedWriteTokens ?? 0)),
+    thoughtTokens: Math.max(0, Math.round(usage.thoughtTokens ?? 0)),
+  }
+}
+
+/**
+ * Tracks cumulative `agy acp` `turnUsage` snapshots emitted on every internal
+ * model call (`usage_update._meta.antigravity.turnUsage`), converting them into
+ * exact per-step DSH `TokenUsage` values:
+ * - Prompt buckets (`inputTokens`, `cacheReadTokens`, `cacheWriteTokens`) reflect
+ *   the latest single internal call's exact occupancy (anchoring `ContextMeter`
+ *   and auto-compaction without inflating by multi-call turn sums).
+ * - Output buckets (`outputTokens`, `reasoningTokens`) reflect the exact delta
+ *   generated during the current DSH step, so `dsh-session-stats` pairs each
+ *   step's output with its own decode window instead of piling turn totals onto
+ *   the final step.
+ */
+export class TurnUsageTracker {
+  private prevTurn: CumulativeUsageSnapshot = ZERO_USAGE
+  private stepBase: CumulativeUsageSnapshot = ZERO_USAGE
+  private lastCallPrompt: { input: number; cacheRead: number; cacheWrite: number } | undefined
+  private latestContextUsed: number | undefined
+  private sawTurnUsage = false
+  private dirty = false
+
+  observeUpdate(update: AcpSessionUpdate): void {
+    if (typeof update.used === 'number' && Number.isFinite(update.used) && update.used > 0) {
+      this.latestContextUsed = Math.round(update.used)
+    }
+    const turnUsage = update.usage ?? update._meta?.antigravity?.turnUsage
+    if (turnUsage !== undefined) {
+      this.observeTurnUsage(turnUsage)
+    }
+  }
+
+  private observeTurnUsage(usage: AcpUsage): void {
+    const curr = toUsageSnapshot(usage)
+    const dInput = Math.max(0, curr.inputTokens - this.prevTurn.inputTokens)
+    const dCacheRead = Math.max(0, curr.cacheReadTokens - this.prevTurn.cacheReadTokens)
+    const dCacheWrite = Math.max(0, curr.cacheWriteTokens - this.prevTurn.cacheWriteTokens)
+    const dOutput = Math.max(0, curr.outputTokens - this.prevTurn.outputTokens)
+    const dThought = Math.max(0, curr.thoughtTokens - this.prevTurn.thoughtTokens)
+    if (dInput + dCacheRead + dCacheWrite > 0) {
+      this.lastCallPrompt = { input: dInput, cacheRead: dCacheRead, cacheWrite: dCacheWrite }
+    }
+    if (dInput + dCacheRead + dCacheWrite + dOutput + dThought > 0) {
+      this.prevTurn = curr
+      this.sawTurnUsage = true
+      this.dirty = true
+    }
+  }
+
+  /** Consume and emit the current DSH step's `TokenUsage`, if any new usage arrived. */
+  takeStepUsage(
+    finalUsage?: AcpUsage,
+    fallback?: { internalCalls?: number },
+  ): TokenUsage | undefined {
+    if (finalUsage !== undefined) {
+      if (!this.sawTurnUsage) {
+        this.dirty = false
+        return normalizeUsage(finalUsage, {
+          contextUsed: this.latestContextUsed,
+          internalCalls: fallback?.internalCalls,
+        })
+      }
+      this.observeTurnUsage(finalUsage)
+    }
+
+    if (!this.dirty) return undefined
+    this.dirty = false
+
+    const output = Math.max(0, this.prevTurn.outputTokens - this.stepBase.outputTokens)
+    const rawThought = Math.max(0, this.prevTurn.thoughtTokens - this.stepBase.thoughtTokens)
+    const reasoning = rawThought > 0 ? Math.min(output, rawThought) : 0
+    this.stepBase = this.prevTurn
+
+    const prompt = this.lastCallPrompt ?? { input: 0, cacheRead: 0, cacheWrite: 0 }
+    const total = prompt.input + prompt.cacheRead + prompt.cacheWrite + output
+    if (total === 0 && output === 0 && prompt.input === 0) return undefined
+
+    return {
+      inputTokens: prompt.input,
+      outputTokens: output,
+      totalTokens: total,
+      ...(prompt.cacheRead > 0 ? { cacheReadTokens: prompt.cacheRead } : {}),
+      ...(prompt.cacheWrite > 0 ? { cacheWriteTokens: prompt.cacheWrite } : {}),
+      ...(reasoning > 0 ? { reasoningTokens: reasoning } : {}),
+    }
   }
 }
 
@@ -1119,7 +1217,7 @@ export function isInternalMcpPlumbing(update: AcpSessionUpdate): boolean {
 }
 
 export interface NativeToolCallInfo {
-  readonly args: NativeMirrorArgs
+  readonly detail: AgyStepDetail
   readonly hasRichDetail: boolean
 }
 
@@ -1130,7 +1228,7 @@ function relativizeDisplayPath(rawPath: string, sessionCwd: string | undefined):
   return rawPath
 }
 
-function normalizeNativeKind(tool: string, rawKind?: string): NativeCardKind {
+function normalizeNativeKind(tool: string, rawKind?: string): AgyStepKind {
   const k = rawKind?.toLowerCase()
   if (
     k === 'read' || k === 'edit' || k === 'delete' || k === 'move'
@@ -1180,7 +1278,7 @@ export function describeNativeToolCall(
     : (typeof rec?.StartLine === 'number' && Number.isFinite(rec.StartLine) ? rec.StartLine : undefined)
   const query = nonEmpty(rec?.Query) ?? nonEmpty(rec?.query) ?? nonEmpty(rec?.Pattern) ?? nonEmpty(rec?.pattern)
 
-  let diff: NativeMirrorArgs['diff']
+  let diff: AgyStepDetail['diff']
   if (kind === 'edit' && displayPath !== undefined && rec !== undefined) {
     if (typeof rec.Target === 'string' && typeof rec.Replacement === 'string') {
       diff = { path: displayPath, oldText: rec.Target, newText: rec.Replacement }
@@ -1200,7 +1298,7 @@ export function describeNativeToolCall(
 
   return {
     hasRichDetail: detail !== undefined || diff !== undefined,
-    args: {
+    detail: {
       tool,
       kind,
       ...(typeof update.toolCallId === 'string' && update.toolCallId.length > 0 ? { acpCallId: update.toolCallId } : {}),

@@ -9,7 +9,6 @@ import type { SubprocessRuntime } from '@deepseek-ai/dsh-subprocess'
 import type { AcpSpawner } from './acp-client.ts'
 import { AgyAdapter } from './adapter.ts'
 import { Config } from './config.ts'
-import { createNativeMirrorRegistry, createNativeMirrorTool } from './native-mirror.ts'
 import type { ImageResolver } from './protocol.ts'
 import { AgyRuntime } from './runtime.ts'
 
@@ -120,6 +119,18 @@ export function apply(ctx: Context, config: Config): void {
       const header = sessions?.get?.(sessionId)?.header
       return header?.origin === 'subagent' || header?.parentSession !== undefined
     },
+    appendSessionEvent: (sessionId, type, data) => {
+      const sessions = ctx.get('sessions') as
+        | { get?(id: string): { append?(eventType: string, payload: unknown): unknown } | undefined }
+        | undefined
+      const session = sessions?.get?.(sessionId)
+      if (typeof session?.append !== 'function') return
+      try {
+        session.append(type, data)
+      } catch (error: unknown) {
+        ctx.logger.warn(`agy-acp: failed to append ${type} event: ${error instanceof Error ? error.message : String(error)}`)
+      }
+    },
   })
 
   const fiberEntry = (ctx.fiber as { entry?: { options?: { id?: string } } }).entry
@@ -147,22 +158,6 @@ export function apply(ctx: Context, config: Config): void {
     const offAdapter = ctx.llm.registerAdapter([config.provider], adapter)
     if (typeof offAdapter === 'function') yield offAdapter
   }, 'agy-acp: runtime')
-
-  ctx.inject(['tools'], (toolsCtx) => {
-    const tools = toolsCtx.get('tools') as {
-      include?: (registry: ReturnType<typeof createNativeMirrorRegistry>) => () => void
-    } | undefined
-    if (typeof tools?.include !== 'function') return
-    const mirrorTool = createNativeMirrorTool((callId, args, signal, sessionId) =>
-      runtime.executeNativeMirrorTool(callId, args, signal, sessionId),
-    )
-    const mirrorRegistry = createNativeMirrorRegistry(
-      config.provider,
-      mirrorTool,
-      () => runtime.mirrorNativeToolsEnabled(),
-    )
-    toolsCtx.effect(() => tools.include!(mirrorRegistry), 'agy-acp: native mirror tool')
-  })
 
   if (config.warmup) {
     warmupTask = runtime.warmup().catch((error: unknown) => {

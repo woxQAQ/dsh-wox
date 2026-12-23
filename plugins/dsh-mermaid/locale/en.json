@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Native Mermaid renderer",
+    "description": "Zero-dependency native Mermaid SVG renderer for Markdown code fences and standalone .mmd/.mermaid files."
+  }
+}

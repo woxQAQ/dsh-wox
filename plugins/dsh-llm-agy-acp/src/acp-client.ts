@@ -37,6 +37,10 @@ export interface AcpToolCallMeta {
   toolName?: string
   tool?: string
   name?: string
+  antigravity?: {
+    turnUsage?: AcpUsage
+    [key: string]: unknown
+  }
   [key: string]: unknown
 }
 
@@ -58,6 +62,13 @@ export interface AcpUsage {
   totalTokens?: number
 }
 
+export interface AcpPlanEntry {
+  content?: string
+  status?: string
+  priority?: string
+  [key: string]: unknown
+}
+
 export interface AcpSessionUpdate {
   sessionUpdate: string
   content?: { type: string; text?: string } | Array<Record<string, unknown>>
@@ -73,6 +84,7 @@ export interface AcpSessionUpdate {
   mcpToolName?: string
   _meta?: AcpToolCallMeta
   configOptions?: AcpConfigOption[]
+  entries?: AcpPlanEntry[]
   usage?: AcpUsage
   used?: number
   size?: number

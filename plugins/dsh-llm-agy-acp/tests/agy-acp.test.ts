@@ -4,7 +4,7 @@
  */
 
 import { afterEach, describe, expect, it } from 'bun:test'
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -19,8 +19,8 @@ import {
 } from '@deepseek-ai/dsh-llm'
 import { AgyAdapter } from '../src/adapter.ts'
 import { Config } from '../src/config.ts'
-import { createNativeMirrorTool, NATIVE_MIRROR_TOOL_NAME } from '../src/native-mirror.ts'
 import { AgyRuntime } from '../src/runtime.ts'
+import { AGY_STEP_END_EVENT, AGY_STEP_START_EVENT, TODO_WRITE_EVENT } from '../src/step-events.ts'
 import { createFakeAgyServer, type FakeAgyServer } from './fake-agy.ts'
 
 const activeRuntimes: AgyRuntime[] = []
@@ -38,7 +38,11 @@ afterEach(async () => {
 function makeHarness(
   fake: FakeAgyServer,
   overrides: Partial<Config> = {},
-  opts: { canReadImages?: boolean; readImage?: () => Promise<{ data: string; mimeType: string }> } = {},
+  opts: {
+    canReadImages?: boolean
+    readImage?: () => Promise<{ data: string; mimeType: string }>
+    captureEvents?: boolean
+  } = {},
 ) {
   const config = {
     ...(Config({}) as Config),
@@ -48,18 +52,26 @@ function makeHarness(
     ...overrides,
   }
   const warnings: string[] = []
+  const sessionEvents: Array<{ sessionId: string; type: string; data: Record<string, unknown> }> = []
   const runtime = new AgyRuntime({
     config,
     spawnAcp: fake.spawn,
     canReadImages: () => opts.canReadImages ?? false,
     readImage: opts.readImage,
+    ...(opts.captureEvents
+      ? {
+          appendSessionEvent: (sessionId, type, data) => {
+            sessionEvents.push({ sessionId, type, data })
+          },
+        }
+      : {}),
     log: {
       info: () => undefined,
       warn: (msg) => warnings.push(msg),
     },
   })
   activeRuntimes.push(runtime)
-  return { runtime, adapter: new AgyAdapter(runtime), warnings }
+  return { runtime, adapter: new AgyAdapter(runtime), warnings, sessionEvents }
 }
 
 async function collectStream(iterable: AsyncIterable<StreamChunk>): Promise<StreamChunk[]> {
@@ -132,7 +144,7 @@ describe('dsh-llm-agy-acp end-to-end behavior', () => {
       })
       session.emitUpdate({
         sessionUpdate: 'usage_update',
-        used: 1_000,
+        used: 1_120,
         size: 512_000,
       })
       session.emitUpdate({
@@ -507,15 +519,19 @@ describe('dsh-llm-agy-acp end-to-end behavior', () => {
     expect((caught as LlmError).code).toBe('RATE_LIMIT')
   })
 
-  it('mirrors native built-in tools into rich DSH terminal/diff/generic cards when agy_native is admitted', async () => {
-    const workspace = mkdtempSync(join(tmpdir(), 'agy-mirror-ws-'))
+  it('emits durable agy/step-* and todo/write session events for conversation panel rendering (including PTC mode) with exact per-step usage', async () => {
+    const workspace = mkdtempSync(join(tmpdir(), 'agy-steps-ws-'))
     tempDirs.push(workspace)
-    let listedTools: Array<{ name: string }> = []
 
     const fake = createFakeAgyServer(async (session) => {
-      await session.callMcp('initialize', { protocolVersion: '2025-06-18' })
-      const listRes = await session.callMcp('tools/list', {})
-      listedTools = ((listRes.body as { result?: { tools?: Array<{ name: string }> } }).result?.tools ?? [])
+      // Emit a live plan update -> bridged to DSH native `todo/write`.
+      session.emitUpdate({
+        sessionUpdate: 'plan',
+        entries: [
+          { content: 'Check repository status', status: 'in_progress' },
+          { content: 'Edit app.ts', status: 'pending' },
+        ],
+      })
 
       // Bare tool_call followed by enriched tool_call_update, then terminal output.
       session.emitUpdate({ sessionUpdate: 'tool_call', toolCallId: 'cmd-1', name: 'run_command', kind: 'execute' })
@@ -536,40 +552,70 @@ describe('dsh-llm-agy-acp end-to-end behavior', () => {
         rawInput: { Target: 'old()', Replacement: 'new()' },
         status: 'completed',
       })
-      // Complete command slightly after emitting so executeNativeMirrorTool awaits it.
-      setTimeout(() => {
-        session.emitUpdate({
-          sessionUpdate: 'tool_call_update',
-          toolCallId: 'cmd-1',
-          status: 'completed',
-          rawOutput: { output: 'M src/app.ts', exitCode: 0 },
-        })
-      }, 40)
+      session.emitUpdate({
+        sessionUpdate: 'tool_call_update',
+        toolCallId: 'cmd-1',
+        status: 'completed',
+        rawOutput: { output: 'M src/app.ts', exitCode: 0 },
+      })
 
-      await new Promise(r => setTimeout(r, 80))
-      session.emitUpdate({ sessionUpdate: 'usage_update', used: 40_000, size: 512_000 })
+      // Call 1 usage + supplemental MCP `run_code` call (PTC mode).
+      session.emitUpdate({
+        sessionUpdate: 'usage_update',
+        used: 15_358,
+        size: 1_048_576,
+        _meta: {
+          antigravity: {
+            turnUsage: {
+              inputTokens: 15_117,
+              cachedReadTokens: 0,
+              outputTokens: 241,
+              thoughtTokens: 206,
+              totalTokens: 15_358,
+            },
+          },
+        },
+      })
+      await session.callMcp('initialize', { protocolVersion: '2025-06-18' })
+      session.emitUpdate({ sessionUpdate: 'tool_call', toolCallId: 'mcp-rc', name: 'mcp_dsh_run_code', kind: 'execute' })
+      await session.requestPermission({ toolCallId: 'mcp-rc', name: 'mcp_dsh_run_code', kind: 'execute' })
+      await session.callMcp('tools/call', { name: 'run_code', arguments: { code: 'return 1' } })
+
+      // Call 2 usage + final reply.
+      session.emitUpdate({
+        sessionUpdate: 'usage_update',
+        used: 16_516,
+        size: 1_048_576,
+        _meta: {
+          antigravity: {
+            turnUsage: {
+              inputTokens: 18_683,
+              cachedReadTokens: 12_904,
+              outputTokens: 287,
+              thoughtTokens: 217,
+              totalTokens: 31_874,
+            },
+          },
+        },
+      })
       session.emitUpdate({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'All edits verified.' } })
       return {
         stopReason: 'end_turn',
         usage: {
-          // Turn-cumulative sum across many internal calls (must NOT blow up DSH ContextMeter to 2M).
-          inputTokens: 200_000,
-          cachedReadTokens: 1_800_000,
-          outputTokens: 4_000,
-          thoughtTokens: 1_000,
+          inputTokens: 18_683,
+          cachedReadTokens: 12_904,
+          outputTokens: 287,
+          thoughtTokens: 217,
+          totalTokens: 31_874,
         },
       }
     })
 
-    const { runtime, adapter } = makeHarness(fake)
-    const mirrorTool = createNativeMirrorTool((callId, args, signal, sid) =>
-      runtime.executeNativeMirrorTool(callId, args, signal, sid),
-    )
-    const tools: ToolSchema[] = [
-      { name: NATIVE_MIRROR_TOOL_NAME, description: mirrorTool.description, parameters: mirrorTool.parameters },
-      { name: 'todo_write', description: 'Write todos', parameters: { type: 'object', properties: {} } },
+    const { adapter, sessionEvents } = makeHarness(fake, {}, { captureEvents: true })
+    const ptcTools: ToolSchema[] = [
+      { name: 'run_code', description: 'Run TS code', parameters: { type: 'object', properties: { code: { type: 'string' } } } },
     ]
-    const sessionId = 'dsh-mirror-1' as GenerateOptions['sessionId']
+    const sessionId = 'dsh-steps-1' as GenerateOptions['sessionId']
     const ctxMsg = runtimeContextMessage(workspace, 'workspace-write')
     const user1 = createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'check and edit' }] })
 
@@ -577,68 +623,201 @@ describe('dsh-llm-agy-acp end-to-end behavior', () => {
       provider: 'agy',
       model: 'gemini-4-neon',
       sessionId,
-      tools,
+      tools: ptcTools,
       messages: [ctxMsg, user1],
     }))
 
-    // `agy_native` is strictly hidden from `agy` over MCP.
-    expect(listedTools.map(t => t.name)).toEqual(['todo_write'])
+    // No markdown bullet trace leaked into reasoning when durable step events are active.
+    expect(step1.some(c => c.type === 'reasoning-delta')).toBe(false)
 
-    const mirroredBlocks = step1
+    // Only real supplemental MCP tool (`run_code`) parks a DSH tool-call step.
+    const parkedBlocks = step1
       .filter((c): c is Extract<StreamChunk, { type: 'block-end' }> => c.type === 'block-end' && c.block.type === 'tool-call')
       .map(c => c.block as Extract<typeof c.block, { type: 'tool-call' }>)
-    expect(mirroredBlocks.length).toBe(2)
-    expect(mirroredBlocks.every(b => b.name === NATIVE_MIRROR_TOOL_NAME)).toBe(true)
+    expect(parkedBlocks.map(b => b.name)).toEqual(['run_code'])
 
-    const cmdArgs = JSON.parse(mirroredBlocks[0]!.arguments)
-    const editArgs = JSON.parse(mirroredBlocks[1]!.arguments)
-    expect(mirrorTool.presentCall(cmdArgs)).toMatchObject({
-      card: 'terminal',
-      title: 'git status -s',
-      description: 'Check git status',
+    // Verify durable `todo/write`, `agy/step-start`, and `agy/step-end` events.
+    const todoEv = sessionEvents.find(e => e.type === TODO_WRITE_EVENT)
+    expect(todoEv?.data).toEqual({
+      todos: [
+        { content: 'Check repository status', status: 'in_progress' },
+        { content: 'Edit app.ts', status: 'pending' },
+      ],
+    })
+    const stepStarts = sessionEvents.filter(e => e.type === AGY_STEP_START_EVENT)
+    const stepEnds = sessionEvents.filter(e => e.type === AGY_STEP_END_EVENT)
+    expect(stepStarts.length).toBe(2)
+    expect(stepStarts[0]?.data).toMatchObject({
+      tool: 'run_command',
+      kind: 'execute',
+      command: 'git status -s',
+      title: 'Check git status',
       cwd: workspace,
+      status: 'running',
     })
-    expect(mirrorTool.presentCall(editArgs)).toMatchObject({
-      card: 'diff',
-      diffs: [{ path: 'src/app.ts', oldText: 'old()', newText: 'new()' }],
+    expect(stepStarts[1]?.data).toMatchObject({
+      tool: 'edit_file',
+      kind: 'edit',
+      path: 'src/app.ts',
+      diff: { path: 'src/app.ts', oldText: 'old()', newText: 'new()' },
+      status: 'completed',
     })
-
-    // Execute mirrored calls through DSH tool pipeline and resume the same ACP turn.
-    const [out1, out2] = await Promise.all([
-      mirrorTool.execute(cmdArgs, { callId: mirroredBlocks[0]!.id, agent: { session: { id: 'dsh-mirror-1' } } }),
-      mirrorTool.execute(editArgs, { callId: mirroredBlocks[1]!.id, agent: { session: { id: 'dsh-mirror-1' } } }),
-    ])
-    expect(out1.output).toBe('M src/app.ts')
-    expect(out1.exitCode).toBe(0)
-    expect(mirrorTool.presentResult(cmdArgs, { content: mirrorTool.output.render(cmdArgs, out1), isError: false })).toMatchObject({
-      card: 'terminal',
+    expect(stepEnds.length).toBe(1)
+    expect(stepEnds[0]?.data).toMatchObject({
+      stepId: stepStarts[0]?.data.stepId,
+      status: 'completed',
       output: 'M src/app.ts',
       exitCode: 0,
     })
 
+    // Step 1 reports Call 1's exact per-step usage so decode time & tokens pair per step.
+    const step1Usage = step1.find((c): c is Extract<StreamChunk, { type: 'usage' }> => c.type === 'usage')?.usage
+    expect(step1Usage).toEqual({
+      inputTokens: 15_117,
+      outputTokens: 241,
+      reasoningTokens: 206,
+      totalTokens: 15_358,
+    })
+
+    // Resume live turn with `run_code` result and verify Step 2 exact delta usage.
     const assistant1 = createAssistantMessage({
       source: { provider: 'agy', model: 'gemini-4-neon' },
-      content: mirroredBlocks,
+      content: parkedBlocks,
     })
-    const res1 = createToolResultMessage({ callId: mirroredBlocks[0]!.id, content: mirrorTool.output.render(cmdArgs, out1), isError: false })
-    const res2 = createToolResultMessage({ callId: mirroredBlocks[1]!.id, content: mirrorTool.output.render(editArgs, out2), isError: false })
+    const res1 = createToolResultMessage({ callId: parkedBlocks[0]!.id, content: [{ type: 'text', text: '1' }], isError: false })
 
     const step2 = await collectStream(adapter.stream({
       provider: 'agy',
       model: 'gemini-4-neon',
       sessionId,
-      tools,
-      messages: [ctxMsg, user1, assistant1, res1, res2],
+      tools: ptcTools,
+      messages: [ctxMsg, user1, assistant1, res1],
     }))
     const finalText = step2.find(c => c.type === 'block-end' && c.block.type === 'text')
     expect(finalText?.type === 'block-end' && finalText.block.type === 'text' ? finalText.block.text : '').toBe('All edits verified.')
     const step2Usage = step2.find((c): c is Extract<StreamChunk, { type: 'usage' }> => c.type === 'usage')?.usage
-    expect(step2Usage).toBeDefined()
-    // Context anchored to `usage_update.used` (40K) with real 90% cache ratio (not 2M / 100%).
-    expect(step2Usage!.inputTokens + (step2Usage!.cacheReadTokens ?? 0)).toBe(40_000)
-    expect(step2Usage!.inputTokens).toBe(4_000)
-    expect(step2Usage!.cacheReadTokens).toBe(36_000)
+    expect(step2Usage).toEqual({
+      inputTokens: 3_566,
+      cacheReadTokens: 12_904,
+      outputTokens: 46,
+      reasoningTokens: 11,
+      totalTokens: 16_516,
+    })
     expect(fake.prompts.length).toBe(1)
+  })
+
+  it('client plugin projects agy/step-* events into ordered agy-step Chat nodes and settles interrupted rows', () => {
+    const source = readFileSync(join(import.meta.dir, '..', 'src', 'client.js'), 'utf8')
+    let loaded: { id: string; factory: (req: (id: string) => unknown) => { apply: (ctx: unknown) => void } } | undefined
+    const prevWindow = (globalThis as Record<string, unknown>).window
+    ;(globalThis as Record<string, unknown>).window = {
+      __ModuleLoader__: {
+        load(entry: typeof loaded) {
+          loaded = entry
+        },
+      },
+    }
+    try {
+      new Function(source)()
+    } finally {
+      if (prevWindow === undefined) delete (globalThis as Record<string, unknown>).window
+      else (globalThis as Record<string, unknown>).window = prevWindow
+    }
+
+    expect(loaded?.id).toBe('dsh-llm-agy-acp')
+    const plugin = loaded!.factory((id) => {
+      if (id === 'react') return { createElement: () => null, Fragment: Symbol('Fragment'), useCallback: (f: unknown) => f, useMemo: (f: () => unknown) => f(), useState: (v: unknown) => [v, () => undefined] }
+      return {}
+    })
+
+    let registeredDef: {
+      kind: string
+      target: string
+      match: Record<string, (ev: unknown) => unknown>
+      start: (ctx: unknown, m: unknown) => unknown
+      update: (ctx: unknown, m: unknown) => unknown
+      buildViewNode: (ctx: unknown) => Record<string, unknown> | null
+    } | undefined
+    const slotKeys: string[] = []
+    plugin.apply({
+      effect: (fn: () => void) => fn(),
+      uiConversation: {
+        events: {
+          register(def: typeof registeredDef) {
+            registeredDef = def
+            return () => undefined
+          },
+        },
+      },
+      slots: {
+        inject: (_slot: string, fn: () => void) => fn(),
+        register: (meta: { name: string; key: string }) => {
+          slotKeys.push(`${meta.name}:${meta.key}`)
+          return () => undefined
+        },
+      },
+    })
+
+    expect(registeredDef?.kind).toBe('agy-step')
+    expect(registeredDef?.target).toBe('chat')
+    expect(slotKeys).toEqual(['conversation.chat.node:agy-step'])
+
+    const openStepLoc = { kind: 'step', turn: { turn: 1, status: 'open' }, step: { step: 1, status: 'open', start: { seq: 10 } } }
+    const startEv1 = { type: AGY_STEP_START_EVENT, seq: 11, time: 100, data: { stepId: 's1', tool: 'run_command', kind: 'execute', command: 'ls', status: 'running' } }
+    const startEv2 = { type: AGY_STEP_START_EVENT, seq: 12, time: 110, data: { stepId: 's2', tool: 'read_file', kind: 'read', path: 'README.md', status: 'completed' } }
+    const endEv1 = { type: AGY_STEP_END_EVENT, seq: 13, time: 150, data: { stepId: 's1', status: 'completed', output: 'ok', exitCode: 0 } }
+
+    const s1 = registeredDef!.start({}, { event: startEv1, role: 'start', location: openStepLoc })
+    const node1Live = registeredDef!.buildViewNode({
+      key: 'agy-step:s1',
+      id: 's1',
+      state: s1,
+      start: { event: startEv1, role: 'start', location: openStepLoc },
+      matches: [{ event: startEv1, role: 'start', location: openStepLoc }],
+      current: new Map(),
+    })
+    const s2 = registeredDef!.start({}, { event: startEv2, role: 'start', location: openStepLoc })
+    const node2 = registeredDef!.buildViewNode({
+      key: 'agy-step:s2',
+      id: 's2',
+      state: s2,
+      start: { event: startEv2, role: 'start', location: openStepLoc },
+      matches: [{ event: startEv2, role: 'start', location: openStepLoc }],
+      current: new Map(),
+    })
+
+    // Both nodes sort strictly in (10, 10.4), ahead of live assistant chunks (>= 10.5).
+    expect(node1Live?.anchorSeq as number).toBeGreaterThan(10)
+    expect(node1Live?.anchorSeq as number).toBeLessThan(node2?.anchorSeq as number)
+    expect(node2?.anchorSeq as number).toBeLessThan(10.5)
+
+    // Settling via agy/step-end updates output and status in place.
+    const s1Done = registeredDef!.update({ state: s1 }, { event: endEv1, role: 'update', location: openStepLoc })
+    const node1Done = registeredDef!.buildViewNode({
+      key: 'agy-step:s1',
+      id: 's1',
+      state: s1Done,
+      start: { event: startEv1, role: 'start', location: openStepLoc },
+      matches: [{ event: startEv1, role: 'start', location: openStepLoc }, { event: endEv1, role: 'update', location: openStepLoc }],
+      current: new Map([['chat', node1Live]]),
+    })
+    expect((node1Done?.data as { status: string; output: string; exitCode: number })).toMatchObject({
+      status: 'completed',
+      output: 'ok',
+      exitCode: 0,
+    })
+
+    // Unfinished running step becomes 'stopped' once the enclosing step closes.
+    const closedStepLoc = { kind: 'step', turn: { turn: 1, status: 'closed' }, step: { step: 1, status: 'closed', start: { seq: 10 } } }
+    const node1Interrupted = registeredDef!.buildViewNode({
+      key: 'agy-step:s1',
+      id: 's1',
+      state: s1,
+      start: { event: startEv1, role: 'start', location: closedStepLoc },
+      matches: [{ event: startEv1, role: 'start', location: closedStepLoc }],
+      current: new Map(),
+    })
+    expect((node1Interrupted?.data as { status: string }).status).toBe('stopped')
   })
 
   it('guards PTC mode (run_code only): preserves full SDK contract, blocks unknown MCP tools without leaking errors, and filters internal MCP plumbing', async () => {

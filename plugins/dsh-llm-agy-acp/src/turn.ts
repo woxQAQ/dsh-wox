@@ -2,38 +2,41 @@
  * Per-turn stream pump mapping one live ACP `session/prompt` turn onto one or
  * more DSH `LlmAdapter.stream()` steps.
  *
- * Two kinds of tool calls pause and hand control to DSH:
- * 1. Supplemental DSH MCP tool calls (`McpBridge.callTool`) — DSH executes the
- *    tool and delivers the result back into the parked HTTP SSE call.
- * 2. Mirrored `agy` native built-in tools (`agy_native`, when admitted by the
- *    agent's registry) — DSH renders a first-class rich card (`terminal`,
- *    `diff`, `generic`) while `agy_native.execute()` simply awaits ACP's
- *    `tool_call_update` completion without re-executing anything.
- *
- * When `agy_native` is unavailable (e.g. PTC mode where only `run_code` is
- * directly callable), native tool calls degrade to cleanly separated Markdown
- * items inside the reasoning stream after their arguments/paths arrive.
+ * - Supplemental DSH MCP tool calls (`McpBridge.callTool`) pause the live ACP
+ *   turn, hand control to DSH to execute the tool, and deliver the result back
+ *   into the parked HTTP SSE call.
+ * - Native `agy` built-in tool steps (`read_file`, `edit_file`, `run_command`,
+ *   etc.) are emitted directly onto DSH's durable Session Event Log via
+ *   `agy/step-start` / `agy/step-end` (and `plan` checklists via `todo/write`),
+ *   so the browser client renders them as first-class collapsible rows in the
+ *   conversation panel across both standard and PTC modes without interrupting
+ *   `agy` or polluting LLM history.
  */
 
 import { LlmError, ToolCallId } from '@deepseek-ai/dsh-llm'
 import type { RequestMessage, StreamChunk, TokenUsage } from '@deepseek-ai/dsh-llm'
-import type { AcpPromptResult, AcpSessionUpdate, AcpUsage } from './acp-client.ts'
+import type { AcpPromptResult, AcpSessionUpdate } from './acp-client.ts'
 import type { BridgeContent, BridgeToolResult } from './mcp-bridge.ts'
-import {
-  NATIVE_MIRROR_TOOL_NAME,
-  type NativeMirrorArgs,
-  type NativeMirrorOutput,
-} from './native-mirror.ts'
 import {
   boundToolOutput,
   classifyAgentNotice,
   describeNativeToolCall,
   extractToolUpdateOutput,
   isInternalMcpPlumbing,
-  normalizeUsage,
+  TurnUsageTracker,
   type ImageResolver,
   type NativeToolCallInfo,
 } from './protocol.ts'
+import {
+  AGY_STEP_END_EVENT,
+  AGY_STEP_START_EVENT,
+  normalizeStepStatus,
+  parsePlanTodos,
+  TODO_WRITE_EVENT,
+  type AgyStepEndPayload,
+  type AgyStepStartPayload,
+  type AgyStepStatus,
+} from './step-events.ts'
 
 export interface Deferred<T> {
   readonly promise: Promise<T>
@@ -96,20 +99,11 @@ export interface ParkedCall {
   readonly result: Deferred<BridgeToolResult>
 }
 
-export interface NativeMirrorCall {
-  readonly id: ToolCallId
-  readonly acpToolCallId: string
-  readonly args: NativeMirrorArgs
-  readonly argumentsJson: string
-  readonly result: Deferred<NativeMirrorOutput>
-  settled: boolean
-}
-
 type TurnEvent =
   | { kind: 'thought'; text: string }
   | { kind: 'text'; text: string }
+  | { kind: 'usage'; update: AcpSessionUpdate }
   | { kind: 'park'; call: ParkedCall }
-  | { kind: 'mirror'; call: NativeMirrorCall }
   | { kind: 'done'; result: AcpPromptResult }
   | { kind: 'error'; error: Error }
 
@@ -130,7 +124,7 @@ function shortenMiddle(text: string, max: number): string {
 }
 
 function formatMarkdownTrace(info: NativeToolCallInfo): string {
-  const { tool, command, detail } = info.args
+  const { tool, command, detail } = info.detail
   const body = command ?? detail
   if (body !== undefined && body.length > 0) {
     const clean = body.replace(/\s+/gu, ' ').trim()
@@ -145,7 +139,9 @@ function formatMarkdownTrace(info: NativeToolCallInfo): string {
 export interface AcpTurnOptions {
   readonly turnTag: string
   readonly sessionCwd: string | undefined
-  readonly mirrorNativeTools: boolean
+  /** Append durable plugin session events (`agy/step-*`, `todo/write`) for conversation rendering. */
+  readonly emitSessionEvent?: ((type: string, data: Record<string, unknown>) => void) | undefined
+  /** Fallback reasoning trace when `emitSessionEvent` is unavailable (e.g. standalone headless usage). */
   readonly traceNativeTools: boolean
 }
 
@@ -153,27 +149,21 @@ export class AcpTurn {
   private readonly events = new AsyncQueue<TurnEvent>()
   /** Supplemental MCP calls handed to DSH whose tool results have not returned yet. */
   readonly pendingCalls = new Map<string, ParkedCall>()
-  /** Mirrored native calls handed to DSH whose `role: 'tool'` results have not returned yet. */
-  readonly pendingMirrorCalls = new Map<string, NativeMirrorCall>()
-  /** All mirrored native calls created in this turn, keyed by DSH `ToolCallId`. */
-  readonly mirrorCalls = new Map<string, NativeMirrorCall>()
-  /** Mirrored native calls keyed by ACP `toolCallId` for completion resolution. */
-  private readonly mirrorByAcpId = new Map<string, NativeMirrorCall>()
-  /** Native calls waiting for rich `rawInput` / `locations` before emitting a card/trace. */
+  /** Native calls waiting for rich `rawInput` / `locations` before emitting a step event or trace. */
   private readonly pendingDescriptions = new Map<string, NativeToolCallInfo>()
-  /** ACP `toolCallId`s already emitted as a card or trace. */
+  /** Running `agy/step` ids keyed by ACP `toolCallId`, awaiting terminal settlement. */
+  private readonly openStepIds = new Map<string, string>()
+  /** ACP `toolCallId`s already emitted as a step event or trace. */
   private readonly emittedToolIds = new Set<string>()
   /** ACP `toolCallId`s identified as internal MCP plumbing (filtered across follow-up updates). */
   private readonly ignoredToolIds = new Set<string>()
-  /** All DSH `ToolCallId`s emitted by this turn (both MCP and mirrored native). */
+  /** All DSH `ToolCallId`s emitted by this turn (supplemental MCP calls). */
   readonly issuedIds = new Set<string>()
   private nextCallSeq = 0
+  private nextStepSeq = 0
   private noticeHold = ''
-  private latestUsage: AcpUsage | undefined
-  private latestContextUsed: number | undefined
+  private readonly usageTracker = new TurnUsageTracker()
   private observedToolCalls = 0
-  private dshSteps = 0
-  private totalStreamedChars = 0
   finished = false
   abandoned = false
   produced = false
@@ -181,16 +171,21 @@ export class AcpTurn {
   constructor(private readonly options: AcpTurnOptions) {}
 
   hasPendingDshResults(): boolean {
-    return this.pendingCalls.size > 0 || this.pendingMirrorCalls.size > 0
+    return this.pendingCalls.size > 0
   }
 
   onUpdate(update: AcpSessionUpdate): void {
     if (this.abandoned) return
 
     if (update.sessionUpdate === 'usage_update') {
-      if (update.usage !== undefined) this.latestUsage = update.usage
-      if (typeof update.used === 'number' && Number.isFinite(update.used) && update.used > 0) {
-        this.latestContextUsed = update.used
+      this.events.push({ kind: 'usage', update })
+      return
+    }
+
+    if (update.sessionUpdate === 'plan') {
+      const todos = parsePlanTodos(update)
+      if (todos !== undefined && this.options.emitSessionEvent !== undefined) {
+        this.options.emitSessionEvent(TODO_WRITE_EVENT, { todos })
       }
       return
     }
@@ -237,17 +232,16 @@ export class AcpTurn {
 
   pushDone(result: AcpPromptResult): void {
     if (this.abandoned) return
-    if (result.usage !== undefined) this.latestUsage = result.usage
     this.flushPendingDescriptions()
     this.flushNoticeHold(true)
     const status = result.stopReason === 'cancelled' ? 'cancelled' : 'completed'
-    this.resolveAllMirrorCalls(status, status === 'cancelled' ? 'Request cancelled.' : 'Completed.')
+    this.settleAllOpenSteps(status)
     this.events.push({ kind: 'done', result })
   }
 
   pushError(error: Error): void {
     if (this.abandoned) return
-    this.resolveAllMirrorCalls('failed', error.message)
+    this.settleAllOpenSteps('failed', error.message)
     this.events.push({ kind: 'error', error })
   }
 
@@ -259,33 +253,27 @@ export class AcpTurn {
       call.result.reject(reason)
     }
     this.pendingCalls.clear()
-    this.resolveAllMirrorCalls('cancelled', reason.message)
-    this.pendingMirrorCalls.clear()
+    this.settleAllOpenSteps('cancelled', reason.message)
     this.events.push({ kind: 'error', error: reason })
   }
 
-  /** Deliver DSH `role: 'tool'` results for parked MCP calls and/or completed mirror calls. */
+  /** Deliver DSH `role: 'tool'` results for parked MCP calls. */
   async deliverToolResults(
     messages: readonly RequestMessage[],
     imageResolver: ImageResolver | undefined,
   ): Promise<boolean> {
     if (!this.hasPendingDshResults()) return false
     const matchedMcp: Array<{ call: ParkedCall; message: Extract<RequestMessage, { role: 'tool' }> }> = []
-    let matchedMirrors = 0
 
     for (const msg of messages) {
       if (msg.role !== 'tool') continue
       const mcpCall = this.pendingCalls.get(msg.toolCallId)
       if (mcpCall !== undefined) {
         matchedMcp.push({ call: mcpCall, message: msg })
-        continue
-      }
-      if (this.pendingMirrorCalls.delete(msg.toolCallId)) {
-        matchedMirrors += 1
       }
     }
 
-    if (matchedMcp.length === 0 && matchedMirrors === 0) return false
+    if (matchedMcp.length === 0) return false
 
     for (const { call, message } of matchedMcp) {
       this.pendingCalls.delete(call.id)
@@ -312,14 +300,12 @@ export class AcpTurn {
     return true
   }
 
-  /** Pump one DSH step until MCP/mirror tool calls park, the turn completes, or abort fires. */
+  /** Pump one DSH step until MCP tool calls park, the turn completes, or abort fires. */
   async *pumpStep(options: {
     signal?: AbortSignal | undefined
     parkSettleMs: number
     onCancel(): void
   }): AsyncGenerator<StreamChunk> {
-    this.dshSteps += 1
-    let stepStreamedChars = 0
     let blockIndex = 0
     let activeKind: 'reasoning' | 'text' | undefined
     let activeText = ''
@@ -364,60 +350,36 @@ export class AcpTurn {
         return
       }
 
+      if (event.kind === 'usage') {
+        this.usageTracker.observeUpdate(event.update)
+        continue
+      }
+
       if (event.kind === 'thought') {
         this.produced = true
-        stepStreamedChars += event.text.length
-        this.totalStreamedChars += event.text.length
         yield* emitDelta('reasoning', event.text)
         continue
       }
 
       if (event.kind === 'text') {
         this.produced = true
-        stepStreamedChars += event.text.length
-        this.totalStreamedChars += event.text.length
         yield* emitDelta('text', event.text)
         continue
       }
 
-      if (event.kind === 'park' || event.kind === 'mirror') {
+      if (event.kind === 'park') {
         this.produced = true
-        const mcpBatch: ParkedCall[] = event.kind === 'park' ? [event.call] : []
-        const mirrorBatch: NativeMirrorCall[] = event.kind === 'mirror' ? [event.call] : []
+        const mcpBatch: ParkedCall[] = [event.call]
 
         if (options.parkSettleMs > 0) {
           await sleep(options.parkSettleMs, options.signal)
-          while (this.events.peek()?.kind === 'park' || this.events.peek()?.kind === 'mirror') {
+          while (this.events.peek()?.kind === 'park') {
             const next = this.events.shift()!
             if (next.kind === 'park') mcpBatch.push(next.call)
-            else if (next.kind === 'mirror') mirrorBatch.push(next.call)
           }
         }
 
         yield* closeActiveBlock()
-
-        for (const call of mirrorBatch) {
-          this.pendingMirrorCalls.set(call.id, call)
-          yield { type: 'block-start', index: blockIndex, blockType: 'tool-call' }
-          yield {
-            type: 'tool-call-delta',
-            index: blockIndex,
-            id: call.id,
-            name: NATIVE_MIRROR_TOOL_NAME,
-            argumentsDelta: call.argumentsJson,
-          }
-          yield {
-            type: 'block-end',
-            index: blockIndex,
-            block: {
-              type: 'tool-call',
-              id: call.id,
-              name: NATIVE_MIRROR_TOOL_NAME,
-              arguments: call.argumentsJson,
-            },
-          }
-          blockIndex += 1
-        }
 
         for (const call of mcpBatch) {
           this.pendingCalls.set(call.id, call)
@@ -442,6 +404,10 @@ export class AcpTurn {
           blockIndex += 1
         }
 
+        const stepUsage: TokenUsage | undefined = this.usageTracker.takeStepUsage()
+        if (stepUsage !== undefined) {
+          yield { type: 'usage', usage: stepUsage }
+        }
         yield { type: 'finish', reason: { kind: 'tool-calls' } }
         return
       }
@@ -455,13 +421,8 @@ export class AcpTurn {
       if (event.kind === 'done') {
         yield* closeActiveBlock()
         this.finished = true
-        const outputShare = this.dshSteps > 1
-          ? (this.totalStreamedChars > 0 ? stepStreamedChars / this.totalStreamedChars : 0)
-          : 1
-        const usage: TokenUsage | undefined = normalizeUsage(this.latestUsage ?? event.result.usage, {
-          contextUsed: this.latestContextUsed,
+        const usage: TokenUsage | undefined = this.usageTracker.takeStepUsage(event.result.usage, {
           internalCalls: this.observedToolCalls + 1,
-          outputShare,
         })
         if (usage !== undefined) {
           yield { type: 'usage', usage }
@@ -509,11 +470,29 @@ export class AcpTurn {
           this.pendingDescriptions.set(acpId, merged)
         }
       }
-    } else if (isTerminal) {
-      const mirror = this.mirrorByAcpId.get(acpId)
-      if (mirror !== undefined && !mirror.settled) {
+      return
+    }
+
+    if (isTerminal) {
+      const stepId = this.openStepIds.get(acpId)
+      if (stepId !== undefined && this.options.emitSessionEvent !== undefined) {
+        this.openStepIds.delete(acpId)
         const extracted = extractToolUpdateOutput(update)
-        this.resolveMirror(mirror, status, extracted.output, extracted.exitCode)
+        const enriched = describeNativeToolCall(update, this.options.sessionCwd)?.detail
+        const payload: AgyStepEndPayload = {
+          stepId,
+          status: normalizeStepStatus(status),
+          ...(enriched?.title !== undefined ? { title: enriched.title } : {}),
+          ...(enriched?.detail !== undefined ? { detail: enriched.detail } : {}),
+          ...(enriched?.command !== undefined ? { command: enriched.command } : {}),
+          ...(enriched?.cwd !== undefined ? { cwd: enriched.cwd } : {}),
+          ...(enriched?.path !== undefined ? { path: enriched.path } : {}),
+          ...(enriched?.line !== undefined ? { line: enriched.line } : {}),
+          ...(enriched?.diff !== undefined ? { diff: enriched.diff } : {}),
+          ...(extracted.output !== undefined ? { output: extracted.output } : {}),
+          ...(extracted.exitCode !== undefined ? { exitCode: extracted.exitCode } : {}),
+        }
+        this.options.emitSessionEvent(AGY_STEP_END_EVENT, payload as unknown as Record<string, unknown>)
       }
     }
   }
@@ -528,24 +507,23 @@ export class AcpTurn {
     this.observedToolCalls += 1
     this.flushNoticeHold(false)
 
-    if (this.options.mirrorNativeTools) {
-      const id = ToolCallId(`agy_${this.options.turnTag}_${++this.nextCallSeq}`)
-      const call: NativeMirrorCall = {
-        id,
-        acpToolCallId: acpId,
-        args: info.args,
-        argumentsJson: JSON.stringify(info.args),
-        result: deferred<NativeMirrorOutput>(),
-        settled: false,
+    if (this.options.emitSessionEvent !== undefined) {
+      const stepId = `agy_step_${this.options.turnTag}_${++this.nextStepSeq}`
+      const status: AgyStepStatus = terminalStatus !== undefined
+        ? normalizeStepStatus(terminalStatus)
+        : 'running'
+      const extracted = terminalStatus !== undefined ? extractToolUpdateOutput(update) : {}
+      const payload: AgyStepStartPayload = {
+        stepId,
+        ...info.detail,
+        status,
+        ...(extracted.output !== undefined ? { output: extracted.output } : {}),
+        ...(extracted.exitCode !== undefined ? { exitCode: extracted.exitCode } : {}),
       }
-      this.issuedIds.add(id)
-      this.mirrorCalls.set(id, call)
-      this.mirrorByAcpId.set(acpId, call)
-      if (terminalStatus !== undefined) {
-        const extracted = extractToolUpdateOutput(update)
-        this.resolveMirror(call, terminalStatus, extracted.output, extracted.exitCode)
+      if (status === 'running') {
+        this.openStepIds.set(acpId, stepId)
       }
-      this.events.push({ kind: 'mirror', call })
+      this.options.emitSessionEvent(AGY_STEP_START_EVENT, payload as unknown as Record<string, unknown>)
       return
     }
 
@@ -563,32 +541,20 @@ export class AcpTurn {
     }
   }
 
-  private resolveMirror(
-    call: NativeMirrorCall,
-    status: string,
-    output?: string,
-    exitCode?: number,
-  ): void {
-    if (call.settled) return
-    call.settled = true
-    const detail = call.args.command ?? call.args.detail
-    const summary = detail !== undefined ? `${call.args.tool} (${detail}): ${status}` : `${call.args.tool}: ${status}`
-    call.result.resolve({
-      tool: call.args.tool,
-      status,
-      summary,
-      ...(output !== undefined ? { output } : {}),
-      ...(exitCode !== undefined ? { exitCode } : {}),
-    })
-  }
-
-  private resolveAllMirrorCalls(status: string, summary: string): void {
-    for (const call of this.mirrorCalls.values()) {
-      if (!call.settled) {
-        call.settled = true
-        call.result.resolve({ tool: call.args.tool, status, summary })
-      }
+  private settleAllOpenSteps(status: Exclude<AgyStepStatus, 'running'>, errorMessage?: string): void {
+    if (this.options.emitSessionEvent === undefined || this.openStepIds.size === 0) {
+      this.openStepIds.clear()
+      return
     }
+    for (const stepId of this.openStepIds.values()) {
+      const payload: AgyStepEndPayload = {
+        stepId,
+        status,
+        ...(errorMessage !== undefined && status !== 'completed' ? { output: errorMessage } : {}),
+      }
+      this.options.emitSessionEvent(AGY_STEP_END_EVENT, payload as unknown as Record<string, unknown>)
+    }
+    this.openStepIds.clear()
   }
 
   private ingestMessageText(chunk: string): void {
@@ -634,10 +600,10 @@ function mergeToolCallInfo(
   if (incoming === undefined) return existing
   return {
     hasRichDetail: existing.hasRichDetail || incoming.hasRichDetail,
-    args: {
-      ...existing.args,
-      ...incoming.args,
-      tool: incoming.args.tool !== 'builtin' ? incoming.args.tool : existing.args.tool,
+    detail: {
+      ...existing.detail,
+      ...incoming.detail,
+      tool: incoming.detail.tool !== 'builtin' ? incoming.detail.tool : existing.detail.tool,
     },
   }
 }

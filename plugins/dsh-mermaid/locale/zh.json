@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "原生 Mermaid 图表渲染",
+    "description": "零外部依赖的原生 Mermaid SVG 渲染器，支持对话 Markdown 代码块与独立 .mmd/.mermaid 文件预览。"
+  }
+}

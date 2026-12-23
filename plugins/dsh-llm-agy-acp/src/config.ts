@@ -40,9 +40,9 @@ export interface Config {
   keepAliveMs: number
   /** Start the ACP front process and probe the model catalog on plugin load. */
   warmup: boolean
-  /** Mirror `agy` native built-in tools as rich DSH tool cards when the agent registry allows it. */
+  /** Emit `agy/step-*` and `todo/write` session events so native `agy` steps render directly in the conversation panel. */
   mirrorNativeTools: Volatile<boolean>
-  /** Fallback reasoning traces when native tool cards are unavailable (e.g. PTC mode). */
+  /** Fallback reasoning traces when durable session events are unavailable (e.g. standalone headless usage). */
   traceNativeTools: Volatile<boolean>
 }
 

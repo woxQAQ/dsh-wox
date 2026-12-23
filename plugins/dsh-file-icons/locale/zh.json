@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Nix 与 Justfile 文件图标",
+    "description": "为工作区文件树、文档预览标签页、产物卡片和附件补全 Nix（*.nix、flake.lock）与 Justfile（justfile、.justfile、*.just、*.justfile）专属文件图标。"
+  }
+}

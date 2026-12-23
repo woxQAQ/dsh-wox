@@ -53,6 +53,12 @@
           dsh-sidebar-enhance = pkgs.callPackage ./nix/packages/dsh-sidebar-enhance.nix {
             inherit dsh;
           };
+          dsh-mermaid = pkgs.callPackage ./nix/packages/dsh-mermaid.nix {
+            inherit dsh;
+          };
+          dsh-file-icons = pkgs.callPackage ./nix/packages/dsh-file-icons.nix {
+            inherit dsh;
+          };
           dsh-shell-viewer = pkgs.callPackage ./nix/packages/dsh-shell-viewer.nix {
             inherit nsh;
           };
@@ -72,6 +78,8 @@
             dsh-desktop-entry
             dsh-llm-agy-acp
             dsh-sidebar-enhance
+            dsh-mermaid
+            dsh-file-icons
             ;
           default = dsh-shell;
         }
@@ -155,6 +163,34 @@
               ./plugins/dsh-sidebar-enhance/tests
             ];
           };
+          mermaidSrc = pkgs.lib.fileset.toSource {
+            root = ./plugins/dsh-mermaid;
+            fileset = pkgs.lib.fileset.unions [
+              ./plugins/dsh-mermaid/package.json
+              ./plugins/dsh-mermaid/cordis.patch.yml
+              ./plugins/dsh-mermaid/tsconfig.json
+              ./plugins/dsh-mermaid/icon.svg
+              ./plugins/dsh-mermaid/README.md
+              ./plugins/dsh-mermaid/locale
+              ./plugins/dsh-mermaid/scripts
+              ./plugins/dsh-mermaid/src
+              ./plugins/dsh-mermaid/tests
+            ];
+          };
+          fileIconsSrc = pkgs.lib.fileset.toSource {
+            root = ./plugins/dsh-file-icons;
+            fileset = pkgs.lib.fileset.unions [
+              ./plugins/dsh-file-icons/package.json
+              ./plugins/dsh-file-icons/cordis.patch.yml
+              ./plugins/dsh-file-icons/tsconfig.json
+              ./plugins/dsh-file-icons/icon.svg
+              ./plugins/dsh-file-icons/README.md
+              ./plugins/dsh-file-icons/locale
+              ./plugins/dsh-file-icons/scripts
+              ./plugins/dsh-file-icons/src
+              ./plugins/dsh-file-icons/tests
+            ];
+          };
         in
         {
           dsh-shell-test = pkgs.runCommand "dsh-shell-plugin-test" {
@@ -217,6 +253,58 @@
             dumped="$(dsh --profile web --dump-config)"
             echo "$dumped" | grep -Fq "name: dsh-sidebar-enhance"
             echo "$dumped" | grep -A3 "id: ui-sidebar" | grep -Fq "disabled: true"
+            touch "$out"
+          '';
+
+          mermaid-test = pkgs.runCommand "dsh-mermaid-test" {
+            nativeBuildInputs = [
+              pkgs.bun
+              pkgs.typescript
+              dsh
+              pkgs.pnpm
+              pkgs.nodejs
+            ];
+          } ''
+            export HOME="$(mktemp -d)"
+            export DSH_HOME="$HOME/.dsh"
+            export DSH_NODE_MODULES="${dsh}/lib/node_modules/@deepseek-ai/dsh/node_modules"
+            cp -r "${mermaidSrc}" ./plugin
+            chmod -R u+w ./plugin
+            cd ./plugin
+            bun scripts/build.ts --check
+            bun scripts/build.ts
+            bun scripts/test.ts
+
+            # Verify real dsh profile composition mounts dsh-mermaid cleanly.
+            dsh plugin --profile web add "file:${self.packages.${system}.dsh-mermaid}"
+            dumped="$(dsh --profile web --dump-config)"
+            echo "$dumped" | grep -Fq "name: dsh-mermaid"
+            touch "$out"
+          '';
+
+          file-icons-test = pkgs.runCommand "dsh-file-icons-test" {
+            nativeBuildInputs = [
+              pkgs.bun
+              pkgs.typescript
+              dsh
+              pkgs.pnpm
+              pkgs.nodejs
+            ];
+          } ''
+            export HOME="$(mktemp -d)"
+            export DSH_HOME="$HOME/.dsh"
+            export DSH_NODE_MODULES="${dsh}/lib/node_modules/@deepseek-ai/dsh/node_modules"
+            cp -r "${fileIconsSrc}" ./plugin
+            chmod -R u+w ./plugin
+            cd ./plugin
+            bun scripts/build.ts --check
+            bun scripts/build.ts
+            bun scripts/test.ts
+
+            # Verify real dsh profile composition mounts dsh-file-icons cleanly.
+            dsh plugin --profile web add "file:${self.packages.${system}.dsh-file-icons}"
+            dumped="$(dsh --profile web --dump-config)"
+            echo "$dumped" | grep -Fq "name: dsh-file-icons"
             touch "$out"
           '';
 

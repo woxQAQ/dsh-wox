@@ -7,6 +7,8 @@ dev_dsh_home := justfile_directory() / ".dev-dsh-home"
 agy_plugin_dir := justfile_directory() / "plugins/dsh-llm-agy-acp"
 shell_plugin_dir := justfile_directory() / "plugins/dsh-shell"
 sidebar_plugin_dir := justfile_directory() / "plugins/dsh-sidebar-enhance"
+mermaid_plugin_dir := justfile_directory() / "plugins/dsh-mermaid"
+file_icons_plugin_dir := justfile_directory() / "plugins/dsh-file-icons"
 
 # List available recipes.
 default:
@@ -17,12 +19,16 @@ build-plugins:
   cd "{{agy_plugin_dir}}" && bun run build
   cd "{{shell_plugin_dir}}" && bun run build
   cd "{{sidebar_plugin_dir}}" && bun run build
+  cd "{{mermaid_plugin_dir}}" && bun run build
+  cd "{{file_icons_plugin_dir}}" && bun run build
 
 # Run plugin tests and native shell viewer tests.
 test:
   cd "{{agy_plugin_dir}}" && bun run test
   cd "{{shell_plugin_dir}}" && bun run test
   cd "{{sidebar_plugin_dir}}" && bun run test
+  cd "{{mermaid_plugin_dir}}" && bun run test
+  cd "{{file_icons_plugin_dir}}" && bun run test
   nsh test "{{shell_plugin_dir}}/app"
 
 # Run all plugin typechecks, behavioral tests, and NSH viewer checks.
@@ -34,13 +40,19 @@ check:
   cd "{{sidebar_plugin_dir}}" && bun run typecheck
   cd "{{sidebar_plugin_dir}}" && bun run build
   cd "{{sidebar_plugin_dir}}" && bun run test
+  cd "{{mermaid_plugin_dir}}" && bun run typecheck
+  cd "{{mermaid_plugin_dir}}" && bun run build
+  cd "{{mermaid_plugin_dir}}" && bun run test
+  cd "{{file_icons_plugin_dir}}" && bun run typecheck
+  cd "{{file_icons_plugin_dir}}" && bun run build
+  cd "{{file_icons_plugin_dir}}" && bun run test
   nsh check "{{shell_plugin_dir}}/app"
   nsh test "{{shell_plugin_dir}}/app"
 
 # Build local plugins and install them into the isolated `.dev-dsh-home` profile via standard `dsh plugin add`.
 dev-sync profile="web": build-plugins
   mkdir -p "{{dev_dsh_home}}"
-  DSH_HOME="{{dev_dsh_home}}" dsh plugin --profile "{{profile}}" add "file:{{shell_plugin_dir}}" "file:{{agy_plugin_dir}}" "file:{{sidebar_plugin_dir}}"
+  DSH_HOME="{{dev_dsh_home}}" dsh plugin --profile "{{profile}}" add "file:{{shell_plugin_dir}}" "file:{{agy_plugin_dir}}" "file:{{sidebar_plugin_dir}}" "file:{{mermaid_plugin_dir}}" "file:{{file_icons_plugin_dir}}"
 
 # Launch `dsh` against the isolated `.dev-dsh-home`; `dsh-shell` opens the native window automatically.
 dev profile="web": (dev-sync profile)

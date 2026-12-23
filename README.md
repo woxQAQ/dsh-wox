@@ -5,6 +5,8 @@ Personal [DeepSeek Harness (`dsh`)](https://github.com/deepseek-ai/deepseek-harn
 - `plugins/dsh-shell/` — Native desktop shell plugin built with [Native Shell (`nsh.dev`)](https://nsh.dev/) for **Linux** (GTK 4 + WebKitGTK 6.0) and **macOS** (AppKit + WKWebView)
 - `plugins/dsh-llm-agy-acp/` — Local `agy acp` LLM provider plugin bundle
 - `plugins/dsh-sidebar-enhance/` — Two-level extensible left sidebar plugin (fixed L1 activity icon rail + pluggable L2 section panels)
+- `plugins/dsh-file-icons/` — Extensible custom file-type icon plugin (Nix & Justfile icons across file tree, preview tabs, deliverables, and attachments)
+- `plugins/dsh-mermaid/` — Zero-dependency native Mermaid SVG renderer for Chat Markdown fences (`mermaid`/`mmd`) and standalone `.mmd`/`.mermaid` previews
 - `nix/` & `flake.nix` — Reproducible Nix packaging pulling `dsh` directly from [`numtide/llm-agents.nix`](https://github.com/numtide/llm-agents.nix) and exporting `homeManagerModules.default`
 
 ## Usage
@@ -24,6 +26,8 @@ nix build .#dsh-shell-viewer   # packaged Native Shell (nsh) WebView runtime bin
 nix build .#dsh-desktop-entry  # optional .desktop entry & `dsh-desktop` wrapper exec'ing `dsh web`
 nix build .#dsh-llm-agy-acp    # local `agy acp` LLM provider plugin bundle
 nix build .#dsh-sidebar-enhance # two-level extensible left sidebar plugin bundle
+nix build .#dsh-file-icons      # Nix & Justfile file-type icon plugin bundle
+nix build .#dsh-mermaid         # zero-dependency native Mermaid SVG renderer plugin bundle
 nix build .#nsh                # Native Shell CLI & prebuilt desktop runtime
 nix build .#dsh                # dsh re-exported from llm-agents
 ```
@@ -80,6 +84,8 @@ in
         dshWox.dsh-shell
         dshWox.dsh-llm-agy-acp
         dshWox.dsh-sidebar-enhance
+        dshWox.dsh-file-icons
+        dshWox.dsh-mermaid
       ];
     };
   };
