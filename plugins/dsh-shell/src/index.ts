@@ -1,6 +1,6 @@
 /**
- * `dsh-shell` — DeepSeek Harness Host plugin that opens the Web UI inside a
- * native desktop window powered by Native Shell (nsh).
+ * `dsh-shell` — DeepSeek Harness Host plugin that opens the Web UI inside an
+ * Electron desktop window.
  */
 
 import { Context } from '@deepseek-ai/cordis'
@@ -17,8 +17,10 @@ export type { Config as ShellConfig } from './config.ts'
 export {
   DSH_SHELL_PROFILE_ENV,
   DSH_SHELL_URL_ENV,
+  DSH_SHELL_WM_CLASS,
   ShellController,
   collectEntryUrl,
+  electronPlatformArgs,
   isHeadlessLinux,
   readRuntimeMetadata,
   redactDiagnostics,

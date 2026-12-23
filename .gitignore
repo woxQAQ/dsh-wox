@@ -1,8 +1,8 @@
-.nsh/
 .dev-dsh-home/
 target/
 result
 result-*
 node_modules/
 plugins/*/lib/
+plugins/dsh-shell/app/dist/
 .DS_Store

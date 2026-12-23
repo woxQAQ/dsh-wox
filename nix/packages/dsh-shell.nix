@@ -53,7 +53,7 @@ stdenvNoCC.mkDerivation {
   '';
 
   meta = {
-    description = "Native Shell (nsh) desktop window plugin bundle for DeepSeek Harness (dsh)";
+    description = "Electron desktop window plugin bundle for DeepSeek Harness (dsh)";
     license = lib.licenses.asl20;
     platforms = [
       "x86_64-linux"

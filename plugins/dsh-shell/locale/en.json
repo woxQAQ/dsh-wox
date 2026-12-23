@@ -1,6 +1,6 @@
 {
   "meta": {
-    "title": "Native desktop shell",
-    "description": "Opens the DeepSeek Harness Web UI inside a native desktop window (GTK 4 + WebKitGTK on Linux, AppKit + WKWebView on macOS) instead of the system browser. Pass --no-open or run over SSH to keep dsh headless. By default, quitting the window exits dsh (configure exitOnClose: false in cordis.patch.yml to keep the server running). Removing this bundle restores default browser launch."
+    "title": "Desktop shell",
+    "description": "Opens the DeepSeek Harness Web UI inside an Electron desktop window on Linux and macOS instead of the system browser. Pass --no-open or run over SSH to keep dsh headless. By default, quitting the window exits dsh (configure exitOnClose: false in cordis.patch.yml to keep the server running). Removing this bundle restores default browser launch."
   }
 }

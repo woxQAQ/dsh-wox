@@ -2,7 +2,7 @@
 
 Personal [DeepSeek Harness (`dsh`)](https://github.com/deepseek-ai/deepseek-harness) distribution following DSH's *everything is a plugin* architecture:
 
-- `plugins/dsh-shell/` — Native desktop shell plugin built with [Native Shell (`nsh.dev`)](https://nsh.dev/) for **Linux** (GTK 4 + WebKitGTK 6.0) and **macOS** (AppKit + WKWebView)
+- `plugins/dsh-shell/` — Electron desktop shell plugin for **Linux** (native Wayland / X11) and **macOS**
 - `plugins/dsh-llm-agy-acp/` — Local `agy acp` LLM provider plugin bundle
 - `plugins/dsh-sidebar-enhance/` — Two-level extensible left sidebar plugin (fixed L1 activity icon rail + pluggable L2 section panels)
 - `plugins/dsh-file-icons/` — Extensible custom file-type icon plugin (Nix & Justfile icons across file tree, preview tabs, deliverables, and attachments)
@@ -21,14 +21,13 @@ dsh web --no-open    # headless web server without launching a window
 Build outputs:
 
 ```sh
-nix build .#dsh-shell          # default: native shell DSH plugin bundle (references dsh-shell-viewer)
-nix build .#dsh-shell-viewer   # packaged Native Shell (nsh) WebView runtime binary
+nix build .#dsh-shell          # default: Electron desktop shell DSH plugin bundle (references dsh-shell-viewer)
+nix build .#dsh-shell-viewer   # packaged Electron desktop viewer binary
 nix build .#dsh-desktop-entry  # optional .desktop entry & `dsh-desktop` wrapper exec'ing `dsh web`
 nix build .#dsh-llm-agy-acp    # local `agy acp` LLM provider plugin bundle
 nix build .#dsh-sidebar-enhance # two-level extensible left sidebar plugin bundle
 nix build .#dsh-file-icons      # Nix & Justfile file-type icon plugin bundle
 nix build .#dsh-mermaid         # zero-dependency native Mermaid SVG renderer plugin bundle
-nix build .#nsh                # Native Shell CLI & prebuilt desktop runtime
 nix build .#dsh                # dsh re-exported from llm-agents
 ```
 
@@ -49,7 +48,7 @@ Local end-to-end development uses an isolated `.dev-dsh-home/` directory (gitign
 nix develop
 just dev        # build plugins -> install into .dev-dsh-home -> run `dsh --profile web`
 just dev-web    # same isolated profile, headless `dsh --profile web --no-open`
-just check      # typecheck + behavioral tests + nsh check/test
+just check      # typecheck + behavioral tests for all plugins and the Electron viewer
 just dev-clean  # reset .dev-dsh-home
 ```
 

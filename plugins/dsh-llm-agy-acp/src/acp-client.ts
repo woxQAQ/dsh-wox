@@ -13,6 +13,7 @@ export interface AcpChild {
   stdin: Writable
   stdout: Readable
   exited: Promise<{ code: number | null; signal: string | null }>
+  waitForExit?: () => Promise<unknown>
   terminate(): void
   stderrTail(): string
 }
@@ -234,12 +235,16 @@ export class AcpClient {
     const reason = new Error('ACP client stopped')
     this.peer?.close(reason)
     this.fail(reason)
-    this.child?.terminate()
-    if (this.child === undefined) return Promise.resolve()
+    const child = this.child
+    child?.terminate()
+    if (child === undefined) return Promise.resolve()
+    const settle = child.waitForExit !== undefined
+      ? Promise.allSettled([this.childExit, child.waitForExit()])
+      : this.childExit
     return new Promise<void>((resolve) => {
       const timer = setTimeout(resolve, graceMs)
       timer.unref?.()
-      void this.childExit.finally(() => {
+      void settle.finally(() => {
         clearTimeout(timer)
         resolve()
       })
@@ -250,17 +255,23 @@ export class AcpClient {
     params: Record<string, unknown>,
     listener: AcpSessionListener,
     timeoutMs: number,
+    signal?: AbortSignal,
   ): Promise<AcpNewSessionResult> {
-    const result = await this.link().request<AcpNewSessionResult>('session/new', params, { timeoutMs })
+    const result = await this.link().request<AcpNewSessionResult>('session/new', params, { timeoutMs, signal })
     this.listeners.set(result.sessionId, listener)
     return result
   }
 
-  async setConfigOption(sessionId: string, configId: string, value: string): Promise<AcpConfigOption[]> {
+  async setConfigOption(
+    sessionId: string,
+    configId: string,
+    value: string,
+    signal?: AbortSignal,
+  ): Promise<AcpConfigOption[]> {
     const result = await this.link().request<{ configOptions?: AcpConfigOption[] }>(
       'session/set_config_option',
       { sessionId, configId, value },
-      { timeoutMs: 30_000 },
+      { timeoutMs: 30_000, signal },
     )
     return result?.configOptions ?? []
   }

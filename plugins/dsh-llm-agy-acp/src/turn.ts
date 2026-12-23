@@ -74,8 +74,8 @@ class AsyncQueue<T> {
   }
 
   take(signal?: AbortSignal): Promise<T | undefined> {
-    if (this.items.length > 0) return Promise.resolve(this.items.shift()!)
     if (signal?.aborted === true) return Promise.resolve(undefined)
+    if (this.items.length > 0) return Promise.resolve(this.items.shift()!)
     return new Promise<T | undefined>((resolve) => {
       const onItem = (item: T): void => {
         signal?.removeEventListener('abort', onAbort)
@@ -143,12 +143,16 @@ export interface AcpTurnOptions {
   readonly emitSessionEvent?: ((type: string, data: Record<string, unknown>) => void) | undefined
   /** Fallback reasoning trace when `emitSessionEvent` is unavailable (e.g. standalone headless usage). */
   readonly traceNativeTools: boolean
+  /** Invoked at most once when DSH aborts or prematurely closes this turn. */
+  readonly onCancel?: (() => void) | undefined
 }
 
 export class AcpTurn {
   private readonly events = new AsyncQueue<TurnEvent>()
   /** Supplemental MCP calls handed to DSH whose tool results have not returned yet. */
   readonly pendingCalls = new Map<string, ParkedCall>()
+  /** All unsettled MCP calls created by `park()`, including ones still queued or coalescing. */
+  private readonly unsettledCalls = new Set<ParkedCall>()
   /** Native calls waiting for rich `rawInput` / `locations` before emitting a step event or trace. */
   private readonly pendingDescriptions = new Map<string, NativeToolCallInfo>()
   /** Running `agy/step` ids keyed by ACP `toolCallId`, awaiting terminal settlement. */
@@ -164,6 +168,9 @@ export class AcpTurn {
   private noticeHold = ''
   private readonly usageTracker = new TurnUsageTracker()
   private observedToolCalls = 0
+  private cancelNotified = false
+  private watchedSignal: AbortSignal | undefined
+  private watchedAbortHandler: (() => void) | undefined
   finished = false
   abandoned = false
   produced = false
@@ -172,6 +179,44 @@ export class AcpTurn {
 
   hasPendingDshResults(): boolean {
     return this.pendingCalls.size > 0
+  }
+
+  /**
+   * Bind the DSH turn's `AbortSignal` across the entire lifetime of this ACP
+   * turn (including while suspended at `yield` or parked awaiting DSH tool
+   * execution) so stopping DSH immediately forwards `session/cancel` to `agy`.
+   */
+  watchSignal(signal: AbortSignal | undefined): void {
+    if (signal === this.watchedSignal) return
+    this.unwatchSignal()
+    if (signal === undefined || this.abandoned || this.finished) return
+    if (signal.aborted) {
+      this.cancel(new LlmError('Request aborted', 'ABORTED'))
+      return
+    }
+    const onAbort = (): void => {
+      this.cancel(new LlmError('Request aborted', 'ABORTED'))
+    }
+    this.watchedSignal = signal
+    this.watchedAbortHandler = onAbort
+    signal.addEventListener('abort', onAbort, { once: true })
+  }
+
+  private unwatchSignal(): void {
+    if (this.watchedSignal !== undefined && this.watchedAbortHandler !== undefined) {
+      this.watchedSignal.removeEventListener('abort', this.watchedAbortHandler)
+    }
+    this.watchedSignal = undefined
+    this.watchedAbortHandler = undefined
+  }
+
+  /** Idempotently notify `agy` (`session/cancel`) and abandon the local turn. */
+  cancel(reason: Error = new LlmError('Request aborted', 'ABORTED')): void {
+    if (!this.cancelNotified && !this.finished) {
+      this.cancelNotified = true
+      this.options.onCancel?.()
+    }
+    this.abandon(reason)
   }
 
   onUpdate(update: AcpSessionUpdate): void {
@@ -225,6 +270,7 @@ export class AcpTurn {
       argumentsJson: JSON.stringify(args),
       result: deferred<BridgeToolResult>(),
     }
+    this.unsettledCalls.add(call)
     this.issuedIds.add(id)
     this.events.push({ kind: 'park', call })
     return call
@@ -232,6 +278,7 @@ export class AcpTurn {
 
   pushDone(result: AcpPromptResult): void {
     if (this.abandoned) return
+    this.unwatchSignal()
     this.flushPendingDescriptions()
     this.flushNoticeHold(true)
     const status = result.stopReason === 'cancelled' ? 'cancelled' : 'completed'
@@ -241,6 +288,7 @@ export class AcpTurn {
 
   pushError(error: Error): void {
     if (this.abandoned) return
+    this.unwatchSignal()
     this.settleAllOpenSteps('failed', error.message)
     this.events.push({ kind: 'error', error })
   }
@@ -249,9 +297,11 @@ export class AcpTurn {
     if (this.abandoned) return
     this.abandoned = true
     this.finished = true
-    for (const call of this.pendingCalls.values()) {
+    this.unwatchSignal()
+    for (const call of this.unsettledCalls) {
       call.result.reject(reason)
     }
+    this.unsettledCalls.clear()
     this.pendingCalls.clear()
     this.settleAllOpenSteps('cancelled', reason.message)
     this.events.push({ kind: 'error', error: reason })
@@ -277,6 +327,7 @@ export class AcpTurn {
 
     for (const { call, message } of matchedMcp) {
       this.pendingCalls.delete(call.id)
+      this.unsettledCalls.delete(call)
       const content: BridgeContent[] = []
       const textParts: string[] = []
       for (const block of message.content) {
@@ -304,11 +355,13 @@ export class AcpTurn {
   async *pumpStep(options: {
     signal?: AbortSignal | undefined
     parkSettleMs: number
-    onCancel(): void
   }): AsyncGenerator<StreamChunk> {
     let blockIndex = 0
     let activeKind: 'reasoning' | 'text' | undefined
     let activeText = ''
+    let stepSettled = false
+
+    this.watchSignal(options.signal)
 
     const closeActiveBlock = function* (): Generator<StreamChunk> {
       if (activeKind === undefined) return
@@ -337,109 +390,130 @@ export class AcpTurn {
         : { type: 'text-delta', index: blockIndex, text }
     }
 
-    for (;;) {
-      const event = await this.events.take(options.signal)
-      if (event === undefined || options.signal?.aborted === true) {
-        yield* closeActiveBlock()
-        options.onCancel()
-        this.abandon(new LlmError('Request aborted', 'ABORTED'))
-        yield {
-          type: 'finish',
-          reason: { kind: 'aborted', failure: { code: 'ABORTED', message: 'Request aborted' } },
-        }
-        return
-      }
-
-      if (event.kind === 'usage') {
-        this.usageTracker.observeUpdate(event.update)
-        continue
-      }
-
-      if (event.kind === 'thought') {
-        this.produced = true
-        yield* emitDelta('reasoning', event.text)
-        continue
-      }
-
-      if (event.kind === 'text') {
-        this.produced = true
-        yield* emitDelta('text', event.text)
-        continue
-      }
-
-      if (event.kind === 'park') {
-        this.produced = true
-        const mcpBatch: ParkedCall[] = [event.call]
-
-        if (options.parkSettleMs > 0) {
-          await sleep(options.parkSettleMs, options.signal)
-          while (this.events.peek()?.kind === 'park') {
-            const next = this.events.shift()!
-            if (next.kind === 'park') mcpBatch.push(next.call)
-          }
-        }
-
-        yield* closeActiveBlock()
-
-        for (const call of mcpBatch) {
-          this.pendingCalls.set(call.id, call)
-          yield { type: 'block-start', index: blockIndex, blockType: 'tool-call' }
-          yield {
-            type: 'tool-call-delta',
-            index: blockIndex,
-            id: call.id,
-            name: call.name,
-            argumentsDelta: call.argumentsJson,
-          }
-          yield {
-            type: 'block-end',
-            index: blockIndex,
-            block: {
-              type: 'tool-call',
-              id: call.id,
-              name: call.name,
-              arguments: call.argumentsJson,
-            },
-          }
-          blockIndex += 1
-        }
-
-        const stepUsage: TokenUsage | undefined = this.usageTracker.takeStepUsage()
-        if (stepUsage !== undefined) {
-          yield { type: 'usage', usage: stepUsage }
-        }
-        yield { type: 'finish', reason: { kind: 'tool-calls' } }
-        return
-      }
-
-      if (event.kind === 'error') {
-        yield* closeActiveBlock()
-        this.finished = true
-        throw event.error
-      }
-
-      if (event.kind === 'done') {
-        yield* closeActiveBlock()
-        this.finished = true
-        const usage: TokenUsage | undefined = this.usageTracker.takeStepUsage(event.result.usage, {
-          internalCalls: this.observedToolCalls + 1,
-        })
-        if (usage !== undefined) {
-          yield { type: 'usage', usage }
-        }
-        if (event.result.stopReason === 'cancelled') {
+    try {
+      for (;;) {
+        const event = await this.events.take(options.signal)
+        if (event === undefined || options.signal?.aborted === true) {
+          yield* closeActiveBlock()
+          this.cancel(new LlmError('Request aborted', 'ABORTED'))
+          stepSettled = true
           yield {
             type: 'finish',
-            reason: { kind: 'aborted', failure: { code: 'ABORTED', message: 'ACP turn cancelled' } },
+            reason: { kind: 'aborted', failure: { code: 'ABORTED', message: 'Request aborted' } },
           }
           return
         }
-        if (!this.produced) {
-          throw new LlmError('Antigravity ACP returned an empty response', 'EMPTY_RESPONSE')
+
+        if (event.kind === 'usage') {
+          this.usageTracker.observeUpdate(event.update)
+          continue
         }
-        const kind = event.result.stopReason === 'max_tokens' ? 'max-tokens' : 'stop'
-        yield { type: 'finish', reason: { kind } }
-        return
+
+        if (event.kind === 'thought') {
+          this.produced = true
+          yield* emitDelta('reasoning', event.text)
+          continue
+        }
+
+        if (event.kind === 'text') {
+          this.produced = true
+          yield* emitDelta('text', event.text)
+          continue
+        }
+
+        if (event.kind === 'park') {
+          this.produced = true
+          const mcpBatch: ParkedCall[] = [event.call]
+
+          if (options.parkSettleMs > 0) {
+            await sleep(options.parkSettleMs, options.signal)
+            if (isAborted(options.signal) || this.abandoned) {
+              yield* closeActiveBlock()
+              this.cancel(new LlmError('Request aborted', 'ABORTED'))
+              stepSettled = true
+              yield {
+                type: 'finish',
+                reason: { kind: 'aborted', failure: { code: 'ABORTED', message: 'Request aborted' } },
+              }
+              return
+            }
+            while (this.events.peek()?.kind === 'park') {
+              const next = this.events.shift()!
+              if (next.kind === 'park') mcpBatch.push(next.call)
+            }
+          }
+
+          yield* closeActiveBlock()
+
+          for (const call of mcpBatch) {
+            this.pendingCalls.set(call.id, call)
+            yield { type: 'block-start', index: blockIndex, blockType: 'tool-call' }
+            yield {
+              type: 'tool-call-delta',
+              index: blockIndex,
+              id: call.id,
+              name: call.name,
+              argumentsDelta: call.argumentsJson,
+            }
+            yield {
+              type: 'block-end',
+              index: blockIndex,
+              block: {
+                type: 'tool-call',
+                id: call.id,
+                name: call.name,
+                arguments: call.argumentsJson,
+              },
+            }
+            blockIndex += 1
+          }
+
+          const stepUsage: TokenUsage | undefined = this.usageTracker.takeStepUsage()
+          if (stepUsage !== undefined) {
+            yield { type: 'usage', usage: stepUsage }
+          }
+          stepSettled = true
+          yield { type: 'finish', reason: { kind: 'tool-calls' } }
+          return
+        }
+
+        if (event.kind === 'error') {
+          yield* closeActiveBlock()
+          this.finished = true
+          this.unwatchSignal()
+          stepSettled = true
+          throw event.error
+        }
+
+        if (event.kind === 'done') {
+          yield* closeActiveBlock()
+          this.finished = true
+          this.unwatchSignal()
+          const usage: TokenUsage | undefined = this.usageTracker.takeStepUsage(event.result.usage, {
+            internalCalls: this.observedToolCalls + 1,
+          })
+          if (usage !== undefined) {
+            yield { type: 'usage', usage }
+          }
+          stepSettled = true
+          if (event.result.stopReason === 'cancelled') {
+            yield {
+              type: 'finish',
+              reason: { kind: 'aborted', failure: { code: 'ABORTED', message: 'ACP turn cancelled' } },
+            }
+            return
+          }
+          if (!this.produced) {
+            throw new LlmError('Antigravity ACP returned an empty response', 'EMPTY_RESPONSE')
+          }
+          const kind = event.result.stopReason === 'max_tokens' ? 'max-tokens' : 'stop'
+          yield { type: 'finish', reason: { kind } }
+          return
+        }
+      }
+    } finally {
+      if ((!stepSettled || options.signal?.aborted === true) && !this.finished) {
+        this.cancel(new LlmError('Request aborted', 'ABORTED'))
       }
     }
   }
@@ -606,6 +680,10 @@ function mergeToolCallInfo(
       tool: incoming.detail.tool !== 'builtin' ? incoming.detail.tool : existing.detail.tool,
     },
   }
+}
+
+function isAborted(signal: AbortSignal | undefined): boolean {
+  return signal?.aborted === true
 }
 
 function sleep(ms: number, signal?: AbortSignal): Promise<void> {

@@ -1,12 +1,12 @@
 {
   "name": "dsh-shell",
   "version": "0.1.0",
-  "description": "Native Shell (nsh) desktop window plugin for DeepSeek Harness (dsh).",
+  "description": "Electron desktop window plugin for DeepSeek Harness (dsh).",
   "keywords": [
     "dsh",
     "dsh-plugin",
     "dsh-bundle",
-    "nsh",
+    "electron",
     "desktop",
     "shell"
   ],

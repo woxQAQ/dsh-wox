@@ -1,0 +1,7 @@
+{
+  "name": "dsh-shell-viewer",
+  "productName": "DeepSeek Harness",
+  "version": "0.1.0",
+  "private": true,
+  "main": "dist/main.cjs"
+}

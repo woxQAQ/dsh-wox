@@ -118,12 +118,70 @@ describe('dsh-shell host plugin behavior', () => {
       url: string | null
       profile: string | null
       argv: string[]
+      electronRunAsNode?: string | null
     }
     expect(report.url).toBe('http://127.0.0.1:41234/?token=top-secret-token')
     expect(report.profile).toBe('work')
     expect(report.argv.join(' ')).not.toContain('top-secret-token')
 
     await fork.dispose()
+  })
+
+  test('strips ELECTRON_RUN_AS_NODE and passes Wayland Ozone flags in Linux checkout mode', async () => {
+    const dir = makeTempDir()
+    const reportPath = join(dir, 'env-report.json')
+    const viewerScript = writeFakeViewer(dir, `
+      import { writeFileSync } from 'node:fs'
+      writeFileSync(${JSON.stringify(reportPath)}, JSON.stringify({
+        electronRunAsNode: process.env.ELECTRON_RUN_AS_NODE ?? null,
+      }))
+      process.exit(0)
+    `)
+
+    const ctx = createHostContext()
+    const controller = new DshShell.ShellController({
+      ctx,
+      config: DshShell.Config({
+        open: true,
+        exitOnClose: false,
+        command: process.execPath,
+        args: [viewerScript],
+      }),
+      env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
+    })
+    controller.open()
+    await waitUntil(() => !controller.isOpen())
+    const report = JSON.parse(readFileSync(reportPath, 'utf8')) as { electronRunAsNode: string | null }
+    expect(report.electronRunAsNode).toBeNull()
+    await controller.dispose()
+
+    const appDir = join(dir, 'app')
+    writeFileSync(join(dir, 'dummy'), '')
+    const { mkdirSync } = await import('node:fs')
+    mkdirSync(appDir, { recursive: true })
+    writeFileSync(join(appDir, 'package.json'), '{"main":"dist/main.cjs"}\n')
+
+    const waylandSpec = DshShell.resolveViewerLaunch(
+      { command: undefined, args: ['--extra'] },
+      { devAppDir: appDir },
+      dir,
+      'linux',
+      { WAYLAND_DISPLAY: 'wayland-0' },
+    )
+    expect(waylandSpec.command).toBe('electron')
+    expect(waylandSpec.args).toContain(`--class=${DshShell.DSH_SHELL_WM_CLASS}`)
+    expect(waylandSpec.args).toContain('--ozone-platform-hint=auto')
+    expect(waylandSpec.args).toContain('--enable-wayland-ime=true')
+    expect(waylandSpec.args.slice(-2)).toEqual([appDir, '--extra'])
+
+    const macSpec = DshShell.resolveViewerLaunch(
+      { command: undefined, args: [] },
+      { devAppDir: appDir },
+      dir,
+      'darwin',
+      {},
+    )
+    expect(macSpec).toEqual({ command: 'electron', args: [appDir] })
   })
 
   test('keeps dsh alive when exitOnClose is false and allows reopening via ctx.nativeShell.open()', async () => {

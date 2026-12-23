@@ -42,6 +42,7 @@ function makeHarness(
     canReadImages?: boolean
     readImage?: () => Promise<{ data: string; mimeType: string }>
     captureEvents?: boolean
+    cancelGraceMs?: number
   } = {},
 ) {
   const config = {
@@ -58,6 +59,7 @@ function makeHarness(
     spawnAcp: fake.spawn,
     canReadImages: () => opts.canReadImages ?? false,
     readImage: opts.readImage,
+    ...(opts.cancelGraceMs !== undefined ? { cancelGraceMs: opts.cancelGraceMs } : {}),
     ...(opts.captureEvents
       ? {
           appendSessionEvent: (sessionId, type, data) => {
@@ -901,5 +903,236 @@ describe('dsh-llm-agy-acp end-to-end behavior', () => {
     expect(reasoningText).not.toContain('run_code.json')
     expect(reasoningText).not.toContain('call_mcp_tool')
     expect(reasoningText).toContain('- `run_command` `ls -la`\n\nNext thought paragraph.')
+  })
+
+  it('propagates session/cancel and halts step updates when DSH aborts mid-yield (iterator.return) or breaks early', async () => {
+    let promptAborted = false
+    let sessionRef: { emitUpdate(update: Record<string, unknown>): void } | undefined
+
+    const fake = createFakeAgyServer(async (session, prompt, signal) => {
+      sessionRef = session
+      const text = prompt.map(b => (b as { text?: string }).text ?? '').join('\n')
+      session.emitUpdate({
+        sessionUpdate: 'tool_call',
+        toolCallId: 'running-cmd',
+        name: 'run_command',
+        kind: 'execute',
+        rawInput: { CommandLine: 'sleep 60' },
+        status: 'in_progress',
+      })
+      session.emitUpdate({
+        sessionUpdate: 'agent_thought_chunk',
+        content: { type: 'text', text: `streaming-${text}` },
+      })
+      return await new Promise((resolve) => {
+        signal.addEventListener('abort', () => {
+          promptAborted = true
+          // Emit a late native tool update after cancellation to ensure abandoned turn drops it.
+          session.emitUpdate({
+            sessionUpdate: 'tool_call',
+            toolCallId: 'late-cmd',
+            name: 'run_command',
+            kind: 'execute',
+            rawInput: { CommandLine: 'echo should-not-appear' },
+            status: 'completed',
+          })
+          resolve({ stopReason: 'cancelled' })
+        }, { once: true })
+      })
+    })
+
+    const { adapter, sessionEvents } = makeHarness(fake, {}, { captureEvents: true })
+
+    // 1. Reproduce dsh-agent-loop's exact abort pattern: abort fires while generator is suspended at `yield`,
+    //    and `for await` throws `signal.throwIfAborted()`, invoking `iterator.return()`.
+    const ac = new AbortController()
+    let threwAbort = false
+    try {
+      for await (const chunk of adapter.stream({
+        provider: 'agy',
+        model: 'gemini-4-neon',
+        sessionId: 'abort-mid-yield' as GenerateOptions['sessionId'],
+        signal: ac.signal,
+        messages: [createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'one' }] })],
+      })) {
+        if (chunk.type === 'reasoning-delta') {
+          ac.abort(new Error('user stop'))
+          ac.signal.throwIfAborted()
+        }
+      }
+    } catch {
+      threwAbort = true
+    }
+
+    await new Promise(resolve => setTimeout(resolve, 30))
+    expect(threwAbort).toBe(true)
+    expect(promptAborted).toBe(true)
+    expect(fake.cancelledSessions.length).toBe(1)
+
+    // In-flight running native step was settled as cancelled, and late updates after abort are ignored.
+    const stepStarts = sessionEvents.filter(e => e.type === AGY_STEP_START_EVENT)
+    const stepEnds = sessionEvents.filter(e => e.type === AGY_STEP_END_EVENT)
+    expect(stepStarts.length).toBe(1)
+    expect(stepEnds.length).toBe(1)
+    expect(stepEnds[0]?.data.status).toBe('cancelled')
+
+    // Even if agy emits another update later, the stopped session must stay clean.
+    sessionRef?.emitUpdate({
+      sessionUpdate: 'tool_call',
+      toolCallId: 'even-later-cmd',
+      name: 'run_command',
+      kind: 'execute',
+      rawInput: { CommandLine: 'echo still-ignored' },
+      status: 'completed',
+    })
+    expect(sessionEvents.filter(e => e.type === AGY_STEP_START_EVENT).length).toBe(1)
+
+    // 2. Consumer breaking out of `for await` without an AbortSignal must also cancel agy.
+    promptAborted = false
+    for await (const chunk of adapter.stream({
+      provider: 'agy',
+      model: 'gemini-4-neon',
+      sessionId: 'break-no-signal' as GenerateOptions['sessionId'],
+      messages: [createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'two' }] })],
+    })) {
+      if (chunk.type === 'reasoning-delta') break
+    }
+    await new Promise(resolve => setTimeout(resolve, 30))
+    expect(promptAborted).toBe(true)
+    expect(fake.cancelledSessions.length).toBe(2)
+  })
+
+  it('cancels agy and unblocks parked MCP calls when DSH stops during tool execution or ends the turn', async () => {
+    let mcpSettled: Record<string, unknown> | undefined
+    let promptAborted = false
+    let releaseAux!: () => void
+    const auxGate = new Promise<void>((resolve) => {
+      releaseAux = resolve
+    })
+
+    const fake = createFakeAgyServer(async (session, prompt, signal) => {
+      const text = prompt.map(b => (b as { text?: string }).text ?? '').join('\n')
+      if (text.includes('AUX_TITLE')) {
+        await auxGate
+        session.emitUpdate({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Short Title' } })
+        return { stopReason: 'end_turn' }
+      }
+      await session.callMcp('initialize', { protocolVersion: '2025-06-18' })
+      session.emitUpdate({ sessionUpdate: 'tool_call', toolCallId: 'mcp-wait', name: 'mcp_dsh_ask_user_question', kind: 'other' })
+      await session.requestPermission({ toolCallId: 'mcp-wait', name: 'mcp_dsh_ask_user_question', kind: 'other' })
+      signal.addEventListener('abort', () => {
+        promptAborted = true
+      }, { once: true })
+      const mcpRes = await session.callMcp('tools/call', { name: 'ask_user_question', arguments: { q: 'wait?' } })
+      mcpSettled = mcpRes.body as Record<string, unknown>
+      return { stopReason: signal.aborted ? 'cancelled' : 'end_turn' }
+    })
+
+    const { adapter, runtime } = makeHarness(fake)
+    const tools: ToolSchema[] = [
+      { name: 'ask_user_question', description: 'Ask user', parameters: { type: 'object', properties: { q: { type: 'string' } } } },
+    ]
+
+    // 1. Stream parks on MCP tool call and returns `tool-calls`; user clicks stop while DSH is waiting on the tool.
+    const ac = new AbortController()
+    const step1 = await collectStream(adapter.stream({
+      provider: 'agy',
+      model: 'gemini-4-neon',
+      sessionId: 'parked-abort' as GenerateOptions['sessionId'],
+      signal: ac.signal,
+      tools,
+      messages: [createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'ask me' }] })],
+    }))
+    expect(step1.at(-1)).toEqual({ type: 'finish', reason: { kind: 'tool-calls' } })
+
+    ac.abort(new Error('user stop while tool parked'))
+    await new Promise(resolve => setTimeout(resolve, 40))
+    expect(promptAborted).toBe(true)
+    expect(fake.cancelledSessions.length).toBe(1)
+    expect((mcpSettled?.result as { isError?: boolean } | undefined)?.isError).toBe(true)
+
+    // 2. Non-signal DSH `turn/end` cancels the parked main turn without disrupting a concurrent auxiliary title turn.
+    promptAborted = false
+    mcpSettled = undefined
+    const mainSessionId = 'parked-turn-end' as GenerateOptions['sessionId']
+    const parkedStep = await collectStream(adapter.stream({
+      provider: 'agy',
+      model: 'gemini-4-neon',
+      sessionId: mainSessionId,
+      tools,
+      messages: [createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'ask again' }] })],
+    }))
+    expect(parkedStep.at(-1)).toEqual({ type: 'finish', reason: { kind: 'tool-calls' } })
+
+    const auxPromise = collectStream(adapter.stream({
+      provider: 'agy',
+      model: 'gemini-4-neon',
+      sessionId: mainSessionId,
+      purpose: 'session-title' as GenerateOptions['purpose'],
+      system: 'Title',
+      messages: [createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'AUX_TITLE' }] })],
+    }))
+
+    runtime.cancelSessionTurn(mainSessionId, 'DSH turn ended')
+    await new Promise(resolve => setTimeout(resolve, 40))
+    expect(promptAborted).toBe(true)
+    expect((mcpSettled?.result as { isError?: boolean } | undefined)?.isError).toBe(true)
+
+    releaseAux()
+    const auxChunks = await auxPromise
+    const auxText = auxChunks.find(c => c.type === 'block-end' && c.block.type === 'text')
+    expect(auxText?.type === 'block-end' && auxText.block.type === 'text' ? auxText.block.text : '').toBe('Short Title')
+  })
+
+  it('escalates to session/close when an agy worker ignores session/cancel, then cleanly opens a fresh session on next turn', async () => {
+    let hangForever = true
+    const fake = createFakeAgyServer(async (session, prompt) => {
+      const text = prompt.map(b => (b as { text?: string }).text ?? '').join('\n')
+      if (hangForever && text.includes('STUCK')) {
+        session.emitUpdate({ sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'working...' } })
+        // Intentionally ignore `signal` (simulating a wedged worker that fails to honor session/cancel).
+        return await new Promise(() => undefined)
+      }
+      session.emitUpdate({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'fresh reply' } })
+      return { stopReason: 'end_turn' }
+    })
+
+    const { adapter } = makeHarness(fake, {}, { cancelGraceMs: 60 })
+    const sessionId = 'wedged-worker' as GenerateOptions['sessionId']
+    const ac = new AbortController()
+
+    try {
+      for await (const chunk of adapter.stream({
+        provider: 'agy',
+        model: 'gemini-4-neon',
+        sessionId,
+        signal: ac.signal,
+        messages: [createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'STUCK' }] })],
+      })) {
+        if (chunk.type === 'reasoning-delta') {
+          ac.abort()
+          ac.signal.throwIfAborted()
+        }
+      }
+    } catch {
+      // Expected abort throw.
+    }
+
+    expect(fake.cancelledSessions.length).toBe(1)
+    // After cancelGraceMs elapses with no prompt settlement, runtime escalates to session/close.
+    await new Promise(resolve => setTimeout(resolve, 120))
+    expect(fake.closedSessions).toContain(fake.sessionsCreated[0]!.sessionId)
+
+    // Subsequent prompt transparently creates a fresh worker session and succeeds.
+    hangForever = false
+    const nextChunks = await collectStream(adapter.stream({
+      provider: 'agy',
+      model: 'gemini-4-neon',
+      sessionId,
+      messages: [createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'retry' }] })],
+    }))
+    expect(fake.sessionsCreated.length).toBe(2)
+    const reply = nextChunks.find(c => c.type === 'block-end' && c.block.type === 'text')
+    expect(reply?.type === 'block-end' && reply.block.type === 'text' ? reply.block.text : '').toBe('fresh reply')
   })
 })

@@ -22,20 +22,20 @@ build-plugins:
   cd "{{mermaid_plugin_dir}}" && bun run build
   cd "{{file_icons_plugin_dir}}" && bun run build
 
-# Run plugin tests and native shell viewer tests.
+# Run plugin and Electron viewer behavioral tests.
 test:
   cd "{{agy_plugin_dir}}" && bun run test
   cd "{{shell_plugin_dir}}" && bun run test
   cd "{{sidebar_plugin_dir}}" && bun run test
   cd "{{mermaid_plugin_dir}}" && bun run test
   cd "{{file_icons_plugin_dir}}" && bun run test
-  nsh test "{{shell_plugin_dir}}/app"
 
-# Run all plugin typechecks, behavioral tests, and NSH viewer checks.
+# Run all plugin typechecks and behavioral tests.
 check:
   cd "{{agy_plugin_dir}}" && bun run typecheck
   cd "{{agy_plugin_dir}}" && bun run test
   cd "{{shell_plugin_dir}}" && bun run typecheck
+  cd "{{shell_plugin_dir}}" && bun run build
   cd "{{shell_plugin_dir}}" && bun run test
   cd "{{sidebar_plugin_dir}}" && bun run typecheck
   cd "{{sidebar_plugin_dir}}" && bun run build
@@ -46,8 +46,6 @@ check:
   cd "{{file_icons_plugin_dir}}" && bun run typecheck
   cd "{{file_icons_plugin_dir}}" && bun run build
   cd "{{file_icons_plugin_dir}}" && bun run test
-  nsh check "{{shell_plugin_dir}}/app"
-  nsh test "{{shell_plugin_dir}}/app"
 
 # Build local plugins and install them into the isolated `.dev-dsh-home` profile via standard `dsh plugin add`.
 dev-sync profile="web": build-plugins

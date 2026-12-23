@@ -1,5 +1,5 @@
 {
-  description = "woxQAQ's personal DeepSeek Harness (dsh) distribution — plugins & native shell";
+  description = "woxQAQ's personal DeepSeek Harness (dsh) distribution — plugins & Electron desktop shell";
 
   inputs = {
     nixpkgs.url = "github:nixos/nixpkgs/nixpkgs-unstable";
@@ -46,7 +46,6 @@
           ...
         }:
         let
-          nsh = pkgs.callPackage ./nix/packages/nsh.nix { };
           dsh-llm-agy-acp = pkgs.callPackage ./nix/packages/dsh-llm-agy-acp.nix {
             inherit dsh;
           };
@@ -59,9 +58,7 @@
           dsh-file-icons = pkgs.callPackage ./nix/packages/dsh-file-icons.nix {
             inherit dsh;
           };
-          dsh-shell-viewer = pkgs.callPackage ./nix/packages/dsh-shell-viewer.nix {
-            inherit nsh;
-          };
+          dsh-shell-viewer = pkgs.callPackage ./nix/packages/dsh-shell-viewer.nix { };
           dsh-shell = pkgs.callPackage ./nix/packages/dsh-shell.nix {
             inherit dsh dsh-shell-viewer;
           };
@@ -71,7 +68,6 @@
         in
         {
           inherit
-            nsh
             dsh
             dsh-shell
             dsh-shell-viewer
@@ -114,7 +110,6 @@
           ...
         }:
         let
-          nsh = self.packages.${system}.nsh;
           dsh = self.packages.${system}.dsh;
           shellPluginSrc = pkgs.lib.fileset.toSource {
             root = ./plugins/dsh-shell;
@@ -128,11 +123,8 @@
               ./plugins/dsh-shell/scripts
               ./plugins/dsh-shell/src
               ./plugins/dsh-shell/tests
-              ./plugins/dsh-shell/app/nsh.json
-              ./plugins/dsh-shell/app/theme.json
+              ./plugins/dsh-shell/app/package.json
               ./plugins/dsh-shell/app/tsconfig.json
-              ./plugins/dsh-shell/app/App.tsx
-              ./plugins/dsh-shell/app/App.test.tsx
               ./plugins/dsh-shell/app/assets
               ./plugins/dsh-shell/app/src
             ];
@@ -197,7 +189,7 @@
             nativeBuildInputs = [
               pkgs.bun
               pkgs.typescript
-              nsh
+              pkgs.nodejs
             ];
           } ''
             export HOME="$(mktemp -d)"
@@ -206,9 +198,11 @@
             chmod -R u+w ./plugin
             cd ./plugin
             bun scripts/build.ts --check
-            bun scripts/test.ts
             bun scripts/build.ts
-            nsh test ./app
+            bun scripts/test.ts
+            test -x "${self.packages.${system}.dsh-shell-viewer}/bin/dsh-shell-viewer"
+            test -f "${self.packages.${system}.dsh-shell-viewer}/share/dsh-shell-viewer/dist/main.cjs"
+            test -f "${self.packages.${system}.dsh-shell-viewer}/share/dsh-shell-viewer/dist/preload.cjs"
             touch "$out"
           '';
 
@@ -487,27 +481,13 @@
         {
           default = pkgs.mkShell {
             packages = [
-              selfPkgs.nsh
               selfPkgs.dsh
+              pkgs.electron
               pkgs.bun
               pkgs.typescript
               pkgs.just
               pkgs.git
-            ]
-            ++ pkgs.lib.optionals pkgs.stdenv.hostPlatform.isLinux [
-              pkgs.gtk4
-              pkgs.gsettings-desktop-schemas
-              pkgs.webkitgtk_6_0
-              pkgs.glib-networking
-              pkgs.gst_all_1.gstreamer.out
-              pkgs.gst_all_1.gst-plugins-base.out
-              pkgs.zenity
             ];
-
-            shellHook = pkgs.lib.optionalString pkgs.stdenv.hostPlatform.isLinux ''
-              export GIO_EXTRA_MODULES="${pkgs.glib-networking}/lib/gio/modules''${GIO_EXTRA_MODULES:+:$GIO_EXTRA_MODULES}"
-              export XDG_DATA_DIRS="${pkgs.gtk4}/share/gsettings-schemas/${pkgs.gtk4.name}:${pkgs.gsettings-desktop-schemas}/share/gsettings-schemas/${pkgs.gsettings-desktop-schemas.name}''${XDG_DATA_DIRS:+:$XDG_DATA_DIRS}"
-            '';
           };
         }
       );

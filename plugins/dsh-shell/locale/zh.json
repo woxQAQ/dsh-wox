@@ -1,6 +1,6 @@
 {
   "meta": {
-    "title": "原生桌面壳",
-    "description": "使用原生桌面窗口（Linux 为 GTK 4 + WebKitGTK，macOS 为 AppKit + WKWebView）打开 DeepSeek Harness Web UI，替代默认系统浏览器。传入 --no-open 或通过 SSH 启动时自动保持无窗口后台模式。默认关闭窗口时会优雅退出 dsh（可在 cordis.patch.yml 中将 exitOnClose 设为 false 保持后台常驻）。移除该 bundle 即可恢复默认浏览器打开。"
+    "title": "桌面壳",
+    "description": "使用 Electron 桌面窗口（统一支持 Linux 与 macOS）打开 DeepSeek Harness Web UI，替代默认系统浏览器。传入 --no-open 或通过 SSH 启动时自动保持无窗口后台模式。默认关闭窗口时会优雅退出 dsh（可在 cordis.patch.yml 中将 exitOnClose 设为 false 保持后台常驻）。移除该 bundle 即可恢复默认浏览器打开。"
   }
 }

@@ -49,6 +49,13 @@ export interface AgyRuntimeOptions {
   isSubagentSession?: (sessionId: string) => boolean
   appendSessionEvent?: SessionEventAppender | undefined
   clientVersion?: string
+  /** Grace window (ms) after `session/cancel` before force-closing an unresponsive ACP session. */
+  cancelGraceMs?: number
+}
+
+interface InFlightPrompt {
+  readonly sessionId: string
+  readonly promise: Promise<void>
 }
 
 interface ConversationSession {
@@ -75,6 +82,8 @@ interface ConversationSession {
   model: string | undefined
   effort: Effort | undefined
   turn: AcpTurn | undefined
+  inFlightPrompt: InFlightPrompt | undefined
+  cancelTimer: ReturnType<typeof setTimeout> | undefined
   queue: Promise<void>
   busy: boolean
   lastUsed: number
@@ -82,6 +91,7 @@ interface ConversationSession {
 
 const HANDSHAKE_TIMEOUT_MS = 30_000
 const SESSION_TIMEOUT_MS = 30_000
+const DEFAULT_CANCEL_GRACE_MS = 3_000
 
 export class AgyRuntime {
   readonly catalog = new ModelCatalog()
@@ -138,7 +148,9 @@ export class AgyRuntime {
     this.disposed = true
     clearInterval(this.reaper)
     for (const conv of this.conversations.values()) {
-      conv.turn?.abandon(new LlmError('Provider disposed', 'ABORTED'))
+      this.clearCancelTimer(conv)
+      conv.turn?.cancel(new LlmError('Provider disposed', 'ABORTED'))
+      conv.turn = undefined
       this.detachTenant(conv)
     }
     this.conversations.clear()
@@ -151,6 +163,44 @@ export class AgyRuntime {
       client?.stop(),
       bridge?.close(),
     ])
+  }
+
+  /**
+   * Cancel any live or parked ACP turn owned by a DSH main session (e.g. when
+   * DSH closes a turn after a tool error/conclusion or user stop). Auxiliary
+   * sessions such as `session-title` are left untouched.
+   */
+  cancelSessionTurn(sessionId: string, reason = 'Session turn ended'): void {
+    const conv = this.conversations.get(sessionId)
+    if (conv === undefined || conv.turn === undefined || conv.turn.finished) return
+    conv.turn.cancel(new LlmError(reason, 'ABORTED'))
+  }
+
+  /**
+   * Cancel any active ACP turns belonging to `sessionId` (including auxiliary
+   * sessions) and optionally close their backing ACP sessions immediately.
+   */
+  async stopSession(
+    sessionId: string,
+    options: { close?: boolean; reason?: string } = {},
+  ): Promise<void> {
+    const reason = options.reason ?? 'Session stopped'
+    const prefix = `${sessionId}:`
+    const matches: ConversationSession[] = []
+    for (const [key, conv] of this.conversations) {
+      if (key === sessionId || key.startsWith(prefix)) matches.push(conv)
+    }
+    for (const conv of matches) {
+      if (conv.turn !== undefined && !conv.turn.finished) {
+        conv.turn.cancel(new LlmError(reason, 'ABORTED'))
+      }
+    }
+    if (options.close === true) {
+      await Promise.all(matches.map(async (conv) => {
+        await this.resetConversationSession(conv)
+        if (!conv.busy) this.conversations.delete(conv.key)
+      }))
+    }
   }
 
   renderStepsEnabled(): boolean {
@@ -170,6 +220,10 @@ export class AgyRuntime {
     if (this.disposed) {
       throw new LlmError('Antigravity ACP provider is disposed', 'TRANSPORT')
     }
+    if (isAborted(options.signal)) {
+      yield abortedFinishChunk()
+      return
+    }
     const conv = this.getOrCreateConversation(options)
     // Serialize calls belonging to the same conversation while allowing other
     // sessions (subagents, titles, compaction) to run concurrently.
@@ -178,7 +232,12 @@ export class AgyRuntime {
     conv.queue = new Promise<void>((resolve) => {
       releaseQueue = resolve
     })
-    await previous
+    const ready = await waitForPromiseOrAbort(previous, options.signal)
+    if (!ready || isAborted(options.signal)) {
+      void previous.finally(releaseQueue)
+      yield abortedFinishChunk()
+      return
+    }
     conv.busy = true
     conv.lastUsed = Date.now()
 
@@ -200,33 +259,61 @@ export class AgyRuntime {
 
     // Case 1: Resume a live ACP turn parked awaiting DSH MCP or mirror tool results.
     if (conv.turn !== undefined && !conv.turn.finished && conv.turn.hasPendingDshResults()) {
-      const delivered = await conv.turn.deliverToolResults(prepared.messages, this.options.readImage)
+      const liveTurn = conv.turn
+      if (isAborted(options.signal)) {
+        liveTurn.cancel(new LlmError('Request aborted', 'ABORTED'))
+        yield abortedFinishChunk()
+        return
+      }
+      const delivered = await liveTurn.deliverToolResults(prepared.messages, this.options.readImage)
+      if (isAborted(options.signal) || liveTurn.abandoned) {
+        liveTurn.cancel(new LlmError('Request aborted', 'ABORTED'))
+        if (conv.turn === liveTurn) conv.turn = undefined
+        yield abortedFinishChunk()
+        return
+      }
       if (delivered) {
         this.recordKnownMessageIds(conv, prepared.messages)
-        const client = this.client
-        const sessionId = conv.sessionId
-        yield* conv.turn.pumpStep({
-          signal: options.signal,
-          parkSettleMs: this.options.config.parkSettleMs,
-          onCancel: () => {
-            if (sessionId !== undefined) client?.cancel(sessionId)
-          },
-        })
-        if (conv.turn.finished) {
-          this.absorbIssuedIds(conv, conv.turn)
-          conv.turn = undefined
+        try {
+          yield* liveTurn.pumpStep({
+            signal: options.signal,
+            parkSettleMs: this.options.config.parkSettleMs,
+          })
+        } finally {
+          if (liveTurn.finished) {
+            this.absorbIssuedIds(conv, liveTurn)
+            if (conv.turn === liveTurn) conv.turn = undefined
+          }
         }
         return
       }
       // Incoming messages did not answer our parked calls (e.g. session rewound);
-      // abandon the live turn and rebuild cleanly.
-      conv.turn.abandon(new LlmError('Superseded by new request', 'ABORTED'))
-      conv.turn = undefined
+      // cancel the live turn and rebuild cleanly.
+      liveTurn.cancel(new LlmError('Superseded by new request', 'ABORTED'))
+      if (conv.turn === liveTurn) conv.turn = undefined
       await this.resetConversationSession(conv)
+    }
+
+    if (isAborted(options.signal)) {
+      yield abortedFinishChunk()
+      return
+    }
+
+    // If a prior turn was cancelled, give `agy` a brief window to finish
+    // settling its in-flight `session/prompt` before reusing the session; if it
+    // remains wedged, close and replace the session cleanly.
+    await this.waitForInFlightPrompt(conv, options.signal)
+    if (isAborted(options.signal)) {
+      yield abortedFinishChunk()
+      return
     }
 
     // Case 2: Start a fresh prompt turn on either the existing session or a new session.
     const client = await this.ensureClient()
+    if (isAborted(options.signal)) {
+      yield abortedFinishChunk()
+      return
+    }
     const desiredCwd = prepared.sessionContext.cwd ?? homedir()
     conv.sandboxMode = prepared.sessionContext.sandboxMode
     conv.writableRoots = computeWritableRoots(prepared.sessionContext, desiredCwd)
@@ -234,22 +321,32 @@ export class AgyRuntime {
     const plan = planPrompt(conv, prepared.systemDigest, desiredCwd, prepared.messages, options.provider)
     let toolDelta = ''
 
-    if (plan.rebuild || conv.sessionId === undefined) {
-      await this.openConversationSession(conv, client, {
-        cwd: desiredCwd,
-        systemAppend: prepared.systemAppend,
-        systemDigest: prepared.systemDigest,
-        tools: prepared.supplementalTools,
-        exposeCallTool: prepared.hasDeferredTools,
-      })
-    } else {
-      toolDelta = consumeToolDelta(conv.advertisedToolNames, conv.knownTools, prepared.supplementalTools)
+    try {
+      if (plan.rebuild || conv.sessionId === undefined) {
+        await this.openConversationSession(conv, client, {
+          cwd: desiredCwd,
+          systemAppend: prepared.systemAppend,
+          systemDigest: prepared.systemDigest,
+          tools: prepared.supplementalTools,
+          exposeCallTool: prepared.hasDeferredTools,
+          signal: options.signal,
+        })
+      } else {
+        toolDelta = consumeToolDelta(conv.advertisedToolNames, conv.knownTools, prepared.supplementalTools)
+      }
+
+      const sessionId = conv.sessionId!
+      const requestedEffort = asEffort(options.reasoningEffort) ?? this.defaultEffort()
+      await this.applyModelAndEffort(conv, client, sessionId, options.model, requestedEffort, options.signal)
+    } catch (error) {
+      if (isAborted(options.signal)) {
+        yield abortedFinishChunk()
+        return
+      }
+      throw error
     }
 
     const sessionId = conv.sessionId!
-    const requestedEffort = asEffort(options.reasoningEffort) ?? this.defaultEffort()
-    await this.applyModelAndEffort(conv, client, sessionId, options.model, requestedEffort)
-
     const blocks = await buildPromptBlocks({
       history: plan.history,
       messages: plan.input,
@@ -258,11 +355,8 @@ export class AgyRuntime {
       allowImages: this.canAcceptImages(),
     })
 
-    if (options.signal?.aborted === true) {
-      yield {
-        type: 'finish',
-        reason: { kind: 'aborted', failure: { code: 'ABORTED', message: 'Request aborted' } },
-      }
+    if (isAborted(options.signal)) {
+      yield abortedFinishChunk()
       return
     }
 
@@ -275,25 +369,41 @@ export class AgyRuntime {
       ? (type: string, data: Record<string, unknown>) => appender(dshSessionId, type, data)
       : undefined
 
-    const turn = new AcpTurn({
+    let turn!: AcpTurn
+    turn = new AcpTurn({
       turnTag: randomBytes(4).toString('hex'),
       sessionCwd: desiredCwd,
       emitSessionEvent,
       traceNativeTools: current(this.options.config.traceNativeTools),
+      onCancel: () => this.onTurnCancelled(conv, turn, sessionId),
     })
     conv.turn = turn
     this.recordKnownMessageIds(conv, prepared.messages)
 
-    void client.prompt(sessionId, blocks).then(
-      (result) => turn.pushDone(result),
-      (error: unknown) => turn.pushError(mapAcpError(error)),
+    let inFlight!: InFlightPrompt
+    const promptPromise = client.prompt(sessionId, blocks).then(
+      (result) => {
+        if (conv.inFlightPrompt === inFlight) {
+          conv.inFlightPrompt = undefined
+          this.clearCancelTimer(conv)
+        }
+        turn.pushDone(result)
+      },
+      (error: unknown) => {
+        if (conv.inFlightPrompt === inFlight) {
+          conv.inFlightPrompt = undefined
+          this.clearCancelTimer(conv)
+        }
+        turn.pushError(mapAcpError(error))
+      },
     )
+    inFlight = { sessionId, promise: promptPromise }
+    conv.inFlightPrompt = inFlight
 
     try {
       yield* turn.pumpStep({
         signal: options.signal,
         parkSettleMs: this.options.config.parkSettleMs,
-        onCancel: () => client.cancel(sessionId),
       })
     } catch (error) {
       this.absorbIssuedIds(conv, turn)
@@ -302,11 +412,11 @@ export class AgyRuntime {
         conv.sessionId = undefined
       }
       throw mapAcpError(error)
-    }
-
-    if (turn.finished) {
-      this.absorbIssuedIds(conv, turn)
-      if (conv.turn === turn) conv.turn = undefined
+    } finally {
+      if (turn.finished) {
+        this.absorbIssuedIds(conv, turn)
+        if (conv.turn === turn) conv.turn = undefined
+      }
     }
   }
 
@@ -459,6 +569,7 @@ export class AgyRuntime {
       systemDigest: string
       tools: BridgeTool[]
       exposeCallTool: boolean
+      signal?: AbortSignal | undefined
     },
   ): Promise<void> {
     await this.resetConversationSession(conv)
@@ -526,7 +637,13 @@ export class AgyRuntime {
           onPermission: (request) => this.handlePermission(conv, request),
         },
         SESSION_TIMEOUT_MS,
+        spec.signal,
       )
+      if (spec.signal?.aborted === true || this.disposed) {
+        this.detachTenant(conv)
+        await client.closeSession(result.sessionId)
+        throw new LlmError('Request aborted', 'ABORTED')
+      }
       conv.sessionId = result.sessionId
       conv.configOptions = result.configOptions ?? []
       if (this.catalog.observe(result.configOptions, result.models?.availableModels)) {
@@ -564,6 +681,7 @@ export class AgyRuntime {
     sessionId: string,
     model: string,
     effort: Effort,
+    signal?: AbortSignal,
   ): Promise<void> {
     const modelOption = findConfigOption(conv.configOptions, 'model')
     if (modelOption?.options !== undefined && !modelOption.options.some(o => o.value === model)) {
@@ -575,7 +693,7 @@ export class AgyRuntime {
 
     if ((modelOption?.currentValue ?? conv.model) !== model) {
       conv.configOptions = await client
-        .setConfigOption(sessionId, modelOption?.id ?? 'model', model)
+        .setConfigOption(sessionId, modelOption?.id ?? 'model', model, signal)
         .catch((err: unknown) => { throw mapAcpError(err) })
     }
     conv.model = model
@@ -589,7 +707,7 @@ export class AgyRuntime {
       const targetEffort = offered.length > 0 ? nearestEffort(effort, offered) : effort
       if ((levelOption.currentValue ?? conv.effort) !== targetEffort) {
         conv.configOptions = await client
-          .setConfigOption(sessionId, levelOption.id, targetEffort)
+          .setConfigOption(sessionId, levelOption.id, targetEffort, signal)
           .catch((err: unknown) => { throw mapAcpError(err) })
       }
       conv.effort = targetEffort
@@ -626,6 +744,8 @@ export class AgyRuntime {
       model: undefined,
       effort: undefined,
       turn: undefined,
+      inFlightPrompt: undefined,
+      cancelTimer: undefined,
       queue: Promise.resolve(),
       busy: false,
       lastUsed: Date.now(),
@@ -634,10 +754,65 @@ export class AgyRuntime {
     return conv
   }
 
+  private cancelGraceMs(): number {
+    return this.options.cancelGraceMs ?? DEFAULT_CANCEL_GRACE_MS
+  }
+
+  private clearCancelTimer(conv: ConversationSession): void {
+    if (conv.cancelTimer !== undefined) {
+      clearTimeout(conv.cancelTimer)
+      conv.cancelTimer = undefined
+    }
+  }
+
+  private onTurnCancelled(conv: ConversationSession, turn: AcpTurn, sessionId: string): void {
+    this.absorbIssuedIds(conv, turn)
+    if (conv.turn === turn) conv.turn = undefined
+    if (this.client?.alive === true) {
+      this.client.cancel(sessionId)
+    }
+    const inFlight = conv.inFlightPrompt
+    if (inFlight === undefined || inFlight.sessionId !== sessionId) return
+    this.clearCancelTimer(conv)
+    const graceMs = this.cancelGraceMs()
+    if (graceMs <= 0) return
+    conv.cancelTimer = setTimeout(() => {
+      conv.cancelTimer = undefined
+      if (this.disposed) return
+      if (conv.inFlightPrompt !== inFlight || conv.sessionId !== sessionId) return
+      this.options.log.warn(
+        `agy-acp: session ${sessionId} did not settle within ${graceMs}ms after session/cancel; closing worker`,
+      )
+      void this.resetConversationSession(conv)
+    }, graceMs)
+    conv.cancelTimer.unref?.()
+  }
+
+  private async waitForInFlightPrompt(
+    conv: ConversationSession,
+    signal: AbortSignal | undefined,
+  ): Promise<void> {
+    const inFlight = conv.inFlightPrompt
+    if (inFlight === undefined) return
+    const graceMs = this.cancelGraceMs()
+    const settled = await waitForPromiseWithTimeout(inFlight.promise, graceMs, signal)
+    if (signal?.aborted === true) return
+    if (!settled && conv.inFlightPrompt === inFlight) {
+      this.options.log.warn(
+        `agy-acp: previous prompt on session ${inFlight.sessionId} still running before next turn; resetting session`,
+      )
+      await this.resetConversationSession(conv)
+    }
+  }
+
   private async resetConversationSession(conv: ConversationSession): Promise<void> {
+    this.clearCancelTimer(conv)
     this.detachTenant(conv)
     const oldSessionId = conv.sessionId
     conv.sessionId = undefined
+    if (conv.inFlightPrompt?.sessionId === oldSessionId) {
+      conv.inFlightPrompt = undefined
+    }
     if (oldSessionId !== undefined && this.client?.alive === true) {
       await this.client.closeSession(oldSessionId)
     }
@@ -688,6 +863,55 @@ export class AgyRuntime {
       this.conversations.delete(key)
     }
   }
+}
+
+function isAborted(signal: AbortSignal | undefined): boolean {
+  return signal?.aborted === true
+}
+
+function abortedFinishChunk(): StreamChunk {
+  return {
+    type: 'finish',
+    reason: { kind: 'aborted', failure: { code: 'ABORTED', message: 'Request aborted' } },
+  }
+}
+
+function waitForPromiseOrAbort(promise: Promise<void>, signal: AbortSignal | undefined): Promise<boolean> {
+  if (signal?.aborted === true) return Promise.resolve(false)
+  if (signal === undefined) return promise.then(() => true)
+  return new Promise<boolean>((resolve) => {
+    const onAbort = (): void => resolve(false)
+    signal.addEventListener('abort', onAbort, { once: true })
+    void promise.finally(() => {
+      signal.removeEventListener('abort', onAbort)
+      resolve(!signal.aborted)
+    })
+  })
+}
+
+function waitForPromiseWithTimeout(
+  promise: Promise<void>,
+  timeoutMs: number,
+  signal: AbortSignal | undefined,
+): Promise<boolean> {
+  if (signal?.aborted === true) return Promise.resolve(false)
+  return new Promise<boolean>((resolve) => {
+    let done = false
+    const finish = (settled: boolean): void => {
+      if (done) return
+      done = true
+      if (timer !== undefined) clearTimeout(timer)
+      signal?.removeEventListener('abort', onAbort)
+      resolve(settled)
+    }
+    const onAbort = (): void => finish(false)
+    const timer = timeoutMs > 0
+      ? setTimeout(() => finish(false), timeoutMs)
+      : undefined
+    timer?.unref?.()
+    signal?.addEventListener('abort', onAbort, { once: true })
+    void promise.finally(() => finish(true))
+  })
 }
 
 function findConfigOption(options: readonly AcpConfigOption[], kind: string): AcpConfigOption | undefined {
