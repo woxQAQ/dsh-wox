@@ -1,0 +1,9 @@
+# Replace stock single-level ui-sidebar with our two-level extensible sidebar.
+# Removing or disabling this bundle automatically restores stock ui-sidebar.
+- id: ui-sidebar
+  disabled: true
+
+- insert:
+    - id: sidebar-enhance
+      name: dsh-sidebar-enhance
+      config: {}

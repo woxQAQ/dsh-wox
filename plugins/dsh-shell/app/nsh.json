@@ -1,0 +1,53 @@
+{
+  "name": "DSH",
+  "id": "dev.woxqaq.dsh-shell",
+  "version": "0.1.0",
+  "build": 1,
+  "nsh": ">=0.10",
+  "icon": "assets/icon.svg",
+  "theme": "theme.json",
+  "singleInstance": false,
+  "application": {
+    "quitMode": "platform"
+  },
+  "window": {
+    "title": "DeepSeek Harness",
+    "defaultSize": {
+      "width": 1280,
+      "height": 840
+    },
+    "minSize": {
+      "width": 760,
+      "height": 520
+    },
+    "restoreBounds": true,
+    "titleBar": {
+      "style": "hidden",
+      "height": 0,
+      "controls": "app"
+    }
+  },
+  "capabilities": {
+    "application": true,
+    "clipboard": true,
+    "notifications": true,
+    "picker": true,
+    "openUrl": {
+      "schemes": ["http", "https", "mailto"]
+    },
+    "windows": {
+      "kinds": ["normal", "dialog", "panel"],
+      "max": 8
+    },
+    "network": {
+      "hosts": ["127.0.0.1", "localhost", "[::1]"]
+    },
+    "webview": {
+      "hosts": ["*"],
+      "media": ["microphone"]
+    },
+    "process": {
+      "env": ["DSH_SHELL_URL", "DSH_SHELL_PROFILE"]
+    }
+  }
+}

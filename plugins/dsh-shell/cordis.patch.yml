@@ -1,0 +1,15 @@
+# Suppress dsh-web-app's default browser handoff so the native shell owns
+# opening the workspace; removing this bundle restores browser launch.
+- id: web-runtime
+  config:
+    publicUrl: !!js ctx.webStartup.publicUrl
+    surfaceContext: true
+    openBrowser: false
+    printUrl: true
+
+- insert:
+    - id: native-shell
+      name: dsh-shell
+      inject: [webStartup]
+      config:
+        open: !!js ctx.webStartup.openBrowser

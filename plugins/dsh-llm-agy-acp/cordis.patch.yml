@@ -1,0 +1,4 @@
+# Mount the local `agy acp` LLM provider beside existing providers.
+- insert:
+    - id: llm-agy-acp
+      name: dsh-llm-agy-acp

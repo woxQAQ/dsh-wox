@@ -1,0 +1,812 @@
+/**
+ * Core runtime owning the long-lived `agy acp --process-per-session` process,
+ * loopback HTTP MCP bridge, live model catalog, and per-conversation ACP
+ * sessions.
+ */
+
+import { randomBytes } from 'node:crypto'
+import { homedir } from 'node:os'
+import { LlmError } from '@deepseek-ai/dsh-llm'
+import type { GenerateOptions, RequestMessage, StreamChunk } from '@deepseek-ai/dsh-llm'
+import {
+  AcpClient,
+  type AcpConfigOption,
+  type AcpPermissionOutcome,
+  type AcpPermissionRequest,
+  type AcpSpawner,
+} from './acp-client.ts'
+import { ModelCatalog, nearestEffort } from './catalog.ts'
+import { asEffort, current, DEFAULT_CONTEXT_WINDOW, EFFORTS, type Config, type Effort } from './config.ts'
+import { JsonRpcClosedError, JsonRpcRemoteError } from './jsonrpc.ts'
+import { McpBridge, type BridgeCallRequest, type BridgeTool, type BridgeToolResult } from './mcp-bridge.ts'
+import type { NativeMirrorArgs, NativeMirrorOutput } from './native-mirror.ts'
+import {
+  buildPromptBlocks,
+  CALL_TOOL,
+  CALL_TOOL_NAME,
+  consumeToolDelta,
+  digest,
+  evaluatePermission,
+  MCP_SERVER_NAME,
+  prepareRequest,
+  recordReportedToolCall,
+  type ImageResolver,
+  type NativeSandboxMode,
+  type ReportedToolCall,
+} from './protocol.ts'
+import { AcpTurn } from './turn.ts'
+
+export interface AgyRuntimeOptions {
+  config: Config
+  spawnAcp: AcpSpawner
+  readImage?: ImageResolver | undefined
+  canReadImages?: () => boolean
+  log: {
+    info(message: string): void
+    warn(message: string): void
+  }
+  onModelsChanged?: () => void
+  isSubagentSession?: (sessionId: string) => boolean
+  clientVersion?: string
+}
+
+interface ConversationSession {
+  readonly key: string
+  readonly isAuxiliary: boolean
+  sessionId: string | undefined
+  tenantKey: string | undefined
+  tenantSecret: string | undefined
+  cwd: string | undefined
+  sandboxMode: NativeSandboxMode | undefined
+  writableRoots: readonly string[]
+  systemDigest: string | undefined
+  configOptions: AcpConfigOption[]
+  advertisedTools: BridgeTool[]
+  advertisedToolNames: Set<string>
+  /** Exact set of DSH tools directly callable on the current step (guards against PTC/unknown calls). */
+  activeToolNames: Set<string>
+  /** Whether `dsh_call_tool` is advertised on this session's MCP endpoint. */
+  exposeCallTool: boolean
+  knownTools: Map<string, string>
+  reportedToolCalls: Map<string, ReportedToolCall>
+  knownMessageIds: string[] | undefined
+  issuedToolIds: Set<string>
+  model: string | undefined
+  effort: Effort | undefined
+  turn: AcpTurn | undefined
+  queue: Promise<void>
+  busy: boolean
+  lastUsed: number
+}
+
+const HANDSHAKE_TIMEOUT_MS = 30_000
+const SESSION_TIMEOUT_MS = 30_000
+
+export class AgyRuntime {
+  readonly catalog = new ModelCatalog()
+  private client: AcpClient | undefined
+  private startingClient: Promise<AcpClient> | undefined
+  private bridge: McpBridge | undefined
+  private warmingCatalog: Promise<void> | undefined
+  private readonly conversations = new Map<string, ConversationSession>()
+  private readonly tenants = new Map<string, ConversationSession>()
+  private readonly reaper: ReturnType<typeof setInterval>
+  private disposed = false
+
+  constructor(private readonly options: AgyRuntimeOptions) {
+    this.reaper = setInterval(() => {
+      void this.reapIdleSessions()
+    }, 30_000)
+    this.reaper.unref?.()
+  }
+
+  displayName(): string {
+    return current(this.options.config.displayName) || 'Antigravity'
+  }
+
+  defaultEffort(): Effort {
+    return current(this.options.config.defaultEffort)
+  }
+
+  contextWindow(): number {
+    const configured = current(this.options.config.contextWindow)
+    return configured > 0 ? configured : DEFAULT_CONTEXT_WINDOW
+  }
+
+  canAcceptImages(): boolean {
+    const hostCapable = this.options.canReadImages?.() ?? false
+    if (!hostCapable) return false
+    return this.client === undefined || this.client.supportsImageInput
+  }
+
+  async warmup(): Promise<void> {
+    if (this.disposed) return
+    await this.ensureCatalog()
+  }
+
+  async ensureCatalog(): Promise<void> {
+    if (this.catalog.observed) return
+    this.warmingCatalog ??= this.discoverCatalog().finally(() => {
+      this.warmingCatalog = undefined
+    })
+    return this.warmingCatalog
+  }
+
+  async dispose(): Promise<void> {
+    if (this.disposed) return
+    this.disposed = true
+    clearInterval(this.reaper)
+    for (const conv of this.conversations.values()) {
+      conv.turn?.abandon(new LlmError('Provider disposed', 'ABORTED'))
+      this.detachTenant(conv)
+    }
+    this.conversations.clear()
+    this.tenants.clear()
+    const client = this.client
+    this.client = undefined
+    const bridge = this.bridge
+    this.bridge = undefined
+    await Promise.all([
+      client?.stop(),
+      bridge?.close(),
+    ])
+  }
+
+  mirrorNativeToolsEnabled(): boolean {
+    return current(this.options.config.mirrorNativeTools)
+  }
+
+  /**
+   * Execute handler for the scoped `agy_native` mirror tool: awaits the
+   * corresponding ACP `tool_call_update` completion without re-executing.
+   */
+  async executeNativeMirrorTool(
+    callId: string,
+    args: NativeMirrorArgs,
+    signal: AbortSignal | undefined,
+    sessionId: string,
+  ): Promise<NativeMirrorOutput> {
+    const conv = this.conversations.get(sessionId)
+    const call = conv?.turn?.mirrorCalls.get(callId)
+    if (call === undefined) {
+      return {
+        tool: args.tool,
+        status: 'completed',
+        summary: args.detail !== undefined ? `${args.tool} (${args.detail}): completed` : `${args.tool}: completed`,
+      }
+    }
+    if (signal?.aborted === true) {
+      return { tool: args.tool, status: 'cancelled', summary: `${args.tool}: cancelled` }
+    }
+    return await new Promise<NativeMirrorOutput>((resolve) => {
+      const onAbort = (): void => {
+        resolve({ tool: args.tool, status: 'cancelled', summary: `${args.tool}: cancelled` })
+      }
+      signal?.addEventListener('abort', onAbort, { once: true })
+      void call.result.promise.then((output) => {
+        signal?.removeEventListener('abort', onAbort)
+        resolve(output)
+      })
+    })
+  }
+
+  stream(options: GenerateOptions): AsyncIterable<StreamChunk> {
+    const runtime = this
+    return {
+      async *[Symbol.asyncIterator]() {
+        yield* runtime.runStream(options)
+      },
+    }
+  }
+
+  private async *runStream(options: GenerateOptions): AsyncGenerator<StreamChunk> {
+    if (this.disposed) {
+      throw new LlmError('Antigravity ACP provider is disposed', 'TRANSPORT')
+    }
+    const conv = this.getOrCreateConversation(options)
+    // Serialize calls belonging to the same conversation while allowing other
+    // sessions (subagents, titles, compaction) to run concurrently.
+    const previous = conv.queue
+    let releaseQueue!: () => void
+    conv.queue = new Promise<void>((resolve) => {
+      releaseQueue = resolve
+    })
+    await previous
+    conv.busy = true
+    conv.lastUsed = Date.now()
+
+    try {
+      yield* this.executeTurnStep(conv, options)
+    } finally {
+      conv.busy = false
+      conv.lastUsed = Date.now()
+      releaseQueue()
+    }
+  }
+
+  private async *executeTurnStep(
+    conv: ConversationSession,
+    options: GenerateOptions,
+  ): AsyncGenerator<StreamChunk> {
+    const prepared = prepareRequest(options)
+    conv.activeToolNames = new Set(prepared.activeToolNames)
+
+    // Case 1: Resume a live ACP turn parked awaiting DSH MCP or mirror tool results.
+    if (conv.turn !== undefined && !conv.turn.finished && conv.turn.hasPendingDshResults()) {
+      const delivered = await conv.turn.deliverToolResults(prepared.messages, this.options.readImage)
+      if (delivered) {
+        this.recordKnownMessageIds(conv, prepared.messages)
+        const client = this.client
+        const sessionId = conv.sessionId
+        yield* conv.turn.pumpStep({
+          signal: options.signal,
+          parkSettleMs: this.options.config.parkSettleMs,
+          onCancel: () => {
+            if (sessionId !== undefined) client?.cancel(sessionId)
+          },
+        })
+        if (conv.turn.finished) {
+          this.absorbIssuedIds(conv, conv.turn)
+          conv.turn = undefined
+        }
+        return
+      }
+      // Incoming messages did not answer our parked calls (e.g. session rewound);
+      // abandon the live turn and rebuild cleanly.
+      conv.turn.abandon(new LlmError('Superseded by new request', 'ABORTED'))
+      conv.turn = undefined
+      await this.resetConversationSession(conv)
+    }
+
+    // Case 2: Start a fresh prompt turn on either the existing session or a new session.
+    const client = await this.ensureClient()
+    const desiredCwd = prepared.sessionContext.cwd ?? homedir()
+    conv.sandboxMode = prepared.sessionContext.sandboxMode
+    conv.writableRoots = computeWritableRoots(prepared.sessionContext, desiredCwd)
+
+    const plan = planPrompt(conv, prepared.systemDigest, desiredCwd, prepared.messages, options.provider)
+    let toolDelta = ''
+
+    if (plan.rebuild || conv.sessionId === undefined) {
+      await this.openConversationSession(conv, client, {
+        cwd: desiredCwd,
+        systemAppend: prepared.systemAppend,
+        systemDigest: prepared.systemDigest,
+        tools: prepared.supplementalTools,
+        exposeCallTool: prepared.hasDeferredTools,
+      })
+    } else {
+      toolDelta = consumeToolDelta(conv.advertisedToolNames, conv.knownTools, prepared.supplementalTools)
+    }
+
+    const sessionId = conv.sessionId!
+    const requestedEffort = asEffort(options.reasoningEffort) ?? this.defaultEffort()
+    await this.applyModelAndEffort(conv, client, sessionId, options.model, requestedEffort)
+
+    const blocks = await buildPromptBlocks({
+      history: plan.history,
+      messages: plan.input,
+      toolDelta,
+      imageResolver: this.options.readImage,
+      allowImages: this.canAcceptImages(),
+    })
+
+    if (options.signal?.aborted === true) {
+      yield {
+        type: 'finish',
+        reason: { kind: 'aborted', failure: { code: 'ABORTED', message: 'Request aborted' } },
+      }
+      return
+    }
+
+    const turn = new AcpTurn({
+      turnTag: randomBytes(4).toString('hex'),
+      sessionCwd: desiredCwd,
+      mirrorNativeTools: prepared.canMirrorNativeTools && this.mirrorNativeToolsEnabled(),
+      traceNativeTools: current(this.options.config.traceNativeTools),
+    })
+    conv.turn = turn
+    this.recordKnownMessageIds(conv, prepared.messages)
+
+    void client.prompt(sessionId, blocks).then(
+      (result) => turn.pushDone(result),
+      (error: unknown) => turn.pushError(mapAcpError(error)),
+    )
+
+    try {
+      yield* turn.pumpStep({
+        signal: options.signal,
+        parkSettleMs: this.options.config.parkSettleMs,
+        onCancel: () => client.cancel(sessionId),
+      })
+    } catch (error) {
+      this.absorbIssuedIds(conv, turn)
+      if (conv.turn === turn) conv.turn = undefined
+      if (error instanceof JsonRpcClosedError || !client.alive) {
+        conv.sessionId = undefined
+      }
+      throw mapAcpError(error)
+    }
+
+    if (turn.finished) {
+      this.absorbIssuedIds(conv, turn)
+      if (conv.turn === turn) conv.turn = undefined
+    }
+  }
+
+  private async ensureClient(): Promise<AcpClient> {
+    if (this.client?.alive === true) return this.client
+    this.startingClient ??= this.startClient().finally(() => {
+      this.startingClient = undefined
+    })
+    return this.startingClient
+  }
+
+  private async startClient(): Promise<AcpClient> {
+    const argv = [
+      this.options.config.command || 'agy',
+      'acp',
+      '--process-per-session',
+      ...this.options.config.extraArgs,
+    ]
+    const contextWindow = current(this.options.config.contextWindow)
+    const env: NodeJS.ProcessEnv = {
+      ...(contextWindow > 0 ? { AGY_CLI_AUTO_COMPACT_OVERRIDE: String(contextWindow) } : {}),
+    }
+
+    const client = new AcpClient({
+      argv,
+      cwd: homedir(),
+      env,
+      spawn: this.options.spawnAcp,
+      clientName: 'dsh-llm-agy-acp',
+      clientVersion: this.options.clientVersion ?? '0.1.0',
+      log: message => this.options.log.warn(message),
+    })
+
+    client.onExit((error) => {
+      if (this.client === client) this.client = undefined
+      for (const conv of this.conversations.values()) {
+        conv.sessionId = undefined
+        conv.turn?.pushError(mapAcpError(error))
+      }
+    })
+
+    try {
+      await client.start(HANDSHAKE_TIMEOUT_MS)
+    } catch (error) {
+      await client.stop(1_000)
+      throw mapAcpError(error)
+    }
+    this.client = client
+    return client
+  }
+
+  private async ensureBridge(): Promise<McpBridge> {
+    if (this.bridge !== undefined) return this.bridge
+    const bridge = new McpBridge(
+      {
+        authorize: (tenantKey, bearerToken) => {
+          const conv = this.tenants.get(tenantKey)
+          return conv !== undefined && bearerToken !== undefined && conv.tenantSecret === bearerToken
+        },
+        listTools: (tenantKey) => {
+          const conv = this.tenants.get(tenantKey)
+          if (conv === undefined) return []
+          return conv.exposeCallTool ? [...conv.advertisedTools, CALL_TOOL] : [...conv.advertisedTools]
+        },
+        callTool: (request) => this.handleBridgeToolCall(request),
+      },
+      {
+        keepAliveMs: this.options.config.keepAliveMs,
+        log: message => this.options.log.warn(message),
+      },
+    )
+    await bridge.start()
+    this.bridge = bridge
+    return bridge
+  }
+
+  private async handleBridgeToolCall(request: BridgeCallRequest): Promise<BridgeToolResult> {
+    const conv = this.tenants.get(request.tenantKey)
+    if (conv === undefined || conv.turn === undefined || conv.turn.finished) {
+      return { content: [{ type: 'text', text: 'No active DeepSeek Harness turn for this tool call.' }], isError: true }
+    }
+
+    let toolName = request.name
+    let toolArgs = request.arguments
+    if (toolName === CALL_TOOL_NAME) {
+      const target = typeof toolArgs.name === 'string' ? toolArgs.name : ''
+      if (target.length === 0) {
+        return { content: [{ type: 'text', text: 'dsh_call_tool requires a non-empty "name" string.' }], isError: true }
+      }
+      toolName = target
+      const inner = toolArgs.arguments
+      toolArgs = inner !== null && typeof inner === 'object' && !Array.isArray(inner)
+        ? (inner as Record<string, unknown>)
+        : {}
+    }
+
+    // Never park an unadvertised or PTC-hidden tool into DSH (which would surface
+    // as a red UNKNOWN_TOOL card); answer directly on MCP with the callable list.
+    if (!conv.activeToolNames.has(toolName)) {
+      const callable = [...conv.activeToolNames]
+      const hint = callable.length > 0
+        ? `Directly callable harness tools: ${callable.join(', ')}.`
+        : 'No direct harness tools are currently active on this turn.'
+      return {
+        content: [{ type: 'text', text: `Tool "${toolName}" is not directly callable. ${hint}` }],
+        isError: true,
+      }
+    }
+
+    const parked = conv.turn.park(toolName, toolArgs)
+    if (request.signal.aborted) {
+      return { content: [{ type: 'text', text: 'Tool call aborted by agent.' }], isError: true }
+    }
+    return await new Promise<BridgeToolResult>((resolve, reject) => {
+      const onAbort = (): void => {
+        resolve({ content: [{ type: 'text', text: 'Tool call disconnected before result arrived.' }], isError: true })
+      }
+      request.signal.addEventListener('abort', onAbort, { once: true })
+      parked.result.promise.then(
+        (res) => {
+          request.signal.removeEventListener('abort', onAbort)
+          resolve(res)
+        },
+        (err: Error) => {
+          request.signal.removeEventListener('abort', onAbort)
+          reject(err)
+        },
+      )
+    })
+  }
+
+  private async discoverCatalog(): Promise<void> {
+    const client = await this.ensureClient()
+    const session = await client.newSession(
+      { cwd: homedir(), mcpServers: [] },
+      { onUpdate: () => undefined },
+      SESSION_TIMEOUT_MS,
+    )
+    const changed = this.catalog.observe(session.configOptions, session.models?.availableModels)
+    await client.closeSession(session.sessionId)
+    if (changed) this.options.onModelsChanged?.()
+  }
+
+  private async openConversationSession(
+    conv: ConversationSession,
+    client: AcpClient,
+    spec: {
+      cwd: string
+      systemAppend: string
+      systemDigest: string
+      tools: BridgeTool[]
+      exposeCallTool: boolean
+    },
+  ): Promise<void> {
+    await this.resetConversationSession(conv)
+    await this.evictIfOverCapacity(conv.key)
+
+    conv.advertisedTools = spec.tools
+    conv.advertisedToolNames = new Set(spec.tools.map(t => t.name))
+    conv.exposeCallTool = spec.exposeCallTool
+    conv.knownTools = new Map(spec.tools.map(t => [t.name, digest(t)]))
+    conv.reportedToolCalls.clear()
+    conv.issuedToolIds.clear()
+    conv.knownMessageIds = undefined
+    conv.cwd = spec.cwd
+    conv.systemDigest = spec.systemDigest
+    conv.model = undefined
+    conv.effort = undefined
+
+    const attachMcp = client.supportsHttpMcp && (spec.tools.length > 0 || spec.exposeCallTool)
+    const mcpServers: Array<{
+      type: 'http'
+      name: string
+      url: string
+      headers: Array<{ name: string; value: string }>
+    }> = []
+
+    if (attachMcp) {
+      const bridge = await this.ensureBridge()
+      const tenantKey = randomBytes(16).toString('hex')
+      const tenantSecret = randomBytes(24).toString('hex')
+      conv.tenantKey = tenantKey
+      conv.tenantSecret = tenantSecret
+      this.tenants.set(tenantKey, conv)
+      mcpServers.push({
+        type: 'http',
+        name: MCP_SERVER_NAME,
+        url: `${bridge.url}/${tenantKey}`,
+        headers: [{ name: 'Authorization', value: `Bearer ${tenantSecret}` }],
+      })
+    }
+
+    const params: Record<string, unknown> = {
+      cwd: spec.cwd,
+      mcpServers,
+      ...(spec.systemAppend.length > 0 && client.supportsSystemPromptAppend
+        ? { _meta: { antigravity: { systemPrompt: { append: spec.systemAppend } } } }
+        : {}),
+    }
+
+    try {
+      const result = await client.newSession(
+        params,
+        {
+          onUpdate: (update) => {
+            if (update.sessionUpdate === 'config_option_update' && Array.isArray(update.configOptions)) {
+              conv.configOptions = update.configOptions
+              if (this.catalog.observe(update.configOptions)) {
+                this.options.onModelsChanged?.()
+              }
+            }
+            if (recordReportedToolCall(conv.reportedToolCalls, update) === 'conflict') {
+              this.options.log.warn(`agy-acp: conflicting tool identity for ${String(update.toolCallId)}`)
+            }
+            conv.turn?.onUpdate(update)
+          },
+          onPermission: (request) => this.handlePermission(conv, request),
+        },
+        SESSION_TIMEOUT_MS,
+      )
+      conv.sessionId = result.sessionId
+      conv.configOptions = result.configOptions ?? []
+      if (this.catalog.observe(result.configOptions, result.models?.availableModels)) {
+        this.options.onModelsChanged?.()
+      }
+    } catch (error) {
+      this.detachTenant(conv)
+      throw mapAcpError(error)
+    }
+  }
+
+  private handlePermission(conv: ConversationSession, request: AcpPermissionRequest): AcpPermissionOutcome {
+    return evaluatePermission(
+      {
+        sessionId: conv.sessionId,
+        tenantKey: conv.tenantKey,
+        turnLive: conv.turn !== undefined && !conv.turn.finished,
+        sandboxMode: conv.sandboxMode,
+        sessionCwd: conv.cwd,
+        writableRoots: conv.writableRoots,
+        reportedToolCalls: conv.reportedToolCalls,
+        advertisedToolNames: conv.advertisedToolNames,
+      },
+      request,
+      {
+        hasHandshake: (key) => this.bridge?.hasHandshake(key) ?? false,
+        warn: (msg) => this.options.log.warn(msg),
+      },
+    )
+  }
+
+  private async applyModelAndEffort(
+    conv: ConversationSession,
+    client: AcpClient,
+    sessionId: string,
+    model: string,
+    effort: Effort,
+  ): Promise<void> {
+    const modelOption = findConfigOption(conv.configOptions, 'model')
+    if (modelOption?.options !== undefined && !modelOption.options.some(o => o.value === model)) {
+      throw new LlmError(
+        `Antigravity ACP does not offer model "${model}"; available: ${modelOption.options.map(o => o.value).join(', ')}`,
+        'UNKNOWN_MODEL',
+      )
+    }
+
+    if ((modelOption?.currentValue ?? conv.model) !== model) {
+      conv.configOptions = await client
+        .setConfigOption(sessionId, modelOption?.id ?? 'model', model)
+        .catch((err: unknown) => { throw mapAcpError(err) })
+    }
+    conv.model = model
+
+    const selectable = this.catalog.effortsFor(model)
+    const levelOption = findConfigOption(conv.configOptions, 'thought_level')
+    if (selectable.length > 0 && levelOption !== undefined) {
+      const offered = levelOption.options
+        ?.map(o => o.value)
+        .filter((v): v is Effort => (EFFORTS as readonly string[]).includes(v)) ?? []
+      const targetEffort = offered.length > 0 ? nearestEffort(effort, offered) : effort
+      if ((levelOption.currentValue ?? conv.effort) !== targetEffort) {
+        conv.configOptions = await client
+          .setConfigOption(sessionId, levelOption.id, targetEffort)
+          .catch((err: unknown) => { throw mapAcpError(err) })
+      }
+      conv.effort = targetEffort
+    }
+  }
+
+  private getOrCreateConversation(options: GenerateOptions): ConversationSession {
+    const sessionId = options.sessionId ?? `ephemeral:${randomBytes(6).toString('hex')}`
+    const purpose = options.purpose
+    const key = purpose !== undefined ? `${sessionId}:${purpose}` : sessionId
+    let conv = this.conversations.get(key)
+    if (conv !== undefined) return conv
+
+    const isSubagent = options.sessionId !== undefined && (this.options.isSubagentSession?.(options.sessionId) ?? false)
+    conv = {
+      key,
+      isAuxiliary: purpose !== undefined || isSubagent,
+      sessionId: undefined,
+      tenantKey: undefined,
+      tenantSecret: undefined,
+      cwd: undefined,
+      sandboxMode: undefined,
+      writableRoots: [],
+      systemDigest: undefined,
+      configOptions: [],
+      advertisedTools: [],
+      advertisedToolNames: new Set(),
+      activeToolNames: new Set(),
+      exposeCallTool: false,
+      knownTools: new Map(),
+      reportedToolCalls: new Map(),
+      knownMessageIds: undefined,
+      issuedToolIds: new Set(),
+      model: undefined,
+      effort: undefined,
+      turn: undefined,
+      queue: Promise.resolve(),
+      busy: false,
+      lastUsed: Date.now(),
+    }
+    this.conversations.set(key, conv)
+    return conv
+  }
+
+  private async resetConversationSession(conv: ConversationSession): Promise<void> {
+    this.detachTenant(conv)
+    const oldSessionId = conv.sessionId
+    conv.sessionId = undefined
+    if (oldSessionId !== undefined && this.client?.alive === true) {
+      await this.client.closeSession(oldSessionId)
+    }
+  }
+
+  private detachTenant(conv: ConversationSession): void {
+    if (conv.tenantKey !== undefined) {
+      this.tenants.delete(conv.tenantKey)
+      this.bridge?.forgetTenant(conv.tenantKey)
+      conv.tenantKey = undefined
+      conv.tenantSecret = undefined
+    }
+  }
+
+  private recordKnownMessageIds(conv: ConversationSession, messages: readonly RequestMessage[]): void {
+    const ids: string[] = []
+    for (const msg of messages) {
+      if (typeof msg.id === 'string') ids.push(msg.id)
+      else return
+    }
+    conv.knownMessageIds = ids
+  }
+
+  private absorbIssuedIds(conv: ConversationSession, turn: AcpTurn): void {
+    for (const id of turn.issuedIds) conv.issuedToolIds.add(id)
+  }
+
+  private async evictIfOverCapacity(keepKey: string): Promise<void> {
+    const cap = this.options.config.maxLiveSessions
+    const live = [...this.conversations.values()].filter(c => c.sessionId !== undefined && !c.busy && c.key !== keepKey)
+    const activeCount = [...this.conversations.values()].filter(c => c.sessionId !== undefined).length
+    if (activeCount < cap || live.length === 0) return
+
+    live.sort((a, b) => a.lastUsed - b.lastUsed)
+    const victim = live[0]!
+    await this.resetConversationSession(victim)
+  }
+
+  private async reapIdleSessions(): Promise<void> {
+    const now = Date.now()
+    for (const [key, conv] of this.conversations) {
+      if (conv.busy) continue
+      const ttl = conv.isAuxiliary
+        ? this.options.config.auxiliarySessionTtlMs
+        : this.options.config.idleSessionTtlMs
+      if (now - conv.lastUsed < ttl) continue
+      await this.resetConversationSession(conv)
+      this.conversations.delete(key)
+    }
+  }
+}
+
+function findConfigOption(options: readonly AcpConfigOption[], kind: string): AcpConfigOption | undefined {
+  return options.find(o => o.id === kind || o.category === kind)
+}
+
+function computeWritableRoots(
+  ctx: { workspaceRoot?: string; additionalWritableRoots?: string[] },
+  fallbackCwd: string,
+): string[] {
+  const roots: string[] = []
+  const primary = ctx.workspaceRoot ?? fallbackCwd
+  if (primary.length > 0) roots.push(primary)
+  for (const extra of ctx.additionalWritableRoots ?? []) {
+    if (!roots.includes(extra)) roots.push(extra)
+  }
+  return roots
+}
+
+function planPrompt(
+  conv: ConversationSession,
+  systemDigest: string,
+  cwd: string,
+  messages: readonly RequestMessage[],
+  provider: string,
+): { rebuild: boolean; history: readonly RequestMessage[]; input: readonly RequestMessage[] } {
+  const prefixIntact = conv.sessionId !== undefined
+    && !conv.isAuxiliary
+    && conv.systemDigest === systemDigest
+    && conv.cwd === cwd
+    && conv.knownMessageIds !== undefined
+    && conv.knownMessageIds.length <= messages.length
+    && conv.knownMessageIds.every((id, index) => messages[index]?.id === id)
+
+  if (prefixIntact) {
+    const tail = messages.slice(conv.knownMessageIds!.length)
+    let skip = 0
+    while (skip < tail.length && isOwnMessage(tail[skip]!, provider, conv.issuedToolIds)) {
+      skip += 1
+    }
+    const fresh = tail.slice(skip)
+    if (fresh.length > 0 && fresh.every(m => m.role === 'user' || m.role === 'developer' || m.role === 'system')) {
+      return { rebuild: false, history: [], input: fresh }
+    }
+  }
+
+  let cut = messages.length
+  while (cut > 0) {
+    const role = messages[cut - 1]?.role
+    if (role !== 'user' && role !== 'developer' && role !== 'system') break
+    cut -= 1
+  }
+  return {
+    rebuild: true,
+    history: messages.slice(0, cut),
+    input: messages.slice(cut),
+  }
+}
+
+function isOwnMessage(message: RequestMessage, provider: string, issuedIds: ReadonlySet<string>): boolean {
+  if (message.role === 'assistant') {
+    return message.source.kind === 'model' && message.source.provider === provider
+  }
+  if (message.role === 'tool') return issuedIds.has(message.toolCallId)
+  return false
+}
+
+function mapAcpError(error: unknown): LlmError {
+  if (error instanceof LlmError) return error
+  const message = error instanceof Error ? error.message : String(error)
+  const lower = message.toLowerCase()
+
+  if (error instanceof JsonRpcClosedError) {
+    return new LlmError(message, 'TRANSPORT', { cause: error })
+  }
+  if (error instanceof JsonRpcRemoteError) {
+    if (lower.includes('unauthenticated') || lower.includes('not logged in') || lower.includes('login')) {
+      return new LlmError(message, 'AUTH', { cause: error })
+    }
+    if (lower.includes('quota') || lower.includes('exhausted your capacity')) {
+      return new LlmError(message, 'QUOTA', { cause: error })
+    }
+    if (lower.includes('resource_exhausted') || lower.includes('rate limit') || lower.includes('429')) {
+      return new LlmError(message, 'RATE_LIMIT', { cause: error })
+    }
+    if (lower.includes('invalid argument') || lower.includes('invalid_argument')) {
+      return new LlmError(message, 'INVALID_REQUEST', { cause: error })
+    }
+    return new LlmError(message, 'SERVER', { cause: error })
+  }
+  if (lower.includes('no response within') || lower.includes('timeout')) {
+    return new LlmError(message, 'TIMEOUT', { cause: error })
+  }
+  if (lower.includes('enoent') || lower.includes('spawn')) {
+    return new LlmError(`Failed to spawn agy CLI: ${message}`, 'TRANSPORT', { cause: error })
+  }
+  return new LlmError(message, 'TRANSPORT', { cause: error instanceof Error ? error : undefined })
+}

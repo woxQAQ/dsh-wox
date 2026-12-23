@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="dse-bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#111827"/>
+      <stop offset="100%" stop-color="#0b1120"/>
+    </linearGradient>
+    <linearGradient id="dse-accent" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#38bdf8"/>
+      <stop offset="100%" stop-color="#2563eb"/>
+    </linearGradient>
+  </defs>
+  <!-- App frame -->
+  <rect x="64" y="64" width="896" height="896" rx="208" fill="url(#dse-bg)"/>
+  <rect x="88" y="88" width="848" height="848" rx="184" fill="none" stroke="#1e293b" stroke-width="12"/>
+  <!-- Outer sidebar panel -->
+  <rect x="168" y="176" width="688" height="672" rx="88" fill="#0f172a" stroke="#334155" stroke-width="16"/>
+  <!-- L1 fixed icon rail -->
+  <path d="M256 176 H344 V848 H256 A88 88 0 0 1 168 760 V264 A88 88 0 0 1 256 176 Z" fill="#172554" fill-opacity="0.45"/>
+  <line x1="344" y1="184" x2="344" y2="840" stroke="#334155" stroke-width="14"/>
+  <!-- Active indicator pill on L1 -->
+  <rect x="184" y="272" width="18" height="88" rx="9" fill="url(#dse-accent)"/>
+  <!-- L1 rail icons -->
+  <rect x="224" y="272" width="88" height="88" rx="24" fill="url(#dse-accent)"/>
+  <rect x="232" y="408" width="72" height="72" rx="20" fill="#475569"/>
+  <rect x="232" y="520" width="72" height="72" rx="20" fill="#334155"/>
+  <circle cx="268" cy="752" r="32" fill="#475569"/>
+  <!-- L2 contextual pane rows -->
+  <rect x="396" y="244" width="248" height="44" rx="22" fill="#e2e8f0"/>
+  <rect x="396" y="344" width="400" height="56" rx="20" fill="#1e293b" stroke="#38bdf8" stroke-width="10"/>
+  <rect x="396" y="444" width="340" height="40" rx="18" fill="#334155"/>
+  <rect x="396" y="520" width="380" height="40" rx="18" fill="#1e293b"/>
+  <rect x="396" y="596" width="290" height="40" rx="18" fill="#1e293b"/>
+  <!-- Extension plug badge -->
+  <circle cx="756" cy="736" r="44" fill="url(#dse-accent)"/>
+  <path d="M756 714 V758 M734 736 H778" stroke="#ffffff" stroke-width="14" stroke-linecap="round"/>
+</svg>
