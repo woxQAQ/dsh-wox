@@ -6,13 +6,13 @@ import { copyFileSync, rmSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
-import { ensurePeerSymlinks } from './peers.ts'
+import { ensurePeerSymlinks } from '../../../scripts/peers.ts'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const checkOnly = process.argv.includes('--check')
 
 if (checkOnly) {
-  ensurePeerSymlinks(root)
+  ensurePeerSymlinks()
   const tsc = spawnSync('tsc', ['-p', join(root, 'tsconfig.json'), '--noEmit'], { stdio: 'inherit' })
   if (tsc.error) {
     console.error('tsc not found on PATH; run inside `nix develop` or install typescript')

@@ -7,8 +7,10 @@
 
 let
   pluginSrc = lib.fileset.toSource {
-    root = ../../plugins/dsh-subprocess-fast;
+    root = ../..;
     fileset = lib.fileset.unions [
+      ../../package.json
+      ../../scripts/peers.ts
       ../../plugins/dsh-subprocess-fast/package.json
       ../../plugins/dsh-subprocess-fast/cordis.patch.yml
       ../../plugins/dsh-subprocess-fast/tsconfig.json
@@ -34,7 +36,7 @@ stdenvNoCC.mkDerivation {
 
     export HOME="$(mktemp -d)"
     export DSH_NODE_MODULES="${dsh}/lib/node_modules/@deepseek-ai/dsh/node_modules"
-    bun scripts/build.ts
+    bun plugins/dsh-subprocess-fast/scripts/build.ts
 
     runHook postBuild
   '';
@@ -43,8 +45,8 @@ stdenvNoCC.mkDerivation {
     runHook preInstall
 
     mkdir -p "$out/lib"
-    cp -a package.json cordis.patch.yml README.md locale "$out/"
-    cp -a lib/index.js lib/index.js.map "$out/lib/"
+    cp -a plugins/dsh-subprocess-fast/package.json plugins/dsh-subprocess-fast/cordis.patch.yml plugins/dsh-subprocess-fast/README.md plugins/dsh-subprocess-fast/locale "$out/"
+    cp -a plugins/dsh-subprocess-fast/lib/index.js plugins/dsh-subprocess-fast/lib/index.js.map "$out/lib/"
 
     runHook postInstall
   '';

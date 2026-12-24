@@ -819,4 +819,96 @@ export const DIFF_FAST_CSS = /* css */ `
   justify-content: flex-end;
   gap: 6px;
 }
+
+/* In-session inline diff cards (tool-call DiffBlock + Markdown diff/patch fences) */
+.df-inline-card {
+  --df-empty-fill: color-mix(in srgb, var(--dsw-alias-interactive-bg-hover) 45%, transparent);
+  --df-bg: var(--dsw-alias-bg-base);
+  --df-surface: var(--dsw-alias-card-fill);
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  box-sizing: border-box;
+  border: 0.5px solid var(--dsw-alias-border-l1);
+  border-radius: var(--dsw-radius-lg);
+  background: var(--df-bg);
+  color: var(--dsw-alias-label-primary);
+  font-size: 12px;
+  line-height: 18px;
+  overflow: hidden;
+}
+
+.df-inline-header {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  box-sizing: border-box;
+  min-height: 32px;
+  padding: 2px 8px 2px 10px;
+  border-bottom: 0.5px solid var(--dsw-alias-border-l3);
+  background: var(--dsw-alias-markdown-code-block-banner, var(--df-surface));
+}
+
+.df-inline-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 65%;
+  color: var(--dsw-alias-label-primary);
+  font-size: 12px;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.df-inline-lang {
+  color: var(--dsw-alias-label-secondary);
+  font-family: var(--ds-font-family-code);
+  font-size: 11px;
+  font-weight: 500;
+  text-transform: lowercase;
+}
+
+.df-inline-btn {
+  width: 24px;
+  height: 24px;
+}
+
+.df-inline-btn svg {
+  width: 14px;
+  height: 14px;
+}
+
+.df-inline-viewport {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.df-inline-footer {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 26px;
+  padding: 0 10px;
+  border: 0;
+  border-top: 0.5px solid var(--dsw-alias-border-l3);
+  background: var(--dsw-alias-markdown-code-block-banner, var(--df-surface));
+  color: var(--dsw-alias-label-secondary);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.df-inline-footer:hover {
+  background: var(--dsw-alias-interactive-bg-hover);
+  color: var(--dsw-alias-label-primary);
+}
 `

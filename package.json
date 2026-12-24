@@ -1,0 +1,41 @@
+{
+  "name": "dsh-wox",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Personal DeepSeek Harness (dsh) distribution — plugins and Electron desktop shell workspace.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "workspaces": [
+    "plugins/*"
+  ],
+  "engines": {
+    "node": ">=22.19",
+    "dsh": ">=0.3.0-rc.4 <0.4.0-0"
+  },
+  "dshPeers": [
+    "@deepseek-ai",
+    "@types",
+    "react",
+    "react-dom",
+    "koffi",
+    "node-pty",
+    "execa",
+    "hosted-git-info",
+    "semver",
+    "yaml",
+    "zod"
+  ],
+  "scripts": {
+    "sync:peers": "bun scripts/peers.ts",
+    "postinstall": "bun scripts/peers.ts",
+    "build": "bun run sync:peers && bun run --filter '*' build",
+    "typecheck": "bun run sync:peers && bun run --filter '*' typecheck",
+    "test": "bun run sync:peers && bun run --filter '*' test",
+    "check": "bun scripts/workspace.ts check",
+    "dev:sync": "bun scripts/dev.ts sync",
+    "dev": "bun scripts/dev.ts run",
+    "dev:web": "bun scripts/dev.ts web",
+    "dev:clean": "bun scripts/dev.ts clean",
+    "flake:check": "nix flake check -L"
+  }
+}

@@ -14,7 +14,7 @@ import { existsSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
-import { ensurePeerSymlinks } from './peers.ts'
+import { ensurePeerSymlinks } from '../../../scripts/peers.ts'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const appDir = join(root, 'app')
@@ -55,7 +55,7 @@ async function buildViewerApp(): Promise<void> {
 }
 
 if (checkOnly) {
-  ensurePeerSymlinks(root)
+  ensurePeerSymlinks()
   runTypecheck(join(root, 'tsconfig.json'))
   if (existsSync(join(appDir, 'tsconfig.json'))) {
     runTypecheck(join(appDir, 'tsconfig.json'))

@@ -1,19 +1,26 @@
 /**
  * Browser client entry for `dsh-diff-fast`.
  *
- * Replaces both native right-sidebar diff viewers via keyed-slot priority shadowing
- * (`priority: -10` over stock `priority: 0`):
+ * Replaces all native diff viewers reversibly:
  * 1. Deliverables `changes-review` (`@deepseek-ai/dsh-client-ui-deliverables`)
+ *    via keyed-slot priority shadowing (`priority: -10`).
  * 2. Forge `forge-changes` (`@deepseek-ai/dsh-experimental-client-ui-forge/changes`),
  *    mounted conditionally whenever `remote.forgePanel` is present in the profile.
+ * 3. Forge Pull Request Review detail (`forge.review.detail` Factory) via reversible
+ *    Factory wrapper.
+ * 4. In-session tool-call diffs (`edit`, `write`, `apply_patch`, `str_replace_editor`)
+ *    via reversible `DiffBlock` bridge on `@deepseek-ai/dsh-client-ui-primitives/client`.
+ * 5. In-session Chat Markdown `diff` / `patch` fenced blocks via `hoc` slot priority
+ *    shadowing on `conversation.chat.markdown.fence` (`priority: -10`).
  *
- * Disabling or uninstalling this bundle cleanly restores both stock diff viewers.
+ * Disabling or uninstalling this bundle cleanly restores every stock diff viewer.
  */
 
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
 import type { SyncedConfig } from '@deepseek-ai/dsh-client-config/types'
 import type {} from '@deepseek-ai/dsh-client-connection/client'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
+import type {} from '@deepseek-ai/dsh-client-ui-chat/client'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
@@ -36,6 +43,22 @@ import {
   createWrappedReviewDetailPane,
   installForgeReviewBridge,
 } from './forge/review-bridge.tsx'
+import {
+  buildSectionsFromDiffHunks,
+  computeTextHunks,
+  formatSectionsForCopy,
+  parseUnifiedDiffText,
+} from './session/diff-parser.ts'
+import {
+  createFastDiffBlock,
+  installDiffBlockBridge,
+} from './session/diff-block-bridge.tsx'
+import {
+  DIFF_FENCE_KEYS,
+  DIFF_FENCE_SLOT_ID,
+  DIFF_FENCE_SLOT_NAME,
+  createFastDiffFenceLayer,
+} from './session/DiffFenceLayer.tsx'
 import type { LineRangeSelection } from './engine/VirtualDiffView.tsx'
 import { DIFF_FAST_NS, de, en, es, fr, ja, pt, ru, zh, type DiffFastLocaleKey } from './locales.ts'
 
@@ -46,6 +69,9 @@ export { AsyncHighlightController, compactSpans, internColorStyle } from './engi
 export { DELIVERABLES_TAB_KEY, DIFF_FAST_SLOT_PRIORITY, DeliverablesDataCache, parseChangesReviewAddress } from './deliverables/data.ts'
 export { FORGE_CHANGES_TAB_KEY, parseForgeChangesAddress, formatQuoteMarkdown } from './forge/protocol.ts'
 export { FORGE_REVIEW_DETAIL_FACTORY, createWrappedReviewDetailPane, installForgeReviewBridge }
+export { buildSectionsFromDiffHunks, computeTextHunks, formatSectionsForCopy, parseUnifiedDiffText }
+export { createFastDiffBlock, installDiffBlockBridge }
+export { DIFF_FENCE_KEYS, DIFF_FENCE_SLOT_ID, DIFF_FENCE_SLOT_NAME, createFastDiffFenceLayer }
 
 export const inject = ['slots', 'locale', 'sidebarRight']
 
@@ -212,4 +238,42 @@ export function apply(ctx: ClientContext, config?: SyncedConfig<DiffFastConfig>)
       }),
     'dsh-diff-fast: bridge forge review detail changes view',
   )
+
+  // 4. Bridge `@deepseek-ai/dsh-client-ui-primitives/client`'s `DiffBlock` so
+  // every in-session file-mutation tool call (`edit`, `write`, `apply_patch`,
+  // `str_replace_editor`) renders through our virtualized `InlineDiffCard`.
+  ctx.effect(
+    () =>
+      installDiffBlockBridge({
+        getConfig: configTracker.get,
+        subscribeConfig: configTracker.subscribe,
+        translate,
+      }),
+    'dsh-diff-fast: bridge session tool DiffBlock',
+  )
+
+  // 5. Shadow Chat Markdown `diff` and `patch` fenced code blocks so in-session
+  // unified diffs also render with `VirtualDiffView`.
+  const FastDiffFenceLayer = createFastDiffFenceLayer({
+    getConfig: configTracker.get,
+    subscribeConfig: configTracker.subscribe,
+    translate,
+  })
+  for (const key of DIFF_FENCE_KEYS) {
+    ctx.effect(
+      () =>
+        ctx.slots.inject(DIFF_FENCE_SLOT_NAME, () =>
+          ctx.slots.register(
+            {
+              name: DIFF_FENCE_SLOT_NAME,
+              key,
+              id: DIFF_FENCE_SLOT_ID,
+              priority: DIFF_FAST_SLOT_PRIORITY,
+            },
+            FastDiffFenceLayer,
+          ),
+        ),
+      `dsh-diff-fast: shadow markdown fence ${key}`,
+    )
+  }
 }

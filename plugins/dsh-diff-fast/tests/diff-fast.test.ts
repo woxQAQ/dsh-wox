@@ -38,6 +38,11 @@ import {
   FORGE_CHANGES_TAB_KEY,
   parseForgeChangesAddress,
 } from '../src/client/forge/protocol.ts'
+import {
+  DIFF_FENCE_KEYS,
+  DIFF_FENCE_SLOT_ID,
+  DIFF_FENCE_SLOT_NAME,
+} from '../src/client/session/diff-parser.ts'
 
 const PLUGIN_ROOT = resolve(import.meta.dir, '..')
 
@@ -491,16 +496,32 @@ describe('Built browser bundle ModuleLoader, keyed-slot shadowing & PR Review br
     expect(cssText).toContain('.df-tree-dir-row')
     expect(cssText).not.toContain('minmax(max-content')
 
+    const StockDiffBlock = (_p: Record<string, unknown>) => makeEl('stock-diff-block', _p)
+    const primitivesTarget: Record<string, unknown> = {
+      DiffBlock: StockDiffBlock,
+      languageForPath: (path: string) => (path.endsWith('.ts') ? 'typescript' : path.endsWith('.rs') ? 'rust' : undefined),
+      useClipboardCopy: () => ({ copied: false, onCopy: () => {} }),
+    }
+    const primitivesProxy = new Proxy(primitivesTarget, {
+      get: (target, prop) => (prop in target ? target[prop as string] : () => null),
+      set: (target, prop, value) => {
+        target[prop as string] = value
+        return true
+      },
+      getOwnPropertyDescriptor: (target, prop) => Object.getOwnPropertyDescriptor(target, prop),
+    })
+
     const clientExports = loadedModule!.factory((specifier: string) => {
       expect(allowedExternals.has(specifier)).toBe(true)
       if (specifier === 'react') return fakeReact
       if (specifier === 'react/jsx-runtime') return fakeJsxRuntime
+      if (specifier === '@deepseek-ai/dsh-client-ui-primitives/client') return primitivesProxy
       return new Proxy({}, { get: () => () => null })
     })
     expect(typeof clientExports.apply).toBe('function')
 
     // Simulate DSH ClientContext with SlotCore factory registry for `forge.review.detail`.
-    const registered: Array<{ name: string; key?: string; priority?: number; active: boolean }> = []
+    const registered: Array<{ name: string; key?: string; id?: string; priority?: number; component: unknown; active: boolean }> = []
     const cleanups: Array<() => void> = []
     const factoryListeners = new Set<() => void>()
     const reviewFactoryRecord: { definition: { component: unknown } | undefined; version: number; listeners: Set<() => void> } = {
@@ -528,8 +549,8 @@ describe('Built browser bundle ModuleLoader, keyed-slot shadowing & PR Review br
       },
       slots: {
         inject: (_slot: string, cb: () => () => void) => cb(),
-        register: (opts: { name: string; key?: string; priority?: number }) => {
-          const rec = { ...opts, active: true }
+        register: (opts: { name: string; key?: string; id?: string; priority?: number }, component: unknown) => {
+          const rec = { ...opts, component, active: true }
           registered.push(rec)
           return () => { rec.active = false }
         },
@@ -552,7 +573,7 @@ describe('Built browser bundle ModuleLoader, keyed-slot shadowing & PR Review br
     const ctx = makeCtx(true)
     apply(ctx)
 
-    // 1. Keyed-slot shadowing for Deliverables & Forge Changes tabs.
+    // 1. Keyed-slot shadowing for Deliverables & Forge Changes tabs, plus hoc shadowing for Markdown diff/patch fences.
     const deliverablesEntry = registered.find(r => r.key === DELIVERABLES_TAB_KEY)
     const forgeEntry = registered.find(r => r.key === FORGE_CHANGES_TAB_KEY)
     expect(deliverablesEntry?.name).toBe('sidebar.right.pane.tab')
@@ -561,6 +582,117 @@ describe('Built browser bundle ModuleLoader, keyed-slot shadowing & PR Review br
     expect(forgeEntry?.name).toBe('sidebar.right.pane.tab')
     expect(forgeEntry?.priority).toBe(DIFF_FAST_SLOT_PRIORITY)
     expect(forgeEntry?.priority).toBeLessThan(0)
+
+    for (const key of DIFF_FENCE_KEYS) {
+      const fenceEntry = registered.find(r => r.name === DIFF_FENCE_SLOT_NAME && r.key === key)
+      expect(fenceEntry?.id).toBe(DIFF_FENCE_SLOT_ID)
+      expect(fenceEntry?.priority).toBe(DIFF_FAST_SLOT_PRIORITY)
+    }
+
+    // 1b. In-session tool-call `DiffBlock` bridge replaces stock `DiffBlock` on primitives exports.
+    expect(primitivesTarget.DiffBlock).not.toBe(StockDiffBlock)
+    const bridgedDiffBlock = primitivesTarget.DiffBlock as (p: Record<string, unknown>) => FakeEl | null
+
+    // Multi-file `apply_patch` / `edit` payload renders `InlineDiffCard` with `variant="tool"`.
+    const toolDiffEl = bridgedDiffBlock({
+      diffs: [
+        { path: 'src/app.ts', oldText: 'const a = 1\nconst b = 2\n', newText: 'const a = 1\nconst b = 3\nconst c = 4\n' },
+        { path: 'src/lib.rs', oldText: null, newText: 'pub fn hello() -> i32 { 42 }\n' },
+      ],
+      maxLines: 9,
+      className: 'tool-diff-body',
+    })
+    expect(toolDiffEl).not.toBeNull()
+    expect(toolDiffEl!.props.variant).toBe('tool')
+    expect(toolDiffEl!.props.className).toBe('tool-diff-body')
+    const toolSections = toolDiffEl!.props.sections as readonly DiffFileSectionInput[]
+    expect(toolSections.length).toBe(2)
+    expect(toolSections[0]!.path).toBe('src/app.ts')
+    expect(toolSections[0]!.language).toBe('typescript')
+    expect(toolSections[0]!.additions).toBe(2)
+    expect(toolSections[0]!.deletions).toBe(1)
+    expect(toolSections[0]!.showHeader).toBe(true)
+    expect(toolSections[1]!.path).toBe('src/lib.rs')
+    expect(toolSections[1]!.language).toBe('rust')
+    expect(toolSections[1]!.status).toBe('added')
+    expect(toolSections[1]!.additions).toBe(1)
+
+    // Identical or empty diffs render nothing (matching stock `DiffBlock` contract).
+    expect(bridgedDiffBlock({ diffs: [{ path: 'same.ts', oldText: 'x\n', newText: 'x\n' }] })).toBeNull()
+    expect(bridgedDiffBlock({ diffs: [] })).toBeNull()
+
+    // Large 5,000-line dissimilar edit degrades cleanly without stalling the main thread.
+    const tLarge = performance.now()
+    const bigOld = Array.from({ length: 2500 }, (_, i) => `old_line_${i}`).join('\n')
+    const bigNew = Array.from({ length: 2500 }, (_, i) => `new_line_${i}`).join('\n')
+    const largeToolEl = bridgedDiffBlock({
+      diffs: [{ path: 'src/generated.ts', oldText: bigOld, newText: bigNew }],
+    })
+    expect(performance.now() - tLarge).toBeLessThan(200)
+    expect(largeToolEl).not.toBeNull()
+    const largeSections = largeToolEl!.props.sections as readonly DiffFileSectionInput[]
+    expect(largeSections[0]!.additions).toBe(2500)
+    expect(largeSections[0]!.deletions).toBe(2500)
+
+    // 1c. In-session Markdown `diff` / `patch` fence layer parses multi-file unified diffs,
+    // hunkless snippets, and falls back to `children` for plain non-diff text.
+    const diffFenceEntry = registered.find(r => r.name === DIFF_FENCE_SLOT_NAME && r.key === 'diff')!
+    const DiffFenceComp = diffFenceEntry.component as (p: Record<string, unknown>) => FakeEl | null
+
+    const gitPatch = [
+      'diff --git a/src/a.ts b/src/a.ts',
+      '--- a/src/a.ts',
+      '+++ b/src/a.ts',
+      '@@ -10,3 +10,3 @@',
+      ' const keep = true',
+      '-const oldName = 1',
+      '+const newName = 2',
+      ' export { keep }',
+      'diff --git a/src/b.rs b/src/b.rs',
+      'new file mode 100644',
+      '--- /dev/null',
+      '+++ b/src/b.rs',
+      '@@ -0,0 +1,2 @@',
+      '+fn main() {}',
+      '+// done',
+    ].join('\n')
+    const fencePatchEl = DiffFenceComp({ lang: 'diff', code: gitPatch, streaming: false, children: makeEl('fallback', {}) })
+    expect(fencePatchEl).not.toBeNull()
+    expect(fencePatchEl!.props.variant).toBe('fence')
+    const fenceSections = fencePatchEl!.props.sections as readonly DiffFileSectionInput[]
+    expect(fenceSections.length).toBe(2)
+    expect(fenceSections[0]!.path).toBe('src/a.ts')
+    expect(fenceSections[0]!.language).toBe('typescript')
+    expect(fenceSections[1]!.path).toBe('src/b.rs')
+    expect(fenceSections[1]!.language).toBe('rust')
+    expect(fenceSections[1]!.status).toBe('added')
+
+    // Minimal hunkless snippet (`-` / `+` / ` ` without `@@`) also renders via `InlineDiffCard`.
+    const snippetEl = DiffFenceComp({
+      lang: 'patch',
+      code: ' context\n-before\n+after\n',
+      streaming: false,
+      children: makeEl('fallback', {}),
+    })
+    expect(snippetEl!.props.variant).toBe('fence')
+    expect((snippetEl!.props.sections as readonly DiffFileSectionInput[])[0]!.additions).toBe(1)
+    expect((snippetEl!.props.sections as readonly DiffFileSectionInput[])[0]!.deletions).toBe(1)
+
+    // Plain text with no diff markers falls back cleanly to stock `children`.
+    const fallbackChild = makeEl('stock-fence-fallback', {})
+    const nonDiffEl = DiffFenceComp({
+      lang: 'diff',
+      code: 'just plain prose while streaming',
+      streaming: true,
+      children: fallbackChild,
+    })
+    expect(nonDiffEl).toBe(fallbackChild)
+
+    // Verify rendered `InlineDiffCard` mounts `VirtualDiffView` with bounded viewport height.
+    const renderedCard = (toolDiffEl!.type as (p: Record<string, unknown>) => FakeEl)(toolDiffEl!.props)
+    expect(renderedCard.props['data-diff-fast']).toBe('session-tool')
+    expect(cssText).toContain('.df-inline-card')
+    expect(cssText).toContain('.df-inline-viewport')
 
     // 2. Late registration of `forge.review.detail` Factory automatically wraps both page & tab placements.
     const StockReviewChanges = (_p: Record<string, unknown>) => null
@@ -620,16 +752,20 @@ describe('Built browser bundle ModuleLoader, keyed-slot shadowing & PR Review br
     expect(tabChangesEl.type).not.toBe(StockReviewChanges)
     expect(tabChangesEl.props.visible).toBe(false)
 
-    // 3. Disposal cleanly removes all shadowing registrations AND restores `forge.review.detail`.
+    // 3. Disposal cleanly removes all shadowing registrations AND restores both `forge.review.detail` and `DiffBlock`.
     const versionBeforeDispose = reviewFactoryRecord.version
     for (const dispose of cleanups) dispose()
     expect(registered.every(r => !r.active)).toBe(true)
     expect(reviewFactoryRecord.definition.component).toBe(StockReviewDetailPane)
     expect(reviewFactoryRecord.version).toBe(versionBeforeDispose + 1)
+    expect(primitivesTarget.DiffBlock).toBe(StockDiffBlock)
 
-    // 4. Without Forge installed, Deliverables still registers cleanly with zero errors.
+    // 4. Without Forge installed, Deliverables + in-session Markdown fences still register cleanly with zero errors.
     registered.length = 0
+    cleanups.length = 0
     apply(makeCtx(false))
-    expect(registered.map(r => r.key)).toEqual([DELIVERABLES_TAB_KEY])
+    expect(registered.map(r => r.key)).toEqual([DELIVERABLES_TAB_KEY, ...DIFF_FENCE_KEYS])
+    for (const dispose of cleanups) dispose()
+    expect(primitivesTarget.DiffBlock).toBe(StockDiffBlock)
   })
 })

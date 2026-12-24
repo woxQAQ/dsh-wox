@@ -7,8 +7,10 @@
 
 let
   pluginSrc = lib.fileset.toSource {
-    root = ../../plugins/dsh-diff-fast;
+    root = ../..;
     fileset = lib.fileset.unions [
+      ../../package.json
+      ../../scripts/peers.ts
       ../../plugins/dsh-diff-fast/package.json
       ../../plugins/dsh-diff-fast/cordis.patch.yml
       ../../plugins/dsh-diff-fast/tsconfig.json
@@ -35,7 +37,7 @@ stdenvNoCC.mkDerivation {
 
     export HOME="$(mktemp -d)"
     export DSH_NODE_MODULES="${dsh}/lib/node_modules/@deepseek-ai/dsh/node_modules"
-    bun scripts/build.ts
+    bun plugins/dsh-diff-fast/scripts/build.ts
 
     runHook postBuild
   '';
@@ -44,8 +46,8 @@ stdenvNoCC.mkDerivation {
     runHook preInstall
 
     mkdir -p "$out/lib"
-    cp -a package.json cordis.patch.yml icon.svg README.md locale "$out/"
-    cp -a lib/index.js lib/index.js.map lib/client.js "$out/lib/"
+    cp -a plugins/dsh-diff-fast/package.json plugins/dsh-diff-fast/cordis.patch.yml plugins/dsh-diff-fast/icon.svg plugins/dsh-diff-fast/README.md plugins/dsh-diff-fast/locale "$out/"
+    cp -a plugins/dsh-diff-fast/lib/index.js plugins/dsh-diff-fast/lib/index.js.map plugins/dsh-diff-fast/lib/client.js "$out/lib/"
 
     runHook postInstall
   '';

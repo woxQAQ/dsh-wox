@@ -1,7 +1,7 @@
 {
   "name": "dsh-diff-fast",
   "version": "0.1.0",
-  "description": "High-performance virtualized diff viewer for DeepSeek Harness (dsh), replacing both Deliverables turn review and Forge changes diff views with windowed rendering and non-blocking syntax highlighting.",
+  "description": "High-performance virtualized diff viewer for DeepSeek Harness (dsh), replacing Deliverables turn review, Forge changes, and in-session tool/Markdown diffs with windowed rendering and non-blocking syntax highlighting.",
   "keywords": [
     "dsh",
     "dsh-plugin",

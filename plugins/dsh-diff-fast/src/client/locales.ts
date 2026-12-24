@@ -46,6 +46,11 @@ export const en = {
   'toolbar.nextFile': 'Next file',
   'toolbar.selectFile': 'Select changed file',
   'toolbar.filesCount': '{count} files',
+  'toolbar.copy': 'Copy diff',
+  'toolbar.copied': 'Copied',
+  'toolbar.expandDiff': 'Expand diff',
+  'toolbar.collapseDiff': 'Collapse diff',
+  'inline.moreLines': 'Expand ({count} more lines)',
 
   'scope.branch': 'Branch',
   'scope.uncommitted': 'Uncommitted',
@@ -145,6 +150,11 @@ export const zh: Record<DiffFastLocaleKey, string> = {
   'toolbar.nextFile': '下一个文件',
   'toolbar.selectFile': '选择变更文件',
   'toolbar.filesCount': '{count} 个文件',
+  'toolbar.copy': '复制差异',
+  'toolbar.copied': '已复制',
+  'toolbar.expandDiff': '展开差异',
+  'toolbar.collapseDiff': '收起差异',
+  'inline.moreLines': '展开更多（剩余约 {count} 行）',
 
   'scope.branch': '分支',
   'scope.uncommitted': '未提交',

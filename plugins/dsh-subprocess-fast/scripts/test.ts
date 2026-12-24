@@ -5,10 +5,10 @@
 import { dirname, join, resolve } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
-import { ensurePeerSymlinks, resolveDshNodeModules } from './peers.ts'
+import { ensurePeerSymlinks, resolveDshNodeModules } from '../../../scripts/peers.ts'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const dshNm = ensurePeerSymlinks(root) ?? resolveDshNodeModules()
+const dshNm = ensurePeerSymlinks() ?? resolveDshNodeModules()
 
 const result = spawnSync('node', ['--test', join(root, 'tests', 'subprocess-fast.test.mjs')], {
   cwd: root,

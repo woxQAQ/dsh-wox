@@ -1,11 +1,13 @@
 # dsh-diff-fast
 
-High-performance virtualized diff viewer bundle for DeepSeek Harness (`dsh`), replacing both native right-sidebar diff surfaces via keyed-slot priority shadowing (`priority: -10`):
+High-performance virtualized diff viewer bundle for DeepSeek Harness (`dsh`), replacing both right-sidebar and in-session diff surfaces reversibly:
 
-- **Deliverables turn review** (`changes-review` / `@deepseek-ai/dsh-client-ui-deliverables`)
-- **Forge changes** (`forge-changes` / `@deepseek-ai/dsh-experimental-client-ui-forge/changes`, activated conditionally when `remote.forgePanel` is mounted)
+- **Deliverables turn review** (`changes-review` / `@deepseek-ai/dsh-client-ui-deliverables`) via keyed-slot priority shadowing (`priority: -10`)
+- **Forge changes & PR review** (`forge-changes` & `forge.review.detail` / `@deepseek-ai/dsh-experimental-client-ui-forge`, activated conditionally when Forge is mounted)
+- **In-session tool-call diffs** (`edit`, `write`, `apply_patch`, `str_replace_editor`) via reversible `DiffBlock` bridge on `@deepseek-ai/dsh-client-ui-primitives/client`
+- **In-session Markdown `diff`/`patch` fences** via `hoc` slot priority shadowing on `conversation.chat.markdown.fence` (`priority: -10`)
 
-Removing or disabling this bundle immediately restores the stock diff viewers with zero host-side state loss.
+Removing or disabling this bundle immediately restores every stock diff viewer with zero host-side state loss.
 
 ## What it fixes
 

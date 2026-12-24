@@ -7,8 +7,10 @@
 
 let
   pluginSrc = lib.fileset.toSource {
-    root = ../../plugins/dsh-file-icons;
+    root = ../..;
     fileset = lib.fileset.unions [
+      ../../package.json
+      ../../scripts/peers.ts
       ../../plugins/dsh-file-icons/package.json
       ../../plugins/dsh-file-icons/cordis.patch.yml
       ../../plugins/dsh-file-icons/tsconfig.json
@@ -35,7 +37,7 @@ stdenvNoCC.mkDerivation {
 
     export HOME="$(mktemp -d)"
     export DSH_NODE_MODULES="${dsh}/lib/node_modules/@deepseek-ai/dsh/node_modules"
-    bun scripts/build.ts
+    bun plugins/dsh-file-icons/scripts/build.ts
 
     runHook postBuild
   '';
@@ -44,8 +46,8 @@ stdenvNoCC.mkDerivation {
     runHook preInstall
 
     mkdir -p "$out/lib"
-    cp -a package.json cordis.patch.yml icon.svg README.md locale "$out/"
-    cp -a lib/index.js lib/index.js.map lib/client.js "$out/lib/"
+    cp -a plugins/dsh-file-icons/package.json plugins/dsh-file-icons/cordis.patch.yml plugins/dsh-file-icons/icon.svg plugins/dsh-file-icons/README.md plugins/dsh-file-icons/locale "$out/"
+    cp -a plugins/dsh-file-icons/lib/index.js plugins/dsh-file-icons/lib/index.js.map plugins/dsh-file-icons/lib/client.js "$out/lib/"
 
     runHook postInstall
   '';

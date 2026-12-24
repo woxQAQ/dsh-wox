@@ -9,7 +9,7 @@ Personal [DeepSeek Harness (`dsh`)](https://github.com/deepseek-ai/deepseek-harn
 - `plugins/dsh-mermaid/` — Zero-dependency native Mermaid SVG renderer for Chat Markdown fences (`mermaid`/`mmd`) and standalone `.mmd`/`.mermaid` previews
 - `plugins/dsh-plugin-manager-fast/` — Async, cached drop-in replacement for `@deepseek-ai/dsh-plugin-manager` eliminating `listBundles()` event-loop stalls
 - `plugins/dsh-subprocess-fast/` — Non-blocking, cached drop-in replacement for `@deepseek-ai/dsh-subprocess-local` eliminating Linux `systemctl kill` `spawnSync` stalls and redundant `/proc/net/unix` + `process.env` scans
-- `plugins/dsh-diff-fast/` — Virtualized, non-blocking diff viewer replacing both Deliverables (`changes-review`) and Forge (`forge-changes`) diff tabs via keyed-slot priority shadowing
+- `plugins/dsh-diff-fast/` — Virtualized, non-blocking diff viewer replacing Deliverables (`changes-review`), Forge (`forge-changes` / `forge.review.detail`), and in-session tool-call & Markdown `diff`/`patch` views
 - `nix/` & `flake.nix` — Reproducible Nix packaging pulling `dsh` directly from [`numtide/llm-agents.nix`](https://github.com/numtide/llm-agents.nix) and exporting `homeManagerModules.default`
 
 ## Usage
@@ -52,10 +52,10 @@ Local end-to-end development uses an isolated `.dev-dsh-home/` directory (gitign
 
 ```sh
 nix develop
-just dev        # build plugins -> install into .dev-dsh-home -> run `dsh --profile web`
-just dev-web    # same isolated profile, headless `dsh --profile web --no-open`
-just check      # typecheck + behavioral tests for all plugins and the Electron viewer
-just dev-clean  # reset .dev-dsh-home
+bun run dev        # build plugins -> install into .dev-dsh-home -> run `dsh --profile web`
+bun run dev:web    # same isolated profile, headless `dsh --profile web --no-open`
+bun run check      # typecheck + build + behavioral tests for all plugins and the Electron viewer
+bun run dev:clean  # reset .dev-dsh-home
 ```
 
 Run Nix flake checks:

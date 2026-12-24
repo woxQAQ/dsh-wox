@@ -1,0 +1,5 @@
+[install]
+# DSH host peer packages (@deepseek-ai/*, react, koffi, node-pty, etc.) are
+# provided by the active DSH runtime and linked into root node_modules/ via
+# `scripts/peers.ts`, not fetched from the npm registry.
+peer = false

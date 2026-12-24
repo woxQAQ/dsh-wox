@@ -7,8 +7,10 @@
 
 let
   pluginSrc = lib.fileset.toSource {
-    root = ../../plugins/dsh-mermaid;
+    root = ../..;
     fileset = lib.fileset.unions [
+      ../../package.json
+      ../../scripts/peers.ts
       ../../plugins/dsh-mermaid/package.json
       ../../plugins/dsh-mermaid/cordis.patch.yml
       ../../plugins/dsh-mermaid/tsconfig.json
@@ -35,7 +37,7 @@ stdenvNoCC.mkDerivation {
 
     export HOME="$(mktemp -d)"
     export DSH_NODE_MODULES="${dsh}/lib/node_modules/@deepseek-ai/dsh/node_modules"
-    bun scripts/build.ts
+    bun plugins/dsh-mermaid/scripts/build.ts
 
     runHook postBuild
   '';
@@ -44,8 +46,8 @@ stdenvNoCC.mkDerivation {
     runHook preInstall
 
     mkdir -p "$out/lib"
-    cp -a package.json cordis.patch.yml icon.svg README.md locale "$out/"
-    cp -a lib/index.js lib/index.js.map lib/client.js "$out/lib/"
+    cp -a plugins/dsh-mermaid/package.json plugins/dsh-mermaid/cordis.patch.yml plugins/dsh-mermaid/icon.svg plugins/dsh-mermaid/README.md plugins/dsh-mermaid/locale "$out/"
+    cp -a plugins/dsh-mermaid/lib/index.js plugins/dsh-mermaid/lib/index.js.map plugins/dsh-mermaid/lib/client.js "$out/lib/"
 
     runHook postInstall
   '';

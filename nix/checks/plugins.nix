@@ -1,0 +1,129 @@
+{
+  pkgs,
+  dsh,
+  selfPkgs,
+}:
+let
+  inherit (pkgs) lib;
+  repoRoot = ../..;
+
+  mkPluginCheck =
+    {
+      plugin,
+      drvName ? "${plugin}-test",
+      extraFiles ? [ ],
+      extraBuildInputs ? [ ],
+      verifyComposition ? false,
+      disabledStockId ? null,
+      postTest ? "",
+    }:
+    let
+      pluginDir = repoRoot + "/plugins/${plugin}";
+      src = lib.fileset.toSource {
+        root = repoRoot;
+        fileset = lib.fileset.unions (
+          [
+            (repoRoot + "/package.json")
+            (repoRoot + "/scripts/peers.ts")
+            (pluginDir + "/package.json")
+            (pluginDir + "/cordis.patch.yml")
+            (pluginDir + "/tsconfig.json")
+            (pluginDir + "/README.md")
+            (pluginDir + "/scripts")
+            (pluginDir + "/src")
+            (pluginDir + "/tests")
+            (lib.fileset.maybeMissing (pluginDir + "/icon.svg"))
+            (lib.fileset.maybeMissing (pluginDir + "/locale"))
+          ]
+          ++ extraFiles
+        );
+      };
+    in
+    pkgs.runCommand drvName {
+      nativeBuildInputs = [
+        pkgs.bun
+        pkgs.typescript
+      ]
+      ++ lib.optionals verifyComposition [
+        dsh
+        pkgs.pnpm
+        pkgs.nodejs
+      ]
+      ++ extraBuildInputs;
+    } ''
+      export HOME="$(mktemp -d)"
+      export DSH_NODE_MODULES="${dsh}/lib/node_modules/@deepseek-ai/dsh/node_modules"
+      cp -r "${src}" ./workspace
+      chmod -R u+w ./workspace
+      cd ./workspace/plugins/${plugin}
+      bun scripts/build.ts --check
+      bun scripts/build.ts
+      bun scripts/test.ts
+      ${lib.optionalString verifyComposition ''
+        export DSH_HOME="$HOME/.dsh"
+        dsh plugin --profile web add "file:${selfPkgs.${plugin}}"
+        dumped="$(dsh --profile web --dump-config)"
+        echo "$dumped" | grep -Fq "name: ${plugin}"
+        ${lib.optionalString (disabledStockId != null) ''
+          echo "$dumped" | grep -A3 "id: ${disabledStockId}" | grep -Fq "disabled: true"
+        ''}
+      ''}
+      ${postTest}
+      touch "$out"
+    '';
+in
+{
+  dsh-shell-test = mkPluginCheck {
+    plugin = "dsh-shell";
+    drvName = "dsh-shell-plugin-test";
+    extraBuildInputs = [ pkgs.nodejs ];
+    extraFiles = [
+      (repoRoot + "/plugins/dsh-shell/app/package.json")
+      (repoRoot + "/plugins/dsh-shell/app/tsconfig.json")
+      (repoRoot + "/plugins/dsh-shell/app/assets")
+      (repoRoot + "/plugins/dsh-shell/app/src")
+    ];
+    postTest = ''
+      test -x "${selfPkgs.dsh-shell-viewer}/bin/dsh-shell-viewer"
+      test -f "${selfPkgs.dsh-shell-viewer}/share/dsh-shell-viewer/dist/main.cjs"
+      test -f "${selfPkgs.dsh-shell-viewer}/share/dsh-shell-viewer/dist/preload.cjs"
+    '';
+  };
+
+  agy-acp-test = mkPluginCheck {
+    plugin = "dsh-llm-agy-acp";
+  };
+
+  sidebar-enhance-test = mkPluginCheck {
+    plugin = "dsh-sidebar-enhance";
+    verifyComposition = true;
+    disabledStockId = "ui-sidebar";
+  };
+
+  mermaid-test = mkPluginCheck {
+    plugin = "dsh-mermaid";
+    verifyComposition = true;
+  };
+
+  file-icons-test = mkPluginCheck {
+    plugin = "dsh-file-icons";
+    verifyComposition = true;
+  };
+
+  plugin-manager-fast-test = mkPluginCheck {
+    plugin = "dsh-plugin-manager-fast";
+    verifyComposition = true;
+    disabledStockId = "plugin-manager$";
+  };
+
+  subprocess-fast-test = mkPluginCheck {
+    plugin = "dsh-subprocess-fast";
+    verifyComposition = true;
+    disabledStockId = "subprocess$";
+  };
+
+  diff-fast-test = mkPluginCheck {
+    plugin = "dsh-diff-fast";
+    verifyComposition = true;
+  };
+}
