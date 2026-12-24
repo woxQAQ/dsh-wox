@@ -6,3 +6,4 @@ node_modules/
 plugins/*/lib/
 plugins/dsh-shell/app/dist/
 .DS_Store
+.direnv
