@@ -295,6 +295,7 @@ describe('Built plugin bundle & DSH manifest verification', () => {
 
     const requestedExternals: string[] = []
     const fakeReact = {
+      memo: (fn: unknown) => fn,
       useCallback: (fn: unknown) => fn,
       useEffect: () => {},
       useLayoutEffect: () => {},
@@ -319,23 +320,33 @@ describe('Built plugin bundle & DSH manifest verification', () => {
     expect(exportsObj.inject).toEqual(['slots', 'layout', 'uiWorkspace', 'locale', 'shortcuts'])
     expect(typeof exportsObj.apply).toBe('function')
 
-    // Confirm stylesheet metadata is emitted cleanly.
+    // Confirm stylesheet metadata is emitted cleanly without redundant nested scroll-state container.
     const meta = registered!.meta?.()
     const cssText = meta?.stylesheets?.['src/client/sidebar-enhance.css']?.text() ?? ''
     expect(cssText).toContain('.dse-root')
     expect(cssText).toContain('.dse-rail')
     expect(cssText).toContain('.dse-pane')
+    expect(cssText).toContain('.dse-pane[hidden]')
+    expect(cssText).toContain('contain: layout style;')
+    expect(cssText).not.toContain('container-type: scroll-state')
     expect(cssText).toContain('--dsh-sidebar-inline-padding')
 
     // Run `apply(fakeCtx)` and verify all standard + extensible slots & `ctx.leftSidebar` service.
     const cleanups: Array<() => void> = []
     const registeredFactories: string[] = []
-    const registeredSlots: Array<{ name: string; children?: Record<string, unknown> }> = []
+    const registeredSlots: Array<{ name: string; children?: Record<string, unknown>; inject?: () => Record<string, unknown> }> = []
     const providedServices = new Map<string, unknown>()
     const registeredLocales: string[] = []
+    const slotEntries = new Map<string, Array<{ options: Record<string, unknown> }>>()
+    const slotListeners = new Map<string, Set<() => void>>()
+    let layoutToggles = 0
 
     const panelInfoStore = createObservableStore<{ activePanelId: MainPanelId | null }>({ activePanelId: null })
     const shortcutsStore = createObservableStore<readonly unknown[]>([])
+
+    const emitSlot = (name: string) => {
+      for (const listener of slotListeners.get(name) ?? []) listener()
+    }
 
     const fakeCtx = {
       effect(fn: () => void | (() => void)) {
@@ -362,15 +373,27 @@ describe('Built plugin bundle & DSH manifest verification', () => {
       },
       layout: {
         panelInfo: panelInfoStore,
-        selectPanel: () => {},
-        toggleSidebar: () => {},
+        selectPanel: (id: MainPanelId | null) => {
+          panelInfoStore.set({ activePanelId: id })
+        },
+        toggleSidebar: () => {
+          layoutToggles += 1
+        },
       },
       shortcuts: {
         catalog: shortcutsStore,
       },
       slots: {
-        entriesOfSlot: () => [],
-        subscribe: () => () => {},
+        entriesOfSlot: (name: string) => slotEntries.get(name) ?? [],
+        subscribe: (name: string, listener: () => void) => {
+          let set = slotListeners.get(name)
+          if (!set) {
+            set = new Set()
+            slotListeners.set(name, set)
+          }
+          set.add(listener)
+          return () => { set?.delete(listener) }
+        },
         inject(_name: string, cb: () => unknown) {
           const out = cb()
           if (out && typeof (out as Generator)[Symbol.iterator] === 'function') {
@@ -383,7 +406,7 @@ describe('Built plugin bundle & DSH manifest verification', () => {
           registeredFactories.push(opts.name)
           return () => {}
         },
-        register(opts: { name: string; children?: Record<string, unknown> }) {
+        register(opts: { name: string; children?: Record<string, unknown>; inject?: () => Record<string, unknown> }) {
           registeredSlots.push(opts)
           return () => {}
         },
@@ -417,6 +440,39 @@ describe('Built plugin bundle & DSH manifest verification', () => {
       'sidebar.workspaces',
     ])
     expect(registeredSlots.some((s) => s.name === 'shell.leading')).toBe(true)
+
+    // Verify badge/trailing occupancy trackers stay empty until occupants actually register.
+    const injected = sidebarReg!.inject!() as {
+      hooks: {
+        panelTrailingIds: { getSnapshot: () => ReadonlySet<string> }
+        sectionBadgeIds: { getSnapshot: () => ReadonlySet<string> }
+        hasToggleBadge: { getSnapshot: () => boolean }
+      }
+    }
+    expect(injected.hooks.panelTrailingIds.getSnapshot().size).toBe(0)
+    expect(injected.hooks.sectionBadgeIds.getSnapshot().size).toBe(0)
+    expect(injected.hooks.hasToggleBadge.getSnapshot()).toBe(false)
+
+    slotEntries.set('sidebar.panellist.trailing', [{ options: { id: 'schedules' } }])
+    emitSlot('sidebar.panellist.trailing')
+    expect(injected.hooks.panelTrailingIds.getSnapshot().has('schedules')).toBe(true)
+
+    slotEntries.set('sidebar.section.badge', [{ options: { id: 'prompts' } }])
+    emitSlot('sidebar.section.badge')
+    expect(injected.hooks.sectionBadgeIds.getSnapshot().has('prompts')).toBe(true)
+
+    slotEntries.set('sidebar.toggle.badge', [{ options: {} }])
+    emitSlot('sidebar.toggle.badge')
+    expect(injected.hooks.hasToggleBadge.getSnapshot()).toBe(true)
+
+    // Geometry-only layout ticks that keep the same activePanelId must not trigger spurious sidebar toggles.
+    slotEntries.set('sidebar.panellist', [{ options: { id: 'plugins', order: 10, label: 'Plugins' } }])
+    emitSlot('sidebar.panellist')
+    panelInfoStore.set({ activePanelId: 'plugins' as MainPanelId })
+    const togglesAfterSelect = layoutToggles
+    // Emit a new object with the same activePanelId (simulates layout store geometry update).
+    panelInfoStore.set({ activePanelId: 'plugins' as MainPanelId })
+    expect(layoutToggles).toBe(togglesAfterSelect)
 
     // Verify clean teardown removes provided service.
     for (const dispose of cleanups) dispose()

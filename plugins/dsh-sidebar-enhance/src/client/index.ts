@@ -129,6 +129,41 @@ export function apply(ctx: ClientContext, config?: SyncedConfig<SidebarEnhanceCo
     subscribe: (listener: () => void) => ctx.slots.subscribe('sidebar.panellist.actions', listener),
   }
 
+  // Track which L1 sections actually have badge/trailing/toggle-badge occupants so RailBar
+  // avoids mounting empty FactoryOutlets (each FactoryOutlet subscribes to ScopeBindingContext
+  // and runs useMaybeIncarnation on every session switch).
+  const createSlotIdSetTracker = (slotName: 'sidebar.panellist.trailing' | 'sidebar.section.badge') => {
+    const store = createObservableStore<ReadonlySet<string>>(new Set())
+    const sync = (): void => {
+      const next = new Set<string>()
+      for (const { options } of ctx.slots.entriesOfSlot(slotName as never)) {
+        if (typeof options.id === 'string' && options.id.length > 0) {
+          next.add(options.id)
+        }
+      }
+      const prev = store.getSnapshot()
+      if (prev.size === next.size) {
+        let same = true
+        for (const id of next) {
+          if (!prev.has(id)) {
+            same = false
+            break
+          }
+        }
+        if (same) return
+      }
+      store.set(next)
+    }
+    return { store, sync }
+  }
+
+  const panelTrailingTracker = createSlotIdSetTracker('sidebar.panellist.trailing')
+  const sectionBadgeTracker = createSlotIdSetTracker('sidebar.section.badge')
+  const hasToggleBadge = {
+    getSnapshot: () => ctx.slots.entriesOfSlot('sidebar.toggle.badge').length > 0,
+    subscribe: (listener: () => void) => ctx.slots.subscribe('sidebar.toggle.badge', listener),
+  }
+
   const controller = new LeftSidebarController(
     {
       getSlotEntries: readSlotMeta,
@@ -177,12 +212,20 @@ export function apply(ctx: ClientContext, config?: SyncedConfig<SidebarEnhanceCo
   ctx.effect(() => ctx.slots.subscribe('sidebar.sections', syncAll), 'sidebar-enhance: watch sections')
   ctx.effect(() => ctx.slots.subscribe('sidebar.section.panel', syncAll), 'sidebar-enhance: watch section panels')
   ctx.effect(() => ctx.slots.subscribe('sidebar.panellist.actions', syncAll), 'sidebar-enhance: watch panel actions')
+  ctx.effect(() => ctx.slots.subscribe('sidebar.panellist.trailing', panelTrailingTracker.sync), 'sidebar-enhance: watch panel trailing')
+  ctx.effect(() => ctx.slots.subscribe('sidebar.section.badge', sectionBadgeTracker.sync), 'sidebar-enhance: watch section badges')
   ctx.effect(() => ctx.locale.subscribe(syncAll), 'sidebar-enhance: watch locale')
   ctx.effect(() => panelPins.unpinned.subscribe(syncAll), 'sidebar-enhance: watch panel pins')
 
   // Keep L1/L2 synchronized with external main-panel transitions (Conversation <-> Global panels).
+  // `ctx.layout.panelInfo` subscribes to the underlying layout store, so ignore geometry-only ticks
+  // where `activePanelId` did not change.
+  let lastMainPanelId = ctx.layout.panelInfo.getSnapshot().activePanelId
   ctx.effect(() => ctx.layout.panelInfo.subscribe(() => {
-    controller.syncMainPanel(ctx.layout.panelInfo.getSnapshot().activePanelId)
+    const nextPanelId = ctx.layout.panelInfo.getSnapshot().activePanelId
+    if (nextPanelId === lastMainPanelId) return
+    lastMainPanelId = nextPanelId
+    controller.syncMainPanel(nextPanelId)
   }), 'sidebar-enhance: watch layout.panelInfo')
 
   const injectProps = (): SidebarEnhancedInjected => ({
@@ -204,6 +247,9 @@ export function apply(ctx: ClientContext, config?: SyncedConfig<SidebarEnhanceCo
       shortcuts: ctx.shortcuts.catalog,
       entryPins: panelPins.unpinned,
       entryActions,
+      panelTrailingIds: panelTrailingTracker.store,
+      sectionBadgeIds: sectionBadgeTracker.store,
+      hasToggleBadge,
     },
   })
 
@@ -262,5 +308,7 @@ export function apply(ctx: ClientContext, config?: SyncedConfig<SidebarEnhanceCo
     inject: injectProps,
   }, HeaderLeadingControls))
 
+  panelTrailingTracker.sync()
+  sectionBadgeTracker.sync()
   syncAll()
 }

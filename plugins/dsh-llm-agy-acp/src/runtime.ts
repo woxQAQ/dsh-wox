@@ -19,7 +19,7 @@ import { ModelCatalog, nearestEffort } from './catalog.ts'
 import { asEffort, current, DEFAULT_CONTEXT_WINDOW, EFFORTS, type Config, type Effort } from './config.ts'
 import { JsonRpcClosedError, JsonRpcRemoteError } from './jsonrpc.ts'
 import { McpBridge, type BridgeCallRequest, type BridgeTool, type BridgeToolResult } from './mcp-bridge.ts'
-import type { SessionEventAppender } from './step-events.ts'
+import type { AgySessionEventType, SessionEventAppender } from './step-events.ts'
 import {
   buildPromptBlocks,
   CALL_TOOL,
@@ -383,7 +383,7 @@ export class AgyRuntime {
       && dshSessionId !== undefined
       && appender !== undefined
       && this.renderStepsEnabled()
-      ? (type: string, data: Record<string, unknown>) => appender(dshSessionId, type, data)
+      ? (type: AgySessionEventType, data: Record<string, unknown>) => appender(dshSessionId, type, data)
       : undefined
 
     let turn!: AcpTurn

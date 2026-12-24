@@ -137,6 +137,7 @@ declare module 'react' {
     role?: string | undefined
     tabIndex?: number | undefined
     hidden?: boolean | undefined
+    inert?: string | boolean | undefined
     title?: string | undefined
     'aria-label'?: string | undefined
     'aria-labelledby'?: string | undefined
@@ -195,11 +196,18 @@ declare module 'react' {
   export function useMemo<T>(factory: () => T, deps: DependencyList): T
   export function useCallback<T extends (...args: never[]) => unknown>(callback: T, deps: DependencyList): T
   export function useId(): string
+  export function memo<P extends object>(
+    component: (props: P) => ReactElement | null,
+    propsAreEqual?: (prevProps: Readonly<P>, nextProps: Readonly<P>) => boolean,
+  ): (props: P) => ReactElement | null
   export function createElement(type: unknown, props?: Record<string, unknown> | null, ...children: ReactNode[]): ReactElement
   export const Fragment: unique symbol
 
   export namespace JSX {
     export type Element = ReactElement
+    export interface IntrinsicAttributes {
+      key?: Key | null | undefined
+    }
     export interface ElementChildrenAttribute {
       children: object
     }

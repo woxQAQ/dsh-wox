@@ -1,0 +1,966 @@
+/**
+ * Shared virtualized diff viewport for both Deliverables (`changes-review`)
+ * and Forge (`forge-changes`).
+ *
+ * Key performance properties:
+ * - Only visible rows (+ overscan) exist in the DOM regardless of file count
+ *   or total line count (handles 50,000+ lines at 60 FPS).
+ * - Flat Flexbox rows (`display: flex`) with precomputed `min-width` in nowrap
+ *   mode — zero nested CSS Grid and zero `minmax(max-content, 100%)` reflows.
+ * - Non-blocking visible-first Shiki highlighting via `AsyncHighlightController`.
+ * - Single shared `ResizeObserver` in wrap mode with scroll-anchor compensation.
+ * - Built-in find-in-diff bar searching the full flat model (including off-screen rows).
+ */
+
+import {
+  forwardRef,
+  memo,
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type CSSProperties,
+  type KeyboardEvent,
+  type MouseEvent,
+  type ReactNode,
+  type UIEvent,
+  type WheelEvent,
+} from 'react'
+import {
+  IconChevronDownOutlineRegular,
+  IconChevronsUpDownOutlineRegular,
+  IconChevronUpOutlineRegular,
+  IconCloseOutlineRegular,
+  IconSearchOutlineRegular,
+  useCodeHighlighter,
+  type CodeHighlighter,
+  type HighlightSpan,
+} from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { DiffFastConfig } from '../../types.ts'
+import {
+  EXPAND_STEP,
+  findFileAnchorAtItem,
+  searchFlatDiffModel,
+  type DiffFileSectionInput,
+  type FlatDiffModel,
+  type GapExpansion,
+  type GapItem,
+  type SplitCell,
+  type SplitLineItem,
+  type UnifiedLineItem,
+  type VirtualItem,
+} from './diff-model.ts'
+import { AsyncHighlightController } from './highlighter.ts'
+import { CODE_LINE_HEIGHT, HeightIndex } from './virtualizer.ts'
+import type { DiffFastLocaleKey } from '../locales.ts'
+
+export type DiffTranslate = (key: DiffFastLocaleKey, params?: Record<string, unknown>) => string
+
+export interface LineRangeSelection {
+  readonly filePath: string
+  readonly side: 'L' | 'R'
+  readonly startLine: number
+  readonly endLine: number
+}
+
+export interface VirtualDiffHandle {
+  scrollToFile: (path: string) => void
+  scrollToItem: (index: number) => void
+  openSearch: () => void
+  getActiveFilePath: () => string | undefined
+}
+
+export interface VirtualDiffViewProps {
+  readonly model: FlatDiffModel
+  readonly wrap: boolean
+  readonly config: DiffFastConfig
+  readonly t: DiffTranslate
+  /** Optional custom renderer for file headers (multi-file Forge mode). */
+  readonly renderFileHeader?: (file: DiffFileSectionInput, pinned: boolean) => ReactNode
+  /** Optional gap expansion handler (Forge mode). */
+  readonly onExpandGap?: (filePath: string, gapIndex: number, expansion: GapExpansion) => void
+  /** Optional line-number selection handler (Forge comment/quote flow). */
+  readonly selection?: LineRangeSelection | null | undefined
+  readonly onSelectLine?: (filePath: string, side: 'L' | 'R', lineNo: number, extend: boolean) => void
+  /** Optional active file path notification on scroll. */
+  readonly onActiveFileChange?: (path: string | undefined) => void
+  /** Optional external search trigger toggle. */
+  readonly searchOpen?: boolean | undefined
+  readonly onSearchOpenChange?: (open: boolean) => void
+  /** Extra top banner inside the root (e.g. inline comment composer). */
+  readonly topOverlay?: ReactNode
+}
+
+/** Subscribe one Shiki language lazily and report its latest `CodeHighlighter` up. */
+const LangSubscriber = memo(function LangSubscriber({
+  language,
+  onHighlighter,
+}: {
+  readonly language: string
+  readonly onHighlighter: (lang: string, fn: CodeHighlighter) => void
+}) {
+  const fn = useCodeHighlighter(language)
+  useEffect(() => {
+    onHighlighter(language, fn)
+  }, [language, fn, onHighlighter])
+  return null
+})
+
+function renderHighlightedText(
+  text: string,
+  spans: readonly HighlightSpan[] | undefined,
+  searchQuery: string,
+): ReactNode {
+  if (searchQuery.length > 0) {
+    const lower = text.toLowerCase()
+    const idx = lower.indexOf(searchQuery)
+    if (idx >= 0) {
+      const parts: ReactNode[] = []
+      let cursor = 0
+      let hit = idx
+      let key = 0
+      while (hit >= 0) {
+        if (hit > cursor) parts.push(text.slice(cursor, hit))
+        parts.push(
+          <mark key={key++} className="df-search-hit">
+            {text.slice(hit, hit + searchQuery.length)}
+          </mark>,
+        )
+        cursor = hit + searchQuery.length
+        hit = lower.indexOf(searchQuery, cursor)
+      }
+      if (cursor < text.length) parts.push(text.slice(cursor))
+      return parts
+    }
+  }
+  if (spans === undefined) return text
+  return spans.map((span, i) => (
+    <span key={i} style={span.style}>
+      {span.text}
+    </span>
+  ))
+}
+
+function isLineSelected(
+  selection: LineRangeSelection | null | undefined,
+  filePath: string,
+  side: 'L' | 'R',
+  lineNo: number | null,
+): boolean {
+  if (selection === null || selection === undefined || lineNo === null) return false
+  return (
+    selection.filePath === filePath &&
+    selection.side === side &&
+    lineNo >= selection.startLine &&
+    lineNo <= selection.endLine
+  )
+}
+
+const gutterStyleCache = new Map<number, CSSProperties>()
+function gutterStyleFor(digits: number): CSSProperties {
+  let cached = gutterStyleCache.get(digits)
+  if (cached === undefined) {
+    cached = { '--df-gutter-w': `calc(${digits}ch + 20px)` } as CSSProperties
+    gutterStyleCache.set(digits, cached)
+  }
+  return cached
+}
+
+const UnifiedLineRow = memo(function UnifiedLineRow({
+  item,
+  spans,
+  wrap,
+  gutterDigits,
+  singleSide,
+  selectable,
+  selected,
+  isCurrentMatch,
+  searchQuery,
+  onSelectLine,
+}: {
+  readonly item: UnifiedLineItem
+  readonly spans: readonly HighlightSpan[] | undefined
+  readonly wrap: boolean
+  readonly gutterDigits: number
+  readonly singleSide: 'L' | 'R' | null
+  readonly selectable: boolean
+  readonly selected: boolean
+  readonly isCurrentMatch: boolean
+  readonly searchQuery: string
+  readonly onSelectLine: ((filePath: string, side: 'L' | 'R', lineNo: number, extend: boolean) => void) | undefined
+}) {
+  const sign = item.kind === 'add' ? '+' : item.kind === 'del' ? '-' : ' '
+  const handleOldClick = (event: MouseEvent) => {
+    if (onSelectLine && item.oldNo !== null) {
+      onSelectLine(item.filePath, 'L', item.oldNo, event.shiftKey)
+    }
+  }
+  const handleNewClick = (event: MouseEvent) => {
+    if (onSelectLine && item.newNo !== null) {
+      onSelectLine(item.filePath, 'R', item.newNo, event.shiftKey)
+    }
+  }
+
+  return (
+    <div
+      className={`df-row df-unified-row df-kind-${item.kind}${wrap ? ' df-wrap' : ''}${selected ? ' df-selected' : ''}${isCurrentMatch ? ' df-search-current' : ''}`}
+      style={gutterStyleFor(gutterDigits)}
+      data-diff-line={item.kind}
+      data-single-side={singleSide ?? undefined}
+    >
+      {singleSide !== 'R' && (
+        <span
+          className={`df-gutter${selectable && item.oldNo !== null ? ' df-gutter-btn' : ''}`}
+          onClick={selectable ? handleOldClick : undefined}
+        >
+          {item.oldNo ?? ''}
+        </span>
+      )}
+      {singleSide !== 'L' && (
+        <span
+          className={`df-gutter${selectable && item.newNo !== null ? ' df-gutter-btn' : ''}`}
+          onClick={selectable ? handleNewClick : undefined}
+        >
+          {item.newNo ?? ''}
+        </span>
+      )}
+      <span className="df-sign">{sign}</span>
+      <span className="df-code" data-diff-code={spans === undefined ? undefined : ''}>
+        {renderHighlightedText(item.text, spans, searchQuery)}
+      </span>
+    </div>
+  )
+})
+
+const SplitCellView = memo(function SplitCellView({
+  cell,
+  side,
+  filePath,
+  spans,
+  wrap,
+  selectable,
+  selected,
+  searchQuery,
+  onSelectLine,
+}: {
+  readonly cell: SplitCell | null
+  readonly side: 'L' | 'R'
+  readonly filePath: string
+  readonly spans: readonly HighlightSpan[] | undefined
+  readonly wrap: boolean
+  readonly selectable: boolean
+  readonly selected: boolean
+  readonly searchQuery: string
+  readonly onSelectLine: ((filePath: string, side: 'L' | 'R', lineNo: number, extend: boolean) => void) | undefined
+}) {
+  if (cell === null) {
+    return <div className="df-split-cell df-kind-empty" data-diff-side={side} />
+  }
+  const handleClick = (event: MouseEvent) => {
+    if (onSelectLine) onSelectLine(filePath, side, cell.no, event.shiftKey)
+  }
+  return (
+    <div
+      className={`df-split-cell df-kind-${cell.kind}${wrap ? ' df-wrap' : ''}${selected ? ' df-selected' : ''}`}
+      data-diff-side={side}
+    >
+      <span
+        className={`df-gutter${selectable ? ' df-gutter-btn' : ''}`}
+        onClick={selectable ? handleClick : undefined}
+      >
+        {cell.no}
+      </span>
+      <div className="df-split-code-clip">
+        <span className="df-code df-split-code-inner" data-diff-code={spans === undefined ? undefined : ''}>
+          {renderHighlightedText(cell.text, spans, searchQuery)}
+        </span>
+      </div>
+    </div>
+  )
+})
+
+const SplitLineRow = memo(function SplitLineRow({
+  item,
+  leftSpans,
+  rightSpans,
+  wrap,
+  gutterDigits,
+  selectable,
+  leftSelected,
+  rightSelected,
+  isCurrentMatch,
+  searchQuery,
+  onSelectLine,
+}: {
+  readonly item: SplitLineItem
+  readonly leftSpans: readonly HighlightSpan[] | undefined
+  readonly rightSpans: readonly HighlightSpan[] | undefined
+  readonly wrap: boolean
+  readonly gutterDigits: number
+  readonly selectable: boolean
+  readonly leftSelected: boolean
+  readonly rightSelected: boolean
+  readonly isCurrentMatch: boolean
+  readonly searchQuery: string
+  readonly onSelectLine: ((filePath: string, side: 'L' | 'R', lineNo: number, extend: boolean) => void) | undefined
+}) {
+  return (
+    <div
+      className={`df-row df-split-row${wrap ? ' df-wrap' : ''}${isCurrentMatch ? ' df-search-current' : ''}`}
+      style={gutterStyleFor(gutterDigits)}
+      data-diff-split-row=""
+    >
+      <SplitCellView
+        cell={item.left}
+        side="L"
+        filePath={item.filePath}
+        spans={leftSpans}
+        wrap={wrap}
+        selectable={selectable}
+        selected={leftSelected}
+        searchQuery={searchQuery}
+        onSelectLine={onSelectLine}
+      />
+      <SplitCellView
+        cell={item.right}
+        side="R"
+        filePath={item.filePath}
+        spans={rightSpans}
+        wrap={wrap}
+        selectable={selectable}
+        selected={rightSelected}
+        searchQuery={searchQuery}
+        onSelectLine={onSelectLine}
+      />
+    </div>
+  )
+})
+
+const GapRow = memo(function GapRow({
+  item,
+  onExpandGap,
+  t,
+}: {
+  readonly item: GapItem
+  readonly onExpandGap: ((filePath: string, gapIndex: number, expansion: GapExpansion) => void) | undefined
+  readonly t: DiffTranslate
+}) {
+  const label = item.count === null
+    ? t('gap.unchangedRest')
+    : t('gap.unchanged', { count: item.count.toLocaleString('en-US') })
+
+  if (item.count === null || item.count <= EXPAND_STEP) {
+    return (
+      <button
+        type="button"
+        className="df-gap-btn"
+        disabled={item.loading || onExpandGap === undefined}
+        data-diff-gap={item.gapIndex}
+        onClick={() => onExpandGap?.(item.filePath, item.gapIndex, item.count === null ? 'down' : 'all')}
+      >
+        <IconChevronsUpDownOutlineRegular size={12} />
+        <span>{label}</span>
+      </button>
+    )
+  }
+
+  return (
+    <div className="df-gap-bar" data-diff-gap={item.gapIndex}>
+      {item.edge !== 'leading' && (
+        <button
+          type="button"
+          className="df-gap-step"
+          disabled={item.loading || onExpandGap === undefined}
+          title={t('gap.expandDown', { count: String(EXPAND_STEP) })}
+          onClick={() => onExpandGap?.(item.filePath, item.gapIndex, 'down')}
+        >
+          <IconChevronDownOutlineRegular size={12} />
+        </button>
+      )}
+      {item.edge !== 'trailing' && (
+        <button
+          type="button"
+          className="df-gap-step"
+          disabled={item.loading || onExpandGap === undefined}
+          title={t('gap.expandUp', { count: String(EXPAND_STEP) })}
+          onClick={() => onExpandGap?.(item.filePath, item.gapIndex, 'up')}
+        >
+          <IconChevronUpOutlineRegular size={12} />
+        </button>
+      )}
+      <span className="df-gap-label">{label}</span>
+      <button
+        type="button"
+        className="df-gap-all"
+        disabled={item.loading || onExpandGap === undefined}
+        onClick={() => onExpandGap?.(item.filePath, item.gapIndex, 'all')}
+      >
+        {t('gap.expandAll')}
+      </button>
+    </div>
+  )
+})
+
+const MeasuredSlot = memo(function MeasuredSlot({
+  index,
+  wrap,
+  onElement,
+  children,
+}: {
+  readonly index: number
+  readonly wrap: boolean
+  readonly onElement: (index: number, el: HTMLDivElement | null) => void
+  readonly children: ReactNode
+}) {
+  const refCb = useCallback(
+    (el: HTMLDivElement | null) => {
+      if (wrap) onElement(index, el)
+    },
+    [index, wrap, onElement],
+  )
+  return (
+    <div ref={wrap ? refCb : undefined} data-df-index={index} className="df-slot">
+      {children}
+    </div>
+  )
+})
+
+export const VirtualDiffView = forwardRef<VirtualDiffHandle, VirtualDiffViewProps>(function VirtualDiffView(
+  {
+    model,
+    wrap,
+    config,
+    t,
+    renderFileHeader,
+    onExpandGap,
+    selection,
+    onSelectLine,
+    onActiveFileChange,
+    searchOpen: controlledSearchOpen,
+    onSearchOpenChange,
+    topOverlay,
+  },
+  ref,
+) {
+  const scrollerRef = useRef<HTMLDivElement>(null)
+  const searchInputRef = useRef<HTMLInputElement>(null)
+  const [scrollTop, setScrollTop] = useState(0)
+  const [viewportHeight, setViewportHeight] = useState(600)
+  const [viewportWidth, setViewportWidth] = useState(800)
+  const [splitScrollX, setSplitScrollX] = useState(0)
+  const [measureVersion, setMeasureVersion] = useState(0)
+
+  const [internalSearchOpen, setInternalSearchOpen] = useState(false)
+  const searchOpen = controlledSearchOpen ?? internalSearchOpen
+  const setSearchOpen = useCallback(
+    (next: boolean) => {
+      setInternalSearchOpen(next)
+      onSearchOpenChange?.(next)
+    },
+    [onSearchOpenChange],
+  )
+  const [searchText, setSearchText] = useState('')
+  const [matchCursor, setMatchCursor] = useState(0)
+
+  // Reset horizontal offset when switching models or layout modes.
+  useEffect(() => {
+    setSplitScrollX(0)
+  }, [model.split, wrap])
+
+  // Estimate characters per column for wrap height estimation.
+  const gutterPx = Math.max(36, model.gutterDigits * 7.8 + 20)
+  const charsPerColumn = useMemo(() => {
+    const colPx = model.split ? Math.max(120, viewportWidth / 2 - gutterPx - 26) : Math.max(160, viewportWidth - gutterPx * 2 - 44)
+    return Math.max(16, Math.floor(colPx / 7.8))
+  }, [model.split, viewportWidth, gutterPx])
+
+  // Build prefix-sum height index whenever the model or wrap mode changes.
+  const heightIndex = useMemo(
+    () => new HeightIndex(model.items, wrap, charsPerColumn),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- width updates use `reestimateUnmeasured` below.
+    [model, wrap],
+  )
+
+  useEffect(() => {
+    if (!wrap) return
+    heightIndex.reestimateUnmeasured(model.items, true, charsPerColumn)
+    setMeasureVersion(v => v + 1)
+  }, [heightIndex, model.items, wrap, charsPerColumn])
+
+  // Track scroll container dimensions via one ResizeObserver.
+  useLayoutEffect(() => {
+    const el = scrollerRef.current
+    if (el === null) return
+    const sync = () => {
+      setViewportHeight(el.clientHeight || 600)
+      setViewportWidth(el.clientWidth || 800)
+    }
+    sync()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(sync)
+    observer.observe(el)
+    return () => { observer.disconnect() }
+  }, [])
+
+  // Single ResizeObserver for dynamic wrap-mode row heights.
+  const mountedEls = useRef(new Map<Element, number>())
+  const rowObserverRef = useRef<ResizeObserver | null>(null)
+  const scrollTopRef = useRef(scrollTop)
+  scrollTopRef.current = scrollTop
+
+  useEffect(() => {
+    if (!wrap || typeof ResizeObserver === 'undefined') {
+      rowObserverRef.current?.disconnect()
+      rowObserverRef.current = null
+      mountedEls.current.clear()
+      return
+    }
+    const observer = new ResizeObserver((entries) => {
+      let changed = false
+      let anchorDelta = 0
+      const currentTop = scrollTopRef.current
+      for (const entry of entries) {
+        const index = mountedEls.current.get(entry.target)
+        if (index === undefined) continue
+        const rectHeight = entry.contentRect.height
+        const offsetBefore = heightIndex.offsetOf(index)
+        const delta = heightIndex.setMeasuredHeight(index, rectHeight)
+        if (delta !== 0) {
+          changed = true
+          if (offsetBefore + heightIndex.heightOf(index) - delta < currentTop) {
+            anchorDelta += delta
+          }
+        }
+      }
+      if (anchorDelta !== 0 && scrollerRef.current !== null) {
+        scrollerRef.current.scrollTop += anchorDelta
+        scrollTopRef.current = scrollerRef.current.scrollTop
+      }
+      if (changed) {
+        setMeasureVersion(v => v + 1)
+      }
+    })
+    rowObserverRef.current = observer
+    return () => {
+      observer.disconnect()
+      rowObserverRef.current = null
+      mountedEls.current.clear()
+    }
+  }, [wrap, heightIndex])
+
+  const handleRowElement = useCallback((index: number, el: HTMLDivElement | null) => {
+    const observer = rowObserverRef.current
+    if (el === null) {
+      for (const [node, idx] of mountedEls.current) {
+        if (idx === index) {
+          observer?.unobserve(node)
+          mountedEls.current.delete(node)
+        }
+      }
+      return
+    }
+    mountedEls.current.set(el, index)
+    observer?.observe(el)
+  }, [])
+
+  // Compute visible window.
+  const windowRange = useMemo(
+    () => {
+      void measureVersion
+      return heightIndex.computeWindow(scrollTop, viewportHeight, config.overscanRows)
+    },
+    [heightIndex, scrollTop, viewportHeight, config.overscanRows, measureVersion],
+  )
+
+  // Highlight controller (persists LRU cache across file switches within the tab).
+  const hlController = useMemo(
+    () => new AsyncHighlightController({
+      budgetMs: config.highlightBudgetMs,
+      maxEntries: config.highlightCacheSize,
+    }),
+    // Recreate only on mount; live config updates go through `configure`.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
+  )
+
+  useEffect(() => {
+    hlController.configure(config.highlightBudgetMs, config.highlightCacheSize)
+  }, [hlController, config.highlightBudgetMs, config.highlightCacheSize])
+
+  useEffect(() => () => { hlController.dispose() }, [hlController])
+
+  const hlVersion = useSyncExternalStore(hlController.subscribe, hlController.getVersion, hlController.getVersion)
+
+  // Unique languages present in the current model.
+  const uniqueLanguages = useMemo(() => {
+    const set = new Set<string>()
+    for (const run of model.runs.values()) set.add(run.language)
+    return [...set]
+  }, [model.runs])
+
+  const highlightersRef = useRef(new Map<string, CodeHighlighter>())
+  const [grammarEpoch, setGrammarEpoch] = useState(0)
+
+  const handleLanguageHighlighter = useCallback(
+    (lang: string, fn: CodeHighlighter) => {
+      if (highlightersRef.current.get(lang) === fn) return
+      highlightersRef.current.set(lang, fn)
+      hlController.setHighlighters(highlightersRef.current)
+      setGrammarEpoch(e => e + 1)
+    },
+    [hlController],
+  )
+
+  // Request asynchronous highlighting strictly for the current visible window.
+  useEffect(() => {
+    hlController.requestVisible(model, windowRange.start, windowRange.end)
+  }, [hlController, model, windowRange.start, windowRange.end, grammarEpoch])
+
+  // Active file at viewport top (for pinned multi-file header & keyboard navigation).
+  const firstVisibleIndex = useMemo(
+    () => {
+      void measureVersion
+      return heightIndex.findIndexAtOffset(scrollTop + 1)
+    },
+    [heightIndex, scrollTop, measureVersion],
+  )
+  const activeAnchor = useMemo(
+    () => findFileAnchorAtItem(model.fileAnchors, firstVisibleIndex),
+    [model.fileAnchors, firstVisibleIndex],
+  )
+  const activeFile = useMemo(() => {
+    if (activeAnchor === undefined) return undefined
+    const headerItem = model.items[activeAnchor.startItemIndex]
+    return headerItem?.type === 'file-header' ? headerItem.file : undefined
+  }, [activeAnchor, model.items])
+
+  const showPinnedHeader = renderFileHeader !== undefined
+    && activeFile !== undefined
+    && activeAnchor !== undefined
+    && scrollTop > heightIndex.offsetOf(activeAnchor.startItemIndex) + 2
+
+  useEffect(() => {
+    onActiveFileChange?.(activeAnchor?.path)
+  }, [activeAnchor?.path, onActiveFileChange])
+
+  // Search matches across the full flat model.
+  const normalizedQuery = searchText.trim().toLowerCase()
+  const searchMatches = useMemo(
+    () => (searchOpen && normalizedQuery.length > 0 ? searchFlatDiffModel(model, normalizedQuery) : []),
+    [searchOpen, normalizedQuery, model],
+  )
+
+  useEffect(() => {
+    setMatchCursor(0)
+  }, [normalizedQuery, model])
+
+  const scrollToItem = useCallback(
+    (index: number) => {
+      const el = scrollerRef.current
+      if (el === null) return
+      const target = Math.max(0, heightIndex.offsetOf(index) - (renderFileHeader ? 40 : 12))
+      el.scrollTop = target
+      setScrollTop(target)
+    },
+    [heightIndex, renderFileHeader],
+  )
+
+  const scrollToFile = useCallback(
+    (path: string) => {
+      const anchor = model.fileAnchors.find(a => a.path === path)
+      if (anchor === undefined) return
+      const el = scrollerRef.current
+      if (el === null) return
+      const target = heightIndex.offsetOf(anchor.startItemIndex)
+      el.scrollTop = target
+      setScrollTop(target)
+    },
+    [model.fileAnchors, heightIndex],
+  )
+
+  const jumpMatch = useCallback(
+    (delta: number) => {
+      if (searchMatches.length === 0) return
+      const next = (matchCursor + delta + searchMatches.length) % searchMatches.length
+      setMatchCursor(next)
+      const itemIndex = searchMatches[next]
+      if (itemIndex !== undefined) scrollToItem(itemIndex)
+    },
+    [searchMatches, matchCursor, scrollToItem],
+  )
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      scrollToFile,
+      scrollToItem,
+      openSearch: () => {
+        setSearchOpen(true)
+        requestAnimationFrame(() => { searchInputRef.current?.focus(); searchInputRef.current?.select() })
+      },
+      getActiveFilePath: () => activeAnchor?.path,
+    }),
+    [scrollToFile, scrollToItem, setSearchOpen, activeAnchor?.path],
+  )
+
+  // Keyboard shortcut Ctrl/Cmd+F opens in-diff search.
+  const handleRootKeyDown = useCallback(
+    (event: KeyboardEvent<HTMLDivElement>) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f') {
+        event.preventDefault()
+        event.stopPropagation()
+        setSearchOpen(true)
+        requestAnimationFrame(() => { searchInputRef.current?.focus(); searchInputRef.current?.select() })
+      } else if (event.key === 'Escape' && searchOpen) {
+        event.preventDefault()
+        setSearchOpen(false)
+      }
+    },
+    [searchOpen, setSearchOpen],
+  )
+
+  // Compute max horizontal scroll width for split + nowrap synchronized scrolling.
+  const maxSplitScrollX = useMemo(() => {
+    if (!model.split || wrap) return 0
+    const colWidth = Math.max(120, viewportWidth / 2 - gutterPx - 16)
+    const contentWidth = model.maxLineChars * 7.8 + 24
+    return Math.max(0, Math.ceil(contentWidth - colWidth))
+  }, [model.split, wrap, viewportWidth, gutterPx, model.maxLineChars])
+
+  const handleWheel = useCallback(
+    (event: WheelEvent<HTMLDivElement>) => {
+      if (!model.split || wrap || maxSplitScrollX <= 0) return
+      const dx = Math.abs(event.deltaX) > 0 ? event.deltaX : (event.shiftKey ? event.deltaY : 0)
+      if (dx === 0) return
+      setSplitScrollX(prev => Math.max(0, Math.min(maxSplitScrollX, prev + dx)))
+    },
+    [model.split, wrap, maxSplitScrollX],
+  )
+
+  const handleScroll = useCallback((event: UIEvent<HTMLDivElement>) => {
+    const nextTop = event.currentTarget.scrollTop
+    scrollTopRef.current = nextTop
+    setScrollTop(nextTop)
+  }, [])
+
+  const currentMatchItemIndex = searchMatches.length > 0 ? searchMatches[matchCursor] : undefined
+
+  const rootStyle = useMemo(
+    (): CSSProperties => ({
+      '--df-gutter-w': `calc(${model.gutterDigits}ch + 20px)`,
+      '--df-line-h': `${CODE_LINE_HEIGHT}px`,
+      '--df-scroll-x': `${splitScrollX}px`,
+    }) as CSSProperties,
+    [model.gutterDigits, splitScrollX],
+  )
+
+  const trackStyle = useMemo((): CSSProperties => {
+    const base: CSSProperties = {
+      height: `${windowRange.totalHeight}px`,
+    }
+    if (!model.split && !wrap) {
+      base.minWidth = `calc(${model.maxLineChars}ch + ${model.gutterDigits * 2 + 10}ch)`
+    }
+    return base
+  }, [windowRange.totalHeight, model.split, wrap, model.maxLineChars, model.gutterDigits])
+
+  const sliceStyle = useMemo(
+    (): CSSProperties => ({
+      transform: `translate3d(0, ${windowRange.topOffset}px, 0)`,
+    }),
+    [windowRange.topOffset],
+  )
+
+  const selectable = onSelectLine !== undefined
+
+  // Render visible items slice. `hlVersion` is read to subscribe to async highlight frames.
+  void hlVersion
+  const renderedRows: ReactNode[] = []
+  for (let i = windowRange.start; i < windowRange.end; i += 1) {
+    const item = model.items[i]!
+    const isCurrent = currentMatchItemIndex === i
+    let node: ReactNode
+    switch (item.type) {
+      case 'file-header':
+        node = (
+          <div className="df-file-header-wrap" data-diff-file={item.file.path}>
+            {renderFileHeader ? renderFileHeader(item.file, false) : (
+              <div className="df-default-file-header">{item.file.display}</div>
+            )}
+          </div>
+        )
+        break
+      case 'notice':
+        node = (
+          <div className={`df-notice-row df-notice-${item.tone}`} data-diff-notice="">
+            {item.text}
+          </div>
+        )
+        break
+      case 'hunk-header':
+        node = (
+          <div className="df-hunk-header" data-diff-hunk-header="">
+            {item.header}
+          </div>
+        )
+        break
+      case 'gap':
+        node = <GapRow item={item} onExpandGap={onExpandGap} t={t} />
+        break
+      case 'unified-line': {
+        const anchor = model.fileAnchors[item.fileIndex]
+        const selected = isLineSelected(selection, item.filePath, 'L', item.oldNo)
+          || isLineSelected(selection, item.filePath, 'R', item.newNo)
+        node = (
+          <UnifiedLineRow
+            item={item}
+            spans={hlController.getSpans(item.hlKey)}
+            wrap={wrap}
+            gutterDigits={anchor?.gutterDigits ?? model.gutterDigits}
+            singleSide={anchor?.singleSide ?? null}
+            selectable={selectable}
+            selected={selected}
+            isCurrentMatch={isCurrent}
+            searchQuery={normalizedQuery}
+            onSelectLine={onSelectLine}
+          />
+        )
+        break
+      }
+      case 'split-line': {
+        const anchor = model.fileAnchors[item.fileIndex]
+        const leftSel = isLineSelected(selection, item.filePath, 'L', item.left?.no ?? null)
+        const rightSel = isLineSelected(selection, item.filePath, 'R', item.right?.no ?? null)
+        node = (
+          <SplitLineRow
+            item={item}
+            leftSpans={hlController.getSpans(item.leftHlKey)}
+            rightSpans={hlController.getSpans(item.rightHlKey)}
+            wrap={wrap}
+            gutterDigits={anchor?.gutterDigits ?? model.gutterDigits}
+            selectable={selectable}
+            leftSelected={leftSel}
+            rightSelected={rightSel}
+            isCurrentMatch={isCurrent}
+            searchQuery={normalizedQuery}
+            onSelectLine={onSelectLine}
+          />
+        )
+        break
+      }
+    }
+
+    renderedRows.push(
+      <MeasuredSlot key={item.key} index={i} wrap={wrap} onElement={handleRowElement}>
+        {node}
+      </MeasuredSlot>,
+    )
+  }
+
+  return (
+    <div
+      className="df-viewport-host"
+      style={rootStyle}
+      tabIndex={-1}
+      onKeyDown={handleRootKeyDown}
+    >
+      {uniqueLanguages.map(lang => (
+        <LangSubscriber key={lang} language={lang} onHighlighter={handleLanguageHighlighter} />
+      ))}
+
+      {searchOpen && (
+        <div className="df-search-bar" role="search">
+          <IconSearchOutlineRegular size={14} className="df-search-icon" />
+          <input
+            ref={searchInputRef}
+            type="text"
+            className="df-search-input"
+            value={searchText}
+            placeholder={t('toolbar.searchPlaceholder')}
+            onChange={(e) => { setSearchText(e.target.value) }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault()
+                jumpMatch(e.shiftKey ? -1 : 1)
+              } else if (e.key === 'Escape') {
+                e.preventDefault()
+                setSearchOpen(false)
+              }
+            }}
+          />
+          <span className="df-search-count">
+            {searchMatches.length === 0
+              ? t('toolbar.searchNoMatches')
+              : `${matchCursor + 1} / ${searchMatches.length}`}
+          </span>
+          <button
+            type="button"
+            className="df-icon-btn"
+            aria-label={t('toolbar.searchPrev')}
+            disabled={searchMatches.length === 0}
+            onClick={() => { jumpMatch(-1) }}
+          >
+            <IconChevronUpOutlineRegular size={14} />
+          </button>
+          <button
+            type="button"
+            className="df-icon-btn"
+            aria-label={t('toolbar.searchNext')}
+            disabled={searchMatches.length === 0}
+            onClick={() => { jumpMatch(1) }}
+          >
+            <IconChevronDownOutlineRegular size={14} />
+          </button>
+          <button
+            type="button"
+            className="df-icon-btn"
+            aria-label={t('toolbar.close')}
+            onClick={() => { setSearchOpen(false) }}
+          >
+            <IconCloseOutlineRegular size={14} />
+          </button>
+        </div>
+      )}
+
+      {topOverlay}
+
+      {showPinnedHeader && activeFile !== undefined && renderFileHeader !== undefined && (
+        <div className="df-pinned-header" data-diff-pinned-file={activeFile.path}>
+          {renderFileHeader(activeFile, true)}
+        </div>
+      )}
+
+      <div
+        ref={scrollerRef}
+        className={`df-scroller${model.split ? ' df-mode-split' : ' df-mode-unified'}${wrap ? ' df-mode-wrap' : ' df-mode-nowrap'}`}
+        data-diff-fast-scroll=""
+        data-forge-changes-scroll=""
+        onScroll={handleScroll}
+        onWheel={handleWheel}
+      >
+        <div className="df-track" style={trackStyle}>
+          <div className="df-window" style={sliceStyle}>
+            {renderedRows}
+          </div>
+        </div>
+      </div>
+
+      {model.split && !wrap && maxSplitScrollX > 0 && (
+        <div className="df-hscroll-bar" aria-label="Horizontal diff scroll">
+          <input
+            type="range"
+            className="df-hscroll-range"
+            min={0}
+            max={maxSplitScrollX}
+            value={splitScrollX}
+            onChange={(e) => { setSplitScrollX(Number(e.target.value)) }}
+          />
+        </div>
+      )}
+    </div>
+  )
+})

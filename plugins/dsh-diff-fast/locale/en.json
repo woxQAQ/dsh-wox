@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Fast Diff Viewer",
+    "description": "Virtualized, non-blocking diff viewer replacing both Deliverables turn review and Forge changes diff views."
+  }
+}

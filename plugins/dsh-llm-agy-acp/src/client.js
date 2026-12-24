@@ -1,9 +1,10 @@
 /**
  * Browser half of `dsh-llm-agy-acp`:
- * 1. Projects durable `agy/step-start` and `agy/step-end` session events into
- *    first-class `agy-step` Chat nodes via `ctx.uiConversation.events.register`
- *    so Antigravity native tool steps render directly in the conversation panel
- *    across both standard and PTC modes (and survive page reloads and folding).
+ * 1. Projects durable ignorable `plugin:llm-agy-acp/step-start` and
+ *    `plugin:llm-agy-acp/step-end` session records into first-class `agy-step`
+ *    Chat nodes via `ctx.uiConversation.events.register` so Antigravity native
+ *    tool steps render directly in the conversation panel across both standard
+ *    and PTC modes (and survive page reloads and folding).
  * 2. Registers a keyed `conversation.chat.node` renderer (`key: 'agy-step'`)
  *    matching DSH's native `ToolRow` visual grammar (`DisclosureRow`,
  *    `TextShimmer`, `TerminalBlock`, `DiffBlock`, clickable `openFile` links).
@@ -124,8 +125,8 @@
         for (const match of matches || []) {
           const ev = match && match.event
           if (!ev) continue
-          if (ev.type === 'agy/step-start') state = normalizeStartState(ev)
-          else if (ev.type === 'agy/step-end') {
+          if (ev.type === 'plugin:llm-agy-acp/step-start') state = normalizeStartState(ev)
+          else if (ev.type === 'plugin:llm-agy-acp/step-end') {
             state = state ? mergeEndState(state, ev) : normalizeStartState(ev)
           }
         }
@@ -173,18 +174,18 @@
         kind: 'agy-step',
         target: 'chat',
         match: {
-          'agy/step-start': (event) => {
+          'plugin:llm-agy-acp/step-start': (event) => {
             const id = event && event.data && asString(event.data.stepId)
             return { id: id || String(event.seq), role: 'start' }
           },
-          'agy/step-end': (event) => {
+          'plugin:llm-agy-acp/step-end': (event) => {
             const id = event && event.data && asString(event.data.stepId)
             return id ? { id, role: 'update' } : null
           },
         },
         start: (_context, match) => normalizeStartState(match.event),
         update: (context, match) => {
-          if (match.event.type === 'agy/step-end') return mergeEndState(context.state, match.event)
+          if (match.event.type === 'plugin:llm-agy-acp/step-end') return mergeEndState(context.state, match.event)
           return context.state
         },
         publication: () => 'immediate',

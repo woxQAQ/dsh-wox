@@ -9,6 +9,7 @@ Personal [DeepSeek Harness (`dsh`)](https://github.com/deepseek-ai/deepseek-harn
 - `plugins/dsh-mermaid/` — Zero-dependency native Mermaid SVG renderer for Chat Markdown fences (`mermaid`/`mmd`) and standalone `.mmd`/`.mermaid` previews
 - `plugins/dsh-plugin-manager-fast/` — Async, cached drop-in replacement for `@deepseek-ai/dsh-plugin-manager` eliminating `listBundles()` event-loop stalls
 - `plugins/dsh-subprocess-fast/` — Non-blocking, cached drop-in replacement for `@deepseek-ai/dsh-subprocess-local` eliminating Linux `systemctl kill` `spawnSync` stalls and redundant `/proc/net/unix` + `process.env` scans
+- `plugins/dsh-diff-fast/` — Virtualized, non-blocking diff viewer replacing both Deliverables (`changes-review`) and Forge (`forge-changes`) diff tabs via keyed-slot priority shadowing
 - `nix/` & `flake.nix` — Reproducible Nix packaging pulling `dsh` directly from [`numtide/llm-agents.nix`](https://github.com/numtide/llm-agents.nix) and exporting `homeManagerModules.default`
 
 ## Usage
@@ -32,6 +33,7 @@ nix build .#dsh-file-icons      # Nix & Justfile file-type icon plugin bundle
 nix build .#dsh-mermaid         # zero-dependency native Mermaid SVG renderer plugin bundle
 nix build .#dsh-plugin-manager-fast # async, cached drop-in PluginManager bundle
 nix build .#dsh-subprocess-fast # non-blocking, cached Linux-scope LocalSubprocessRuntime bundle
+nix build .#dsh-diff-fast       # virtualized, non-blocking Deliverables + Forge diff viewer bundle
 nix build .#dsh                # dsh re-exported from llm-agents
 ```
 
@@ -91,6 +93,7 @@ in
         dshWox.dsh-mermaid
         dshWox.dsh-plugin-manager-fast
         dshWox.dsh-subprocess-fast
+        dshWox.dsh-diff-fast
       ];
     };
   };

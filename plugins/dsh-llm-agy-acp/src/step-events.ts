@@ -4,11 +4,27 @@
  * conversation panel (in both standard and PTC modes).
  */
 
+import type { Session } from '@deepseek-ai/dsh-session'
+import { appendPluginRecord } from '@deepseek-ai/dsh-session-store'
 import type { AcpSessionUpdate } from './acp-client.ts'
 
-export const AGY_STEP_START_EVENT = 'agy/step-start'
-export const AGY_STEP_END_EVENT = 'agy/step-end'
+export const AGY_STEP_START_EVENT = 'plugin:llm-agy-acp/step-start'
+export const AGY_STEP_END_EVENT = 'plugin:llm-agy-acp/step-end'
 export const TODO_WRITE_EVENT = 'todo/write'
+
+export type AgySessionEventType =
+  | typeof AGY_STEP_START_EVENT
+  | typeof AGY_STEP_END_EVENT
+  | typeof TODO_WRITE_EVENT
+
+declare module '@deepseek-ai/dsh-session/types' {
+  interface PluginRecordMap {
+    /** Native Antigravity built-in tool step opened during an ACP turn. */
+    'plugin:llm-agy-acp/step-start': AgyStepStartPayload
+    /** Terminal settlement for a native Antigravity tool step. */
+    'plugin:llm-agy-acp/step-end': AgyStepEndPayload
+  }
+}
 
 export type AgyStepKind = 'read' | 'edit' | 'delete' | 'move' | 'search' | 'execute' | 'fetch' | 'other'
 export type AgyStepStatus = 'running' | 'completed' | 'failed' | 'cancelled'
@@ -60,9 +76,36 @@ export interface AgyTodoItem {
 
 export type SessionEventAppender = (
   sessionId: string,
-  type: string,
+  type: AgySessionEventType,
   data: Record<string, unknown>,
 ) => void
+
+/**
+ * Commit one Antigravity session event onto a live DSH `Session`.
+ *
+ * Unknown event types written via `session.append()` omit `ignorable: true` and
+ * cause DSH's persistence reader (`validateStoredEvents`) to refuse reloading
+ * the session log. Plugin-owned `plugin:llm-agy-acp/*` records therefore go
+ * through `appendPluginRecord()`, which stamps `ignorable: true` on the durable
+ * envelope, while known built-in events (`todo/write`) use `session.append()`.
+ */
+export function appendAgySessionEvent(
+  session: Session,
+  type: AgySessionEventType,
+  data: Record<string, unknown>,
+): void {
+  if (type === AGY_STEP_START_EVENT) {
+    appendPluginRecord(session, AGY_STEP_START_EVENT, data as unknown as AgyStepStartPayload)
+    return
+  }
+  if (type === AGY_STEP_END_EVENT) {
+    appendPluginRecord(session, AGY_STEP_END_EVENT, data as unknown as AgyStepEndPayload)
+    return
+  }
+  if (type === TODO_WRITE_EVENT && typeof session.append === 'function') {
+    ;(session as unknown as { append(eventType: string, payload: unknown): unknown }).append(TODO_WRITE_EVENT, data)
+  }
+}
 
 /** Normalize an ACP terminal tool status string into our closed step status union. */
 export function normalizeStepStatus(rawStatus: string | undefined): Exclude<AgyStepStatus, 'running'> {

@@ -64,6 +64,9 @@
           dsh-subprocess-fast = pkgs.callPackage ./nix/packages/dsh-subprocess-fast.nix {
             inherit dsh;
           };
+          dsh-diff-fast = pkgs.callPackage ./nix/packages/dsh-diff-fast.nix {
+            inherit dsh;
+          };
           dsh-shell-viewer = pkgs.callPackage ./nix/packages/dsh-shell-viewer.nix { };
           dsh-shell = pkgs.callPackage ./nix/packages/dsh-shell.nix {
             inherit dsh dsh-shell-viewer;
@@ -84,6 +87,7 @@
             dsh-file-icons
             dsh-plugin-manager-fast
             dsh-subprocess-fast
+            dsh-diff-fast
             ;
           default = dsh-shell;
         }
@@ -215,6 +219,20 @@
               ./plugins/dsh-subprocess-fast/scripts
               ./plugins/dsh-subprocess-fast/src
               ./plugins/dsh-subprocess-fast/tests
+            ];
+          };
+          diffFastSrc = pkgs.lib.fileset.toSource {
+            root = ./plugins/dsh-diff-fast;
+            fileset = pkgs.lib.fileset.unions [
+              ./plugins/dsh-diff-fast/package.json
+              ./plugins/dsh-diff-fast/cordis.patch.yml
+              ./plugins/dsh-diff-fast/tsconfig.json
+              ./plugins/dsh-diff-fast/icon.svg
+              ./plugins/dsh-diff-fast/README.md
+              ./plugins/dsh-diff-fast/locale
+              ./plugins/dsh-diff-fast/scripts
+              ./plugins/dsh-diff-fast/src
+              ./plugins/dsh-diff-fast/tests
             ];
           };
         in
@@ -387,6 +405,32 @@
             dumped="$(dsh --profile web --dump-config)"
             echo "$dumped" | grep -Fq "name: dsh-subprocess-fast"
             echo "$dumped" | grep -A3 "id: subprocess$" | grep -Fq "disabled: true"
+            touch "$out"
+          '';
+
+          diff-fast-test = pkgs.runCommand "dsh-diff-fast-test" {
+            nativeBuildInputs = [
+              pkgs.bun
+              pkgs.typescript
+              dsh
+              pkgs.pnpm
+              pkgs.nodejs
+            ];
+          } ''
+            export HOME="$(mktemp -d)"
+            export DSH_HOME="$HOME/.dsh"
+            export DSH_NODE_MODULES="${dsh}/lib/node_modules/@deepseek-ai/dsh/node_modules"
+            cp -r "${diffFastSrc}" ./plugin
+            chmod -R u+w ./plugin
+            cd ./plugin
+            bun scripts/build.ts --check
+            bun scripts/build.ts
+            bun scripts/test.ts
+
+            # Verify real dsh profile composition mounts dsh-diff-fast cleanly.
+            dsh plugin --profile web add "file:${self.packages.${system}.dsh-diff-fast}"
+            dumped="$(dsh --profile web --dump-config)"
+            echo "$dumped" | grep -Fq "name: dsh-diff-fast"
             touch "$out"
           '';
 

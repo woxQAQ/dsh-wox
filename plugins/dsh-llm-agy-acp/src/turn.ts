@@ -7,7 +7,8 @@
  *   into the parked HTTP SSE call.
  * - Native `agy` built-in tool steps (`read_file`, `edit_file`, `run_command`,
  *   etc.) are emitted directly onto DSH's durable Session Event Log via
- *   `agy/step-start` / `agy/step-end` (and `plan` checklists via `todo/write`),
+ *   ignorable `plugin:llm-agy-acp/step-start` / `plugin:llm-agy-acp/step-end`
+ *   plugin records (and `plan` checklists via `todo/write`),
  *   so the browser client renders them as first-class collapsible rows in the
  *   conversation panel across both standard and PTC modes without interrupting
  *   `agy` or polluting LLM history.
@@ -33,6 +34,7 @@ import {
   normalizeStepStatus,
   parsePlanTodos,
   TODO_WRITE_EVENT,
+  type AgySessionEventType,
   type AgyStepEndPayload,
   type AgyStepStartPayload,
   type AgyStepStatus,
@@ -141,8 +143,8 @@ function formatMarkdownTrace(info: NativeToolCallInfo): string {
 export interface AcpTurnOptions {
   readonly turnTag: string
   readonly sessionCwd: string | undefined
-  /** Append durable plugin session events (`agy/step-*`, `todo/write`) for conversation rendering. */
-  readonly emitSessionEvent?: ((type: string, data: Record<string, unknown>) => void) | undefined
+  /** Append durable plugin session records (`plugin:llm-agy-acp/step-*`) and `todo/write` events for conversation rendering. */
+  readonly emitSessionEvent?: ((type: AgySessionEventType, data: Record<string, unknown>) => void) | undefined
   /** Fallback reasoning trace when `emitSessionEvent` is unavailable (e.g. standalone headless usage). */
   readonly traceNativeTools: boolean
   /**

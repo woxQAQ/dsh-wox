@@ -1,0 +1,7 @@
+# Mount high-performance virtualized diff viewer overriding both native diff tabs
+# (Deliverables `changes-review` and Forge `forge-changes`) via keyed slot priority shadowing.
+# Removing or disabling this bundle immediately restores the stock diff viewers.
+- insert:
+    - id: diff-fast
+      name: dsh-diff-fast
+      config: {}

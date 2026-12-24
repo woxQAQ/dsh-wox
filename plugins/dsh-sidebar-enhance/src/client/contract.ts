@@ -252,6 +252,9 @@ export type SidebarEnhancedInjected = {
     shortcuts: ObservableSnapshot<readonly ShortcutCatalogEntry[]>
     entryPins: ObservableSnapshot<readonly string[]>
     entryActions: ObservableSnapshot<boolean>
+    panelTrailingIds: ObservableSnapshot<ReadonlySet<string>>
+    sectionBadgeIds: ObservableSnapshot<ReadonlySet<string>>
+    hasToggleBadge: ObservableSnapshot<boolean>
   }
 }
 

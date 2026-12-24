@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it } from 'bun:test'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { Context } from '@deepseek-ai/cordis'
 import {
   createAssistantMessage,
   createToolResultMessage,
@@ -17,10 +18,14 @@ import {
   type StreamChunk,
   type ToolSchema,
 } from '@deepseek-ai/dsh-llm'
+import { checkSessionLog, SessionId, type SessionEvent } from '@deepseek-ai/dsh-session'
+import { ArraySessionData, SessionDataService } from '@deepseek-ai/dsh-session-data'
+import { validateStoredEvents } from '@deepseek-ai/dsh-session-persistence'
+import { Session } from '@deepseek-ai/dsh-session-store'
 import { AgyAdapter } from '../src/adapter.ts'
 import { Config } from '../src/config.ts'
 import { AgyRuntime } from '../src/runtime.ts'
-import { AGY_STEP_END_EVENT, AGY_STEP_START_EVENT, TODO_WRITE_EVENT } from '../src/step-events.ts'
+import { AGY_STEP_END_EVENT, AGY_STEP_START_EVENT, appendAgySessionEvent, TODO_WRITE_EVENT } from '../src/step-events.ts'
 import { createFakeAgyServer, type FakeAgyServer } from './fake-agy.ts'
 
 const activeRuntimes: AgyRuntime[] = []
@@ -638,7 +643,7 @@ describe('dsh-llm-agy-acp end-to-end behavior', () => {
       .map(c => c.block as Extract<typeof c.block, { type: 'tool-call' }>)
     expect(parkedBlocks.map(b => b.name)).toEqual(['run_code'])
 
-    // Verify durable `todo/write`, `agy/step-start`, and `agy/step-end` events.
+    // Verify durable `todo/write`, `plugin:llm-agy-acp/step-start`, and `plugin:llm-agy-acp/step-end` events.
     const todoEv = sessionEvents.find(e => e.type === TODO_WRITE_EVENT)
     expect(todoEv?.data).toEqual({
       todos: [
@@ -708,7 +713,71 @@ describe('dsh-llm-agy-acp end-to-end behavior', () => {
     expect(fake.prompts.length).toBe(1)
   })
 
-  it('client plugin projects agy/step-* events into ordered agy-step Chat nodes and settles interrupted rows', () => {
+  it('commits agy step events as ignorable plugin records that survive persistence validation and cold session restore', async () => {
+    class InMemorySessionDataService extends SessionDataService {
+      protected override createData(): never {
+        throw new Error('unused')
+      }
+      override open(): never {
+        throw new Error('unused')
+      }
+    }
+
+    const ctx = new Context()
+    const service = new InMemorySessionDataService(ctx)
+    try {
+      const sessionId = SessionId('agy-persistence-roundtrip')
+      const initialLog = checkSessionLog(sessionId, undefined, undefined, undefined, 'snapshot')
+      const session = Session.fromData(new ArraySessionData(initialLog, service), { mode: 'create' })
+
+      appendAgySessionEvent(session, TODO_WRITE_EVENT, {
+        todos: [{ content: 'Inspect persistence contract', status: 'in_progress' }],
+      })
+      appendAgySessionEvent(session, AGY_STEP_START_EVENT, {
+        stepId: 'agy_step_1',
+        tool: 'run_command',
+        kind: 'execute',
+        command: 'git status -s',
+        status: 'running',
+      })
+      appendAgySessionEvent(session, AGY_STEP_END_EVENT, {
+        stepId: 'agy_step_1',
+        status: 'completed',
+        output: 'clean',
+        exitCode: 0,
+      })
+
+      const committed = await session.readEvents()
+      expect(committed.map(e => e.type)).toEqual([
+        TODO_WRITE_EVENT,
+        AGY_STEP_START_EVENT,
+        AGY_STEP_END_EVENT,
+      ])
+      expect(committed[0]?.ignorable).toBeUndefined()
+      expect(committed[1]?.ignorable).toBe(true)
+      expect(committed[2]?.ignorable).toBe(true)
+      expect(session.deriveMessages()).toEqual([])
+
+      // Simulate cold persistence reload: JSON round-trip + DSH storage-contract validation + restore.
+      const serialized = JSON.parse(JSON.stringify(committed)) as SessionEvent[]
+      const validated = validateStoredEvents(session.header, serialized)
+      expect(validated.length).toBe(3)
+
+      const restoredLog = checkSessionLog(sessionId, session.header, validated, 0, 'detached')
+      const restored = Session.fromData(new ArraySessionData(restoredLog, service), { mode: 'restore' })
+      expect((await restored.readEvents()).map(e => ({ type: e.type, ignorable: e.ignorable }))).toEqual([
+        { type: TODO_WRITE_EVENT, ignorable: undefined },
+        { type: AGY_STEP_START_EVENT, ignorable: true },
+        { type: AGY_STEP_END_EVENT, ignorable: true },
+        { type: 'session/end-seed', ignorable: undefined },
+      ])
+      expect(restored.deriveMessages()).toEqual([])
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('client plugin projects plugin:llm-agy-acp/step-* records into ordered agy-step Chat nodes and settles interrupted rows', () => {
     const source = readFileSync(join(import.meta.dir, '..', 'src', 'client.js'), 'utf8')
     let loaded: { id: string; factory: (req: (id: string) => unknown) => { apply: (ctx: unknown) => void } } | undefined
     const prevWindow = (globalThis as Record<string, unknown>).window

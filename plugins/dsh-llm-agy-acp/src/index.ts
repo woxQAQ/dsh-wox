@@ -5,12 +5,14 @@
 
 import { spawn } from 'node:child_process'
 import type { Context } from '@deepseek-ai/cordis'
+import type { Session } from '@deepseek-ai/dsh-session'
 import type { SubprocessRuntime } from '@deepseek-ai/dsh-subprocess'
 import type { AcpSpawner } from './acp-client.ts'
 import { AgyAdapter } from './adapter.ts'
 import { Config } from './config.ts'
 import type { ImageResolver } from './protocol.ts'
 import { AgyRuntime } from './runtime.ts'
+import { appendAgySessionEvent } from './step-events.ts'
 
 export { Config } from './config.ts'
 export { AgyAdapter } from './adapter.ts'
@@ -158,12 +160,12 @@ export function apply(ctx: Context, config: Config): void {
     },
     appendSessionEvent: (sessionId, type, data) => {
       const sessions = ctx.get('sessions') as
-        | { get?(id: string): { append?(eventType: string, payload: unknown): unknown } | undefined }
+        | { get?(id: string): Session | undefined }
         | undefined
       const session = sessions?.get?.(sessionId)
-      if (typeof session?.append !== 'function') return
+      if (session === undefined) return
       try {
-        session.append(type, data)
+        appendAgySessionEvent(session, type, data)
       } catch (error: unknown) {
         ctx.logger.warn(`agy-acp: failed to append ${type} event: ${error instanceof Error ? error.message : String(error)}`)
       }

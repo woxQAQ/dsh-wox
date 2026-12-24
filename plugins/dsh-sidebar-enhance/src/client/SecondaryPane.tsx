@@ -9,6 +9,7 @@
  *   and the keyed `sidebar.section.panel` body.
  */
 
+import { memo, useMemo } from 'react'
 import type { PropsLocale, PropsRenderSlots } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { SidebarSectionHookContext } from '@deepseek-ai/dsh-client-ui-sidebar/client'
 import {
@@ -19,7 +20,9 @@ import {
 } from './contract.ts'
 import { NewChatIcon, PanelLeftIcon } from './icons.tsx'
 import { ShortcutKeys, Tooltip } from './primitives.tsx'
-import type { ScrollHandoff } from './scroll-handoff.ts'
+
+const EMPTY_OWNER = {} as const
+const SESSION_ACTION_OWNER = { wide: true } as const
 
 export interface SecondaryPaneProps
   extends PropsRenderSlots<
@@ -30,11 +33,12 @@ export interface SecondaryPaneProps
     | 'sidebar.section.header.action'
   >,
     PropsLocale<'sidebar.enhance'> {
+  readonly hidden: boolean
+  readonly collapsed: boolean
   readonly activeSection: ResolvedSidebarSection | undefined
   readonly activePaneSectionId: SidebarSectionId
   readonly drawer: boolean
   readonly canStartSession: boolean
-  readonly scrollHandoff: ScrollHandoff
   readonly sectionHookContext: SidebarSectionHookContext
   readonly toggleShortcutKeys?: readonly string[] | undefined
   readonly toggleShortcutAria?: string | undefined
@@ -48,12 +52,13 @@ export interface SecondaryPaneProps
   readonly onExpandWorkspaces: () => void
 }
 
-export function SecondaryPane({
+export const SecondaryPane = memo(function SecondaryPane({
+  hidden,
+  collapsed,
   activeSection,
   activePaneSectionId,
   drawer,
   canStartSession,
-  scrollHandoff,
   sectionHookContext,
   toggleShortcutKeys,
   toggleShortcutAria,
@@ -71,19 +76,60 @@ export function SecondaryPane({
   const isWorkspaces = activePaneSectionId === WORKSPACES_SECTION_ID
   const headerTitle = activeSection?.label ?? t('section.workspaces')
 
+  const brandNameOpts = useMemo(
+    () => ({ fallback: <span className="dse-pane-title">{headerTitle}</span> }),
+    [headerTitle],
+  )
+
+  const workspacesOwnerProps = useMemo(
+    () => ({ wide: true, expandSidebar: onExpandWorkspaces }),
+    [onExpandWorkspaces],
+  )
+
+  const workspacesRenderOpts = useMemo(
+    () => ({ hookContext: sectionHookContext }),
+    [sectionHookContext],
+  )
+
+  const sessionActionOpts = useMemo(
+    () => ({
+      children: (
+        <button
+          type="button"
+          className="dse-new-session-btn"
+          aria-label={t('session.new.label')}
+          aria-keyshortcuts={newSessionShortcutAria}
+          onClick={onNewSession}
+        >
+          <span className="dse-new-session-main">
+            <NewChatIcon size={14} />
+            <span className="dse-new-session-label">{t('session.new')}</span>
+          </span>
+          {newSessionShortcutKeys !== undefined && newSessionShortcutKeys.length > 0 && (
+            <span className="dse-new-session-shortcut">
+              <ShortcutKeys keys={newSessionShortcutKeys} />
+            </span>
+          )}
+        </button>
+      ),
+    }),
+    [newSessionShortcutAria, newSessionShortcutKeys, onNewSession, t],
+  )
+
   return (
     <section
       className="dse-pane"
       aria-label={t('section.paneLabel')}
       data-sidebar-pane={activePaneSectionId}
+      hidden={hidden}
+      aria-hidden={hidden || undefined}
+      inert={hidden ? 'inert' : undefined}
     >
       {/* L2 Header */}
       <header className="dse-pane-header" data-window-drag>
         <div className="dse-pane-title-wrap">
           {isWorkspaces
-            ? renderSlot('sidebar.brand.name', {}, {
-                fallback: <span className="dse-pane-title">{headerTitle}</span>,
-              })
+            ? renderSlot('sidebar.brand.name', EMPTY_OWNER, brandNameOpts)
             : <span className="dse-pane-title">{headerTitle}</span>}
         </div>
         <div className="dse-pane-header-actions">
@@ -91,8 +137,8 @@ export function SecondaryPane({
           <Tooltip label={t('toggle.collapse')} shortcutKeys={toggleShortcutKeys} side="bottom">
             <button
               type="button"
-              data-sidebar-toggle
-              data-modal-autofocus={drawer || undefined}
+              data-sidebar-toggle={!collapsed || undefined}
+              data-modal-autofocus={drawer && !collapsed ? true : undefined}
               className="dse-icon-btn"
               aria-label={t('toggle.collapse')}
               aria-keyshortcuts={toggleShortcutAria}
@@ -104,7 +150,8 @@ export function SecondaryPane({
         </div>
       </header>
 
-      {/* Workspaces L2 view: kept mounted so watermarks, ordering & Mod+K search survive section switches */}
+      {/* Workspaces L2 view: kept mounted across collapse and L1 switches so watermarks,
+          ordering, scroll position & Mod+K search survive without cold remounts */}
       <div
         className="dse-pane-workspaces"
         hidden={!isWorkspaces}
@@ -112,41 +159,14 @@ export function SecondaryPane({
       >
         {canStartSession && (
           <div className="dse-new-session-row">
-            {renderSlot('sidebar.session.action', { wide: true }, {
-              children: (
-                <button
-                  type="button"
-                  className="dse-new-session-btn"
-                  aria-label={t('session.new.label')}
-                  aria-keyshortcuts={newSessionShortcutAria}
-                  onClick={onNewSession}
-                >
-                  <span className="dse-new-session-main">
-                    <NewChatIcon size={14} />
-                    <span className="dse-new-session-label">{t('session.new')}</span>
-                  </span>
-                  {newSessionShortcutKeys !== undefined && newSessionShortcutKeys.length > 0 && (
-                    <span className="dse-new-session-shortcut">
-                      <ShortcutKeys keys={newSessionShortcutKeys} />
-                    </span>
-                  )}
-                </button>
-              ),
-            })}
+            {renderSlot('sidebar.session.action', SESSION_ACTION_OWNER, sessionActionOpts)}
           </div>
         )}
 
         <div className="dse-scroll-region">
-          <div
-            ref={scrollHandoff.bindViewportRef}
-            className="dse-scroll-area"
-            data-sidebar-scrollport=""
-          >
+          <div className="dse-scroll-area" data-sidebar-scrollport="">
             <div className="dse-workspaces-host">
-              {renderSlot('sidebar.workspaces', {
-                wide: true,
-                expandSidebar: onExpandWorkspaces,
-              }, { hookContext: sectionHookContext })}
+              {renderSlot('sidebar.workspaces', workspacesOwnerProps, workspacesRenderOpts)}
             </div>
           </div>
           <span className="dse-scroll-fade" aria-hidden="true" />
@@ -174,4 +194,4 @@ export function SecondaryPane({
       )}
     </section>
   )
-}
+})

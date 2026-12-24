@@ -8,8 +8,8 @@
  *   macOS top strip, narrow-drawer modal behavior, and focus restoration.
  */
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import type { PointerEvent as ReactPointerEvent } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import type { FocusEvent as ReactFocusEvent, PointerEvent as ReactPointerEvent } from 'react'
 import type { SidebarSectionHookContext } from '@deepseek-ai/dsh-client-ui-sidebar/client'
 import { WORKSPACES_SECTION_ID, type SidebarEnhancedRootProps } from './contract.ts'
 import { RailBar } from './RailBar.tsx'
@@ -17,15 +17,22 @@ import { SecondaryPane } from './SecondaryPane.tsx'
 import { useDrawerModal } from './primitives.tsx'
 import { createScrollHandoff } from './scroll-handoff.ts'
 
-/** Delay before unmounting L2 pane content during live collapse (matches 150ms fade-out). */
+/** Delay before hiding L2 pane content during live collapse (matches 150ms fade-out). */
 const COLLAPSE_SETTLE_MS = 150
+
+interface CachedRect {
+  readonly left: number
+  readonly right: number
+  readonly top: number
+  readonly bottom: number
+}
 
 function officialAnalyticsName(id: string): 'plugin' | 'cron' | undefined {
   if (id === 'plugins') return 'plugin'
   return id === 'schedules' ? 'cron' : undefined
 }
 
-export function SidebarEnhancedRoot({
+export const SidebarEnhancedRoot = memo(function SidebarEnhancedRoot({
   collapsed,
   width,
   drawer,
@@ -45,6 +52,9 @@ export function SidebarEnhancedRoot({
   usePanels,
   useEntryPins,
   useEntryActions,
+  usePanelTrailingIds,
+  useSectionBadgeIds,
+  useHasToggleBadge,
   useShortcuts,
   usePanelInfo,
   t,
@@ -55,6 +65,9 @@ export function SidebarEnhancedRoot({
   const allPanellist = usePanels((snapshot) => snapshot)
   const unpinned = useEntryPins((ids) => ids)
   const hasEntryActions = useEntryActions((registered) => registered)
+  const panelTrailingIds = usePanelTrailingIds((ids) => ids)
+  const sectionBadgeIds = useSectionBadgeIds((ids) => ids)
+  const hasToggleBadge = useHasToggleBadge((present) => present)
   const activeMainPanelId = usePanelInfo((info) => info.activePanelId)
   const shortcut = useShortcuts((rows) => rows.find((row) => row.id === 'sidebar.left.toggle'))
   const newShortcut = useShortcuts((rows) => rows.find((row) => row.id === 'session.new'))
@@ -105,16 +118,60 @@ export function SidebarEnhancedRoot({
     opener?.focus({ preventScroll: true })
   }, [collapsed, drawer])
 
-  // Pointer-driven quiet scrollbars matching stock DSH sidebar behavior.
-  const [pointerInside, setPointerInside] = useState(false)
-  const trackPointer = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
-    const rect = event.currentTarget.getBoundingClientRect()
-    setPointerInside(
+  // Pointer-driven quiet scrollbars without per-frame React re-renders or forced layouts.
+  // Cache the column bounding box and invalidate only when geometry changes.
+  const pointerInsideRef = useRef(false)
+  const cachedRectRef = useRef<CachedRect | null>(null)
+
+  useEffect(() => {
+    cachedRectRef.current = null
+  }, [collapsed, drawer, width])
+
+  useEffect(() => {
+    const el = columnRef.current
+    if (el === null || typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(() => {
+      cachedRectRef.current = null
+    })
+    observer.observe(el)
+    return () => { observer.disconnect() }
+  }, [])
+
+  const applyPointerInside = useCallback((inside: boolean) => {
+    if (pointerInsideRef.current === inside) return
+    pointerInsideRef.current = inside
+    columnRef.current?.classList.toggle('dse-quiet-bars', !inside)
+  }, [])
+
+  const evaluatePointer = useCallback((event: ReactPointerEvent<HTMLDivElement>, refreshRect: boolean) => {
+    let rect = refreshRect ? null : cachedRectRef.current
+    if (rect === null) {
+      const measured = event.currentTarget.getBoundingClientRect()
+      rect = { left: measured.left, right: measured.right, top: measured.top, bottom: measured.bottom }
+      cachedRectRef.current = rect
+    }
+    applyPointerInside(
       event.clientX >= rect.left &&
       event.clientX < rect.right &&
       event.clientY >= rect.top &&
       event.clientY < rect.bottom,
     )
+  }, [applyPointerInside])
+
+  const handlePointerEnter = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
+    evaluatePointer(event, true)
+  }, [evaluatePointer])
+
+  const handlePointerMove = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
+    evaluatePointer(event, false)
+  }, [evaluatePointer])
+
+  const handlePointerLeave = useCallback(() => {
+    applyPointerInside(false)
+  }, [applyPointerInside])
+
+  const handleFocusCapture = useCallback((event: ReactFocusEvent<HTMLDivElement>) => {
+    sidebarFocusRef.current = event.target instanceof Element ? event.target : null
   }, [])
 
   const openNewSession = useCallback(() => {
@@ -139,23 +196,24 @@ export function SidebarEnhancedRoot({
     selectSection(WORKSPACES_SECTION_ID, { expand: true })
   }, [selectSection])
 
-  const activePaneSection = sidebarState.sections.find((s) => s.id === sidebarState.activePaneSectionId)
+  const activePaneSection = useMemo(
+    () => sidebarState.sections.find((s) => s.id === sidebarState.activePaneSectionId),
+    [sidebarState.sections, sidebarState.activePaneSectionId],
+  )
   const rootWidth = showPane ? (!drawer && collapsed ? lastWideWidth.current : width) : undefined
 
   const rootClassName = [
     'dse-root',
     !showPane ? 'dse-collapsed' : '',
     fadingOut ? 'dse-fading' : '',
-    !pointerInside ? 'dse-quiet-bars' : '',
+    !pointerInsideRef.current ? 'dse-quiet-bars' : '',
     darwinDesktop ? 'dse-darwin' : '',
   ].filter(Boolean).join(' ')
 
   return (
     <div
       ref={columnRef}
-      onFocusCapture={(event) => {
-        sidebarFocusRef.current = event.target instanceof Element ? event.target : null
-      }}
+      onFocusCapture={handleFocusCapture}
       role={drawer ? 'dialog' : undefined}
       data-shortcut-modal={drawer ? 'sidebar' : undefined}
       aria-modal={drawer && !collapsed ? true : undefined}
@@ -165,9 +223,9 @@ export function SidebarEnhancedRoot({
       style={rootWidth !== undefined ? { width: rootWidth } : undefined}
       data-sidebar-animating={animating || undefined}
       data-sidebar-enhance=""
-      onPointerEnter={trackPointer}
-      onPointerMove={trackPointer}
-      onPointerLeave={() => { setPointerInside(false) }}
+      onPointerEnter={handlePointerEnter}
+      onPointerMove={handlePointerMove}
+      onPointerLeave={handlePointerLeave}
     >
       {darwinDesktop && <div className="dse-darwin-strip" data-window-drag />}
 
@@ -180,6 +238,9 @@ export function SidebarEnhancedRoot({
           drawer={drawer}
           windowsTitlebar={windowsTitlebar}
           hasEntryActions={hasEntryActions}
+          panelTrailingIds={panelTrailingIds}
+          sectionBadgeIds={sectionBadgeIds}
+          hasToggleBadge={hasToggleBadge}
           allPanellist={allPanellist}
           unpinned={unpinned}
           toggleShortcutKeys={shortcut?.keys}
@@ -194,29 +255,28 @@ export function SidebarEnhancedRoot({
           t={t}
         />
 
-        {showPane && (
-          <SecondaryPane
-            activeSection={activePaneSection}
-            activePaneSectionId={sidebarState.activePaneSectionId}
-            drawer={drawer}
-            canStartSession={canStartSession}
-            scrollHandoff={scrollHandoff}
-            sectionHookContext={sectionHookContext}
-            toggleShortcutKeys={shortcut?.keys}
-            toggleShortcutAria={shortcut?.aria}
-            newSessionShortcutKeys={newShortcut?.keys}
-            newSessionShortcutAria={newShortcut?.aria}
-            onToggleSidebar={toggleSidebar}
-            onNewSession={openNewSession}
-            onExpandSidebar={expandSidebar}
-            onCollapseSidebar={collapseSidebar}
-            onSelectSection={selectSection}
-            onExpandWorkspaces={expandWorkspaces}
-            renderSlot={renderSlot}
-            t={t}
-          />
-        )}
+        <SecondaryPane
+          hidden={!showPane}
+          collapsed={collapsed}
+          activeSection={activePaneSection}
+          activePaneSectionId={sidebarState.activePaneSectionId}
+          drawer={drawer}
+          canStartSession={canStartSession}
+          sectionHookContext={sectionHookContext}
+          toggleShortcutKeys={shortcut?.keys}
+          toggleShortcutAria={shortcut?.aria}
+          newSessionShortcutKeys={newShortcut?.keys}
+          newSessionShortcutAria={newShortcut?.aria}
+          onToggleSidebar={toggleSidebar}
+          onNewSession={openNewSession}
+          onExpandSidebar={expandSidebar}
+          onCollapseSidebar={collapseSidebar}
+          onSelectSection={selectSection}
+          onExpandWorkspaces={expandWorkspaces}
+          renderSlot={renderSlot}
+          t={t}
+        />
       </div>
     </div>
   )
-}
+})

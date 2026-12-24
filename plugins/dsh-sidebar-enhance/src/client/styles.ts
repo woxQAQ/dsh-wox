@@ -22,6 +22,7 @@ export const SIDEBAR_ENHANCE_CSS = /* css */ `
   color: var(--dsw-alias-label-primary);
   font-size: 14px;
   user-select: none;
+  contain: layout style;
 }
 
 [data-platform='darwin'] .dse-root {
@@ -68,6 +69,7 @@ export const SIDEBAR_ENHANCE_CSS = /* css */ `
   gap: 4px;
   border-right: 0.5px solid var(--dsw-alias-border-l3);
   background: color-mix(in srgb, var(--dsw-alias-bg-base, transparent) 22%, transparent);
+  contain: layout style;
 }
 
 .dse-rail.dse-rail-solo {
@@ -243,7 +245,12 @@ export const SIDEBAR_ENHANCE_CSS = /* css */ `
   flex-direction: column;
   padding: 6px var(--dsh-sidebar-inline-padding);
   overflow: hidden;
+  contain: layout style;
   animation: dse-pane-in 160ms var(--ds-ease-in-out, ease);
+}
+
+.dse-pane[hidden] {
+  display: none;
 }
 
 .dse-fading .dse-pane {
@@ -400,31 +407,20 @@ export const SIDEBAR_ENHANCE_CSS = /* css */ `
   min-height: 0;
   display: flex;
   flex-direction: column;
+  padding-top: 4px;
+  box-sizing: border-box;
   container-type: size;
 }
 
 .dse-scroll-area {
   flex: 1;
   min-height: 0;
-  display: grid;
-  grid-template-columns: 4px minmax(0, 1fr) calc(var(--dsh-sidebar-inline-padding) - 2px);
-  grid-template-rows: 4px max-content;
-  align-content: start;
-  margin-left: -4px;
-  margin-right: calc(2px - var(--dsh-sidebar-inline-padding));
-  overflow-x: hidden;
-  overflow-y: auto;
-  container-type: scroll-state;
-  scrollbar-width: none;
-}
-
-.dse-scroll-area::-webkit-scrollbar {
-  display: none;
+  display: flex;
+  flex-direction: column;
 }
 
 .dse-workspaces-host {
-  grid-column: 2;
-  grid-row: 2;
+  flex: 1;
   min-width: 0;
   min-height: 0;
   display: flex;

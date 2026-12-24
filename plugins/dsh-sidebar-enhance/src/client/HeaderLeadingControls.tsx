@@ -1,5 +1,6 @@
 /** Window-chrome leading controls for narrow drawer and collapsed macOS sidebar (`shell.leading`). */
 
+import { memo } from 'react'
 import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type {} from '@deepseek-ai/dsh-client-ui-layout/client'
 import type { SidebarEnhancedInjected } from './contract.ts'
@@ -11,7 +12,7 @@ export type HeaderLeadingControlsProps =
   & InjectFace<SidebarEnhancedInjected>
   & PropsLocale<'sidebar.enhance'>
 
-export function HeaderLeadingControls({
+export const HeaderLeadingControls = memo(function HeaderLeadingControls({
   toggleSidebar,
   startSession,
   trackEntryClick,
@@ -56,4 +57,4 @@ export function HeaderLeadingControls({
       )}
     </div>
   )
-}
+})
