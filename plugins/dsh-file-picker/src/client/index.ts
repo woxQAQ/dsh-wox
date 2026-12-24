@@ -34,8 +34,12 @@ export { deliverFilesToInput, fetchHostDirectory, fetchHostImageFile } from './a
 export {
   FilePickerController,
   type CommitResult,
+  type FilePickerActiveRequest,
+  type FilePickerDirectoryOptions,
+  type FilePickerDirectoryRequest,
   type FilePickerHostDeps,
   type FilePickerSessionRequest,
+  type IFilePickerService,
 } from './controller.ts'
 export {
   ComposerFilePickerProbe,
@@ -96,6 +100,15 @@ export function apply(ctx: ClientContext): void {
     t: translate,
   })
   ctx.effect(() => () => { controller.dispose() }, 'dsh-file-picker: controller lifetime')
+
+  // Provide `ctx.filePicker` so sibling plugins (e.g. `dsh-code-browser`) can open the
+  // Miller-column directory picker directly without coupling to DOM or Host routes.
+  ctx.effect(() => {
+    const disposeService = ctx.reflect.provide('filePicker', controller)
+    return () => {
+      void disposeService()
+    }
+  }, 'dsh-file-picker: provide ctx.filePicker')
 
   const probeFace: ComposerProbeInjected = {
     attachComposerCard: (card, sessionId) => controller.attachComposerCard(card, sessionId),

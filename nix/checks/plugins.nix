@@ -101,6 +101,12 @@ in
     disabledStockId = "ui-sidebar";
   };
 
+  code-browser-test = mkPluginCheck {
+    plugin = "dsh-code-browser";
+    extraBuildInputs = [ pkgs.git ];
+    verifyComposition = true;
+  };
+
   mermaid-test = mkPluginCheck {
     plugin = "dsh-mermaid";
     verifyComposition = true;

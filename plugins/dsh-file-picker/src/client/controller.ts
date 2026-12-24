@@ -23,10 +23,32 @@ import { deliverFilesToInput, fetchHostDirectory, fetchHostImageFile } from './a
 import { formatMessage, type FilePickerLocaleKey } from './locales.ts'
 
 export interface FilePickerSessionRequest {
+  readonly kind?: 'composer' | undefined
   readonly sessionId: SessionId
   readonly fileInput: HTMLInputElement
   readonly imagesOnly: boolean
   readonly workspacePath: string | undefined
+}
+
+export interface FilePickerDirectoryOptions {
+  readonly initialPath?: string | undefined
+  readonly title?: string | undefined
+}
+
+export interface FilePickerDirectoryRequest {
+  readonly kind: 'directory'
+  readonly initialPath: string | undefined
+  readonly title: string | undefined
+  readonly resolve: (path: string | null) => void
+}
+
+export type FilePickerActiveRequest =
+  | (FilePickerSessionRequest & { readonly kind: 'composer' })
+  | FilePickerDirectoryRequest
+
+export interface IFilePickerService {
+  /** Open the in-app Miller-column picker to choose a single directory path, or `null` if cancelled. */
+  pickDirectory(options?: FilePickerDirectoryOptions): Promise<string | null>
 }
 
 export interface FilePickerHostDeps {
@@ -53,8 +75,8 @@ function isEnabledFileInput(target: EventTarget | null): target is HTMLInputElem
  * Coordinates composer file-input interception, active modal state, and
  * selection commit across all mounted composer cards.
  */
-export class FilePickerController {
-  private active: FilePickerSessionRequest | null = null
+export class FilePickerController implements IFilePickerService {
+  private active: FilePickerActiveRequest | null = null
   private readonly listeners = new Set<() => void>()
   private readonly listDir: (path?: string, signal?: AbortSignal) => Promise<FilePickerListing>
   private readonly readImage: (entry: FilePickerEntry, signal?: AbortSignal) => Promise<File>
@@ -66,7 +88,7 @@ export class FilePickerController {
     this.deliver = deps.deliverFiles ?? deliverFilesToInput
   }
 
-  getSnapshot = (): FilePickerSessionRequest | null => this.active
+  getSnapshot = (): FilePickerActiveRequest | null => this.active
 
   subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener)
@@ -93,15 +115,34 @@ export class FilePickerController {
     card.addEventListener('click', onClickCapture, true)
     return () => {
       card.removeEventListener('click', onClickCapture, true)
-      if (this.active !== null && this.active.sessionId === sessionId && card.contains(this.active.fileInput)) {
+      if (
+        this.active !== null
+        && this.active.kind === 'composer'
+        && this.active.sessionId === sessionId
+        && card.contains(this.active.fileInput)
+      ) {
         this.close()
       }
     }
   }
 
   open(request: FilePickerSessionRequest): void {
-    this.active = request
+    this.cancelPendingDirectory()
+    this.active = { ...request, kind: 'composer' }
     this.emit()
+  }
+
+  pickDirectory(options?: FilePickerDirectoryOptions): Promise<string | null> {
+    this.cancelPendingDirectory()
+    return new Promise<string | null>((resolve) => {
+      this.active = {
+        kind: 'directory',
+        initialPath: options?.initialPath,
+        title: options?.title,
+        resolve,
+      }
+      this.emit()
+    })
   }
 
   close(): void {
@@ -109,7 +150,21 @@ export class FilePickerController {
     const prev = this.active
     this.active = null
     this.emit()
-    this.deps.resolveSessionInput(prev.sessionId)?.focus()
+    if (prev.kind === 'directory') {
+      prev.resolve(null)
+    } else {
+      this.deps.resolveSessionInput(prev.sessionId)?.focus()
+    }
+  }
+
+  commitDirectory(request: FilePickerDirectoryRequest, directoryPath: string): CommitResult {
+    if (this.active !== request) return { ok: true }
+    const trimmed = directoryPath.trim()
+    if (trimmed.length === 0) return { ok: false }
+    this.active = null
+    this.emit()
+    request.resolve(trimmed)
+    return { ok: true }
   }
 
   listDirectory = (path?: string, signal?: AbortSignal): Promise<FilePickerListing> =>
@@ -183,8 +238,17 @@ export class FilePickerController {
   }
 
   dispose(): void {
+    this.cancelPendingDirectory()
     this.active = null
     this.listeners.clear()
+  }
+
+  private cancelPendingDirectory(): void {
+    if (this.active !== null && this.active.kind === 'directory') {
+      const pending = this.active
+      this.active = null
+      pending.resolve(null)
+    }
   }
 
   private emit(): void {

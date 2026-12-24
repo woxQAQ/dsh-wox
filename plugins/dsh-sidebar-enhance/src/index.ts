@@ -16,10 +16,6 @@ export type Config = {
 }
 
 export const Config = Schema.object({
-  autoCollapseOnMainPanel: Schema.boolean()
-    .default(true)
-    .volatile()
-    .description('Auto-collapse the L2 pane when selecting a main-only L1 section without an L2 panel.'),
   defaultSection: Schema.string()
     .default('workspaces')
     .volatile()

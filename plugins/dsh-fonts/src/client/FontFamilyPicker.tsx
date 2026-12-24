@@ -22,6 +22,13 @@ import {
   type UIEvent,
 } from 'react'
 import {
+  IconCheckOutlineRegular,
+  IconChevronDownOutlineRegular,
+  IconCloseOutlineRegular,
+  IconRefreshOutlineRegular,
+  IconSearchOutlineRegular,
+} from '@deepseek-ai/dsh-client-ui-primitives/client'
+import {
   filterFontsForRole,
   isMonospaceRole,
   matchesFontQuery,
@@ -67,48 +74,6 @@ interface PopoverGeometry {
   readonly left: number
   readonly width: number
   readonly maxListHeight: number
-}
-
-function ChevronDownIcon({ size = 12 }: { readonly size?: number }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 12 12" fill="none" aria-hidden="true">
-      <path d="M2.5 4.25L6 7.75L9.5 4.25" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  )
-}
-
-function SearchIcon() {
-  return (
-    <svg width={13} height={13} viewBox="0 0 16 16" fill="none" aria-hidden="true">
-      <circle cx="7.2" cy="7.2" r="4.8" stroke="currentColor" strokeWidth="1.4" />
-      <path d="M11 11L14 14" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
-    </svg>
-  )
-}
-
-function RefreshIcon() {
-  return (
-    <svg width={13} height={13} viewBox="0 0 16 16" fill="none" aria-hidden="true">
-      <path d="M13.5 8A5.5 5.5 0 1 1 11.9 4.1" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
-      <path d="M12.2 2V4.6H9.6" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  )
-}
-
-function ClearIcon() {
-  return (
-    <svg width={11} height={11} viewBox="0 0 12 12" fill="none" aria-hidden="true">
-      <path d="M3 3L9 9M9 3L3 9" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
-    </svg>
-  )
-}
-
-function CheckIcon() {
-  return (
-    <svg width={14} height={14} viewBox="0 0 14 14" fill="none" aria-hidden="true">
-      <path d="M2.8 7.3L5.6 10.1L11.2 4.3" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  )
 }
 
 function computePopoverGeometry(anchor: HTMLElement): PopoverGeometry {
@@ -389,7 +354,7 @@ export function FontFamilyPicker({
           {extraCount > 0 && <span className="dsh-fonts-picker-extra">+{extraCount}</span>}
           {value !== '' && <span className="dsh-fonts-picker-clear-spacer" aria-hidden="true" />}
           <span className="dsh-fonts-picker-chevron">
-            <ChevronDownIcon />
+            <IconChevronDownOutlineRegular size={12} />
           </span>
         </button>
         {value !== '' && (
@@ -400,7 +365,7 @@ export function FontFamilyPicker({
             title={t('fontFamily.clear')}
             onClick={onClearClick}
           >
-            <ClearIcon />
+            <IconCloseOutlineRegular size={11} />
           </button>
         )}
       </div>
@@ -420,7 +385,7 @@ export function FontFamilyPicker({
             <div className="dsh-fonts-popover-header">
               <div className="dsh-fonts-search-wrap">
                 <span className="dsh-fonts-search-icon">
-                  <SearchIcon />
+                  <IconSearchOutlineRegular size={13} />
                 </span>
                 <input
                   ref={searchRef}
@@ -448,7 +413,7 @@ export function FontFamilyPicker({
                 disabled={systemFonts.status === 'loading'}
                 onClick={onRefresh}
               >
-                <RefreshIcon />
+                <IconRefreshOutlineRegular size={13} />
               </button>
             </div>
 
@@ -537,7 +502,7 @@ export function FontFamilyPicker({
                         </span>
                         {isSelected && (
                           <span className="dsh-fonts-option-check">
-                            <CheckIcon />
+                            <IconCheckOutlineRegular size={14} />
                           </span>
                         )}
                       </button>

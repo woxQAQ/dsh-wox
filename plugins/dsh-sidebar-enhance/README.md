@@ -103,8 +103,8 @@ export function apply(ctx) {
 
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |
-| `autoCollapseOnMainPanel` | `boolean` | `true` | Auto-collapse L2 when switching to a main-only L1 section without an L2 panel. |
 | `defaultSection` | `string` | `'workspaces'` | Initial L1 section id activated on startup. |
+| `resizeMode` | `'preview' \| 'live'` | `'preview'` | Sidebar divider drag mode. |
 
 ## Development
 

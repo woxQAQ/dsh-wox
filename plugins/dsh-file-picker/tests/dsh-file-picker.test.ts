@@ -298,6 +298,8 @@ describe('dsh-file-picker composer interception and commit flow', () => {
 
     const active = controller.getSnapshot()
     expect(active).not.toBeNull()
+    expect(active!.kind).toBe('composer')
+    if (active!.kind !== 'composer') throw new Error('Expected composer request')
     expect(active!.sessionId).toBe(sessionId)
     expect(active!.imagesOnly).toBe(false)
     expect(active!.workspacePath).toBe(root)
@@ -309,7 +311,7 @@ describe('dsh-file-picker composer interception and commit flow', () => {
     )
     expect(selected.length).toBe(3)
 
-    const result = await controller.commit(active!, selected)
+    const result = await controller.commit(active, selected)
     expect(result).toEqual({ ok: true })
     expect(controller.getSnapshot()).toBeNull()
 
@@ -365,9 +367,11 @@ describe('dsh-file-picker composer interception and commit flow', () => {
     dispatchClick(imageOnlyInput as unknown as EventTarget)
 
     const req = controller.getSnapshot()
-    expect(req?.imagesOnly).toBe(true)
+    expect(req?.kind).toBe('composer')
+    if (req?.kind !== 'composer') throw new Error('Expected composer request')
+    expect(req.imagesOnly).toBe(true)
 
-    const rejected = await controller.commit(req!, [
+    const rejected = await controller.commit(req, [
       { name: 'notes.md', path: join(root, 'notes.md'), kind: 'file', hidden: false, size: 12 },
     ])
     expect(rejected.ok).toBe(false)
@@ -375,6 +379,35 @@ describe('dsh-file-picker composer interception and commit flow', () => {
     expect(controller.getSnapshot()).toBe(req)
 
     detach()
+  })
+
+  it('supports directory-selection mode via pickDirectory() and resolves path or null cleanly', async () => {
+    const root = makeTempWorkspace()
+    const targetDir = join(root, 'packages')
+    mkdirSync(targetDir)
+
+    const controller = new FilePickerController({
+      resolveWorkspacePath: () => root,
+      resolveSessionInput: () => undefined,
+      t: translate,
+    })
+
+    const pickedPromise = controller.pickDirectory({ initialPath: root, title: 'Open Workspace' })
+    const active = controller.getSnapshot()
+    expect(active?.kind).toBe('directory')
+    if (active?.kind !== 'directory') throw new Error('Expected directory request')
+    expect(active.initialPath).toBe(root)
+    expect(active.title).toBe('Open Workspace')
+
+    const commitRes = controller.commitDirectory(active, targetDir)
+    expect(commitRes).toEqual({ ok: true })
+    expect(await pickedPromise).toBe(targetDir)
+    expect(controller.getSnapshot()).toBeNull()
+
+    // Cancelling resolves cleanly to null.
+    const cancelledPromise = controller.pickDirectory({ initialPath: root })
+    controller.close()
+    expect(await cancelledPromise).toBeNull()
   })
 })
 

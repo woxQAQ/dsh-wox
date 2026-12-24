@@ -5,7 +5,7 @@
  *    - registers `mermaid` & `mmd` on `conversation.chat.markdown.fence`
  *    - registers optional `.mmd`/`.mermaid` preview when `documentPreviews` is present
  *    - disposes all locale, slot, and document preview registrations cleanly
- *    - exposes `--dsw-alias-*` stylesheet metadata and imports only React from the host module table
+ *    - exposes `--dsw-alias-*` stylesheet metadata and imports only React and shared DSH ui-primitives from the host module table
  */
 
 import { describe, expect, it } from 'bun:test'
@@ -68,11 +68,25 @@ function loadBuiltClientModule(): LoadedClientModule {
   runner(fakeWindow)
   expect(captured).toBeDefined()
 
+  const noopIcon = () => null
   const requiredSpecifiers: string[] = []
   const modExports = captured!.factory(specifier => {
     requiredSpecifiers.push(specifier)
     if (specifier === 'react') return fakeReact
     if (specifier === 'react/jsx-runtime') return fakeJsxRuntime
+    if (specifier === '@deepseek-ai/dsh-client-ui-primitives/client') {
+      return {
+        IconCheckOutlineRegular: noopIcon,
+        IconChevronDownOutlineRegular: noopIcon,
+        IconChevronUpOutlineRegular: noopIcon,
+        IconCloseOutlineRegular: noopIcon,
+        IconCopyOutlineRegular: noopIcon,
+        IconDownloadOutlineRegular: noopIcon,
+        IconFullscreenOutlineRegular: noopIcon,
+        IconHubOutlineRegular: noopIcon,
+        IconInspectOutlineRegular: noopIcon,
+      }
+    }
     throw new Error(`Disallowed browser runtime require: ${specifier}`)
   })
 

@@ -9,6 +9,10 @@
  */
 
 import { useCallback, useId, useState, useSyncExternalStore } from 'react'
+import {
+  IconChevronDownOutlineRegular,
+  IconChevronUpOutlineRegular,
+} from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { FontRole } from '@deepseek-ai/dsh-client-ui-theme/client'
 import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
@@ -24,22 +28,6 @@ export interface FontSettingsPanelDeps {
   readonly setUiFontFamily: (value: string) => void
   readonly setRoleFontFamily: (role: FontRole, value: string) => void
   readonly setRoleFontSize: (role: FontRole, px: number) => void
-}
-
-function ChevronUpIcon({ size = 9 }: { readonly size?: number }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 12 12" fill="none" aria-hidden="true">
-      <path d="M2.5 7.75L6 4.25L9.5 7.75" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  )
-}
-
-function ChevronDownIcon({ size = 9 }: { readonly size?: number }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 12 12" fill="none" aria-hidden="true">
-      <path d="M2.5 4.25L6 7.75L9.5 4.25" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  )
 }
 
 interface SizeRowProps {
@@ -73,7 +61,7 @@ function FontSizeRow({ role, fontSize, t, onChange, expander }: SizeRowProps) {
               disabled={fontSize >= max}
               onClick={() => { onChange(fontSize + 1) }}
             >
-              <ChevronUpIcon size={9} />
+              <IconChevronUpOutlineRegular size={9} />
             </button>
             <button
               type="button"
@@ -82,7 +70,7 @@ function FontSizeRow({ role, fontSize, t, onChange, expander }: SizeRowProps) {
               disabled={fontSize <= min}
               onClick={() => { onChange(fontSize - 1) }}
             >
-              <ChevronDownIcon size={9} />
+              <IconChevronDownOutlineRegular size={9} />
             </button>
           </span>
         </div>
@@ -97,7 +85,7 @@ function FontSizeRow({ role, fontSize, t, onChange, expander }: SizeRowProps) {
             aria-controls={expander.controls}
             onClick={expander.onToggle}
           >
-            <ChevronDownIcon size={12} />
+            <IconChevronDownOutlineRegular size={12} />
           </button>
         )}
       </div>

@@ -269,6 +269,94 @@ gantt
     }
   })
 
+  it('separates bidirectional edge ports from plain outgoing edges on the same node side', () => {
+    const source = `
+flowchart TD
+  A[Gateway] --> B[Service A]
+  A <--> C[Service B]
+`
+    const res = renderMermaidScene(source)
+    expect(res.status).toBe('ok')
+    if (res.status !== 'ok') return
+
+    // Extract the two edge polylines (drawn with `look.line`).
+    const edgeLines = res.scene.items.flatMap(item => {
+      if (item.kind !== 'path') return []
+      return item.strokes.flatMap(st => (st.kind === 'polyline' && !st.closed ? [st.points] : []))
+    })
+    expect(edgeLines.length).toBe(2)
+
+    // Both edges leave the bottom side of A, but the bidirectional edge's tail
+    // must be shifted away from the plain outgoing edge's port so its arrowhead
+    // stays clear of the outgoing line.
+    const startX = edgeLines.map(pts => pts[0]![0])
+    expect(Math.abs(startX[0]! - startX[1]!)).toBeGreaterThan(10)
+  })
+
+  it('keeps other flowchart edges outside the backdrop of an edge label', () => {
+    const cases = [
+      {
+        source: `
+flowchart TD
+  A[Primary Source] -->|Long descriptive edge label| B[Target Node]
+  C[Secondary Source] --> B
+`,
+        needle: 'Long descriptive',
+      },
+      {
+        source: `
+flowchart LR
+  A[Primary Source] -->|Line 1<br/>Line 2<br/>Line 3| B[Target Node]
+  C[Secondary Source] --> B
+`,
+        needle: 'Line 1',
+      },
+    ]
+
+    for (const { source, needle } of cases) {
+      const res = renderMermaidScene(source)
+      expect(res.status).toBe('ok')
+      if (res.status !== 'ok') continue
+
+      // Locate the edge label text and its immediately preceding backdrop fill rect.
+      const labelTextIdx = res.scene.items.findIndex(
+        item => item.kind === 'text' && item.text.includes(needle),
+      )
+      expect(labelTextIdx).toBeGreaterThan(0)
+      const labelBg = res.scene.items[labelTextIdx - 1]
+      expect(labelBg?.kind).toBe('fill')
+      if (labelBg?.kind !== 'fill') continue
+      const rect = labelBg.rect
+
+      const edgeLines = res.scene.items.flatMap(item => {
+        if (item.kind !== 'path') return []
+        return item.strokes.flatMap(st => (st.kind === 'polyline' && !st.closed ? [st.points] : []))
+      })
+      expect(edgeLines.length).toBe(2)
+
+      // Check whether an orthogonal/rounded polyline passes through the interior of `rect`.
+      const intersectsRect = (pts: ReadonlyArray<readonly [number, number]>): boolean => {
+        for (let i = 0; i + 1 < pts.length; i += 1) {
+          const [x0, y0] = pts[i]!
+          const [x1, y1] = pts[i + 1]!
+          const minX = Math.min(x0, x1)
+          const maxX = Math.max(x0, x1)
+          const minY = Math.min(y0, y1)
+          const maxY = Math.max(y0, y1)
+          if (maxX > rect.x && minX < rect.x + rect.w && maxY > rect.y && minY < rect.y + rect.h) {
+            return true
+          }
+        }
+        return false
+      }
+
+      // Only the edge that owns the label should pass through its label backdrop;
+      // the second (unlabeled) edge must stay clear of it.
+      const intersecting = edgeLines.filter(intersectsRect)
+      expect(intersecting.length).toBe(1)
+    }
+  })
+
   it('distinguishes unsupported Mermaid diagram kinds from unrecognized text', () => {
     expect(parseMermaid('timeline\n  title History\n  2024 : Launch')).toEqual({
       kind: 'unsupported',

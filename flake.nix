@@ -52,6 +52,9 @@
           dsh-sidebar-enhance = pkgs.callPackage ./nix/packages/dsh-sidebar-enhance.nix {
             inherit dsh;
           };
+          dsh-code-browser = pkgs.callPackage ./nix/packages/dsh-code-browser.nix {
+            inherit dsh;
+          };
           dsh-mermaid = pkgs.callPackage ./nix/packages/dsh-mermaid.nix {
             inherit dsh;
           };
@@ -92,6 +95,7 @@
             dsh-desktop-entry
             dsh-llm-agy-acp
             dsh-sidebar-enhance
+            dsh-code-browser
             dsh-mermaid
             dsh-file-icons
             dsh-file-picker

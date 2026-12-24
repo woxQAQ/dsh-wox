@@ -7,10 +7,10 @@
  *    (`sidebar.sections` + `sidebar.section.panel`)
  * 3. Bridged stock `sidebar.panellist` entries (e.g. Plugins, Schedules)
  *
- * Enforces deterministic L2 collapse semantics:
- * - Clicking a main-only section (no L2 panel) switches the main panel and collapses L2
- *   so stale Workspaces navigation never lingers beside a full-area panel.
- * - Returning to Conversation (or selecting any L2-backed section) cleanly restores L2.
+ * Preserves the user's L2 open/collapsed geometry across all L1 switches:
+ * - Switching to or from a main-only section (no L2 panel) never auto-collapses
+ *   or auto-expands the secondary pane.
+ * - Clicking the already-active L2-backed section toggles L2 collapse/expand manually.
  */
 
 import type { MainPanelId } from '@deepseek-ai/dsh-client-ui-layout/client'
@@ -100,9 +100,7 @@ export class LeftSidebarController implements ILeftSidebarService {
   private lastPanelId: SidebarSectionId = WORKSPACES_SECTION_ID
   private collapsed = false
   private drawer = false
-  private collapsedByMainPanel = false
   private selectingMainPanel = false
-  private autoCollapseOnMainPanel: boolean
   private readonly sectionsStore = createObservableStore<readonly ResolvedSidebarSection[]>([])
   private readonly stateStore: ReturnType<typeof createObservableStore<LeftSidebarState>>
 
@@ -111,9 +109,8 @@ export class LeftSidebarController implements ILeftSidebarService {
 
   constructor(
     private readonly bridge: LeftSidebarHostBridge,
-    options?: { autoCollapseOnMainPanel?: boolean; defaultSection?: string },
+    options?: { defaultSection?: string },
   ) {
-    this.autoCollapseOnMainPanel = options?.autoCollapseOnMainPanel ?? true
     this.activeId = options?.defaultSection || WORKSPACES_SECTION_ID
     const initialSections = this.computeSections()
     this.sectionsStore.set(initialSections)
@@ -132,10 +129,6 @@ export class LeftSidebarController implements ILeftSidebarService {
 
   get activeSectionId(): SidebarSectionId {
     return this.activeId
-  }
-
-  setAutoCollapseOnMainPanel(enabled: boolean): void {
-    this.autoCollapseOnMainPanel = enabled
   }
 
   registerSection(definition: LeftSidebarSectionDefinition): () => void {
@@ -174,17 +167,12 @@ export class LeftSidebarController implements ILeftSidebarService {
     if (this.collapsed === collapsed && this.drawer === drawer) return
     this.collapsed = collapsed
     this.drawer = drawer
-    if (!collapsed) {
-      // User or layout expanded the sidebar manually; no longer auto-collapsed.
-      this.collapsedByMainPanel = false
-    }
     this.publishState(this.sectionsStore.getSnapshot())
   }
 
   /** React to external `ctx.layout.panelInfo` changes (e.g. More menu, session open, New Session). */
   syncMainPanel(panelId: MainPanelId | null): void {
-    // Ignore synchronous re-entrant notifications caused by our own `selectMainPanel()` call;
-    // the initiating method owns the follow-up collapse/expand transition.
+    // Ignore synchronous re-entrant notifications caused by our own `selectMainPanel()` call.
     if (this.selectingMainPanel) return
     const sections = this.sectionsStore.getSnapshot()
     if (panelId !== null) {
@@ -193,9 +181,6 @@ export class LeftSidebarController implements ILeftSidebarService {
         this.activeId = target.id
         if (target.hasPanel) {
           this.lastPanelId = target.id
-        } else if (this.autoCollapseOnMainPanel && !this.collapsed && !this.drawer) {
-          this.collapsedByMainPanel = true
-          this.requestToggleSidebar()
         }
         this.publishState(sections)
       }
@@ -207,10 +192,6 @@ export class LeftSidebarController implements ILeftSidebarService {
     if (current !== undefined && !current.hasPanel) {
       this.activeId = this.resolveFallbackPanelSectionId(sections)
       this.lastPanelId = this.activeId
-      if (this.collapsedByMainPanel && this.collapsed && !this.drawer) {
-        this.collapsedByMainPanel = false
-        this.requestToggleSidebar()
-      }
       this.publishState(sections)
     }
   }
@@ -236,7 +217,6 @@ export class LeftSidebarController implements ILeftSidebarService {
       const mainAlreadyMatches = section.mainPanelId === undefined || currentMain === section.mainPanelId
       if (this.activeId === section.id && mainAlreadyMatches) {
         // Clicking the already-active L2 section toggles L2 collapse/expand.
-        this.collapsedByMainPanel = false
         this.requestToggleSidebar()
         this.publishState(sections)
         return
@@ -247,22 +227,14 @@ export class LeftSidebarController implements ILeftSidebarService {
       if (section.mainPanelId !== undefined && currentMain !== section.mainPanelId) {
         this.safeSelectMainPanel(section.mainPanelId)
       }
-      if (this.collapsed) {
-        this.collapsedByMainPanel = false
-        this.requestToggleSidebar()
-      }
       this.publishState(sections)
       return
     }
 
-    // Main-only section (no L2 panel): switch main panel and auto-collapse L2 so no stale L2 remains.
+    // Main-only section (no L2 panel): switch main panel without altering L2 open/collapsed geometry.
     this.activeId = section.id
     if (section.mainPanelId !== undefined && currentMain !== section.mainPanelId) {
       this.safeSelectMainPanel(section.mainPanelId)
-    }
-    if (this.autoCollapseOnMainPanel && !this.collapsed && !this.drawer) {
-      this.collapsedByMainPanel = true
-      this.requestToggleSidebar()
     }
     this.publishState(sections)
   }
@@ -273,7 +245,7 @@ export class LeftSidebarController implements ILeftSidebarService {
     if (section === undefined) return
 
     const syncMain = options?.syncMainPanel ?? true
-    const shouldExpand = options?.expand ?? true
+    const shouldExpand = options?.expand ?? false
     const currentMain = this.bridge.getActiveMainPanelId()
 
     this.activeId = section.id
@@ -285,13 +257,7 @@ export class LeftSidebarController implements ILeftSidebarService {
       this.safeSelectMainPanel(section.mainPanelId)
     }
 
-    if (section.hasPanel) {
-      if (shouldExpand && this.collapsed) {
-        this.collapsedByMainPanel = false
-        this.requestToggleSidebar()
-      }
-    } else if (this.autoCollapseOnMainPanel && !this.collapsed && !this.drawer) {
-      this.collapsedByMainPanel = true
+    if (section.hasPanel && shouldExpand && this.collapsed) {
       this.requestToggleSidebar()
     }
 
@@ -304,13 +270,11 @@ export class LeftSidebarController implements ILeftSidebarService {
 
   expand(): void {
     if (!this.collapsed) return
-    this.collapsedByMainPanel = false
     this.requestToggleSidebar()
   }
 
   collapse(): void {
     if (this.collapsed) return
-    this.collapsedByMainPanel = false
     this.requestToggleSidebar()
   }
 

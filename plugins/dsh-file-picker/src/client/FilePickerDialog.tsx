@@ -30,7 +30,13 @@ import {
   Modal,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { FilePickerCrumb, FilePickerEntry, FilePickerListing } from '../shared.ts'
-import type { CommitResult, FilePickerController, FilePickerSessionRequest } from './controller.ts'
+import type {
+  CommitResult,
+  FilePickerActiveRequest,
+  FilePickerController,
+  FilePickerDirectoryRequest,
+  FilePickerSessionRequest,
+} from './controller.ts'
 import { formatMessage, type FilePickerLocaleKey } from './locales.ts'
 
 const SLOW_SCAN_DELAY_MS = 300
@@ -38,13 +44,17 @@ const PARENT_LEG_WAIT_MS = 200
 const DRAFT_PREVIEW_DEBOUNCE_MS = 250
 
 export interface FilePickerDialogProps {
-  readonly request: FilePickerSessionRequest | null
+  readonly request: FilePickerActiveRequest | null
   readonly listDirectory: (path?: string, signal?: AbortSignal) => Promise<FilePickerListing>
   readonly onCommit: (
     request: FilePickerSessionRequest,
     entries: readonly FilePickerEntry[],
     signal?: AbortSignal,
   ) => Promise<CommitResult>
+  readonly onCommitDirectory?: (
+    request: FilePickerDirectoryRequest,
+    directoryPath: string,
+  ) => CommitResult
   readonly onClose: () => void
   readonly t: (key: FilePickerLocaleKey, params?: Record<string, string | number>) => string
 }
@@ -85,7 +95,12 @@ function readDraft(
   return { directory, tail: answers ? draft.slice(directory.length) : null }
 }
 
-function isSelectableEntry(entry: FilePickerEntry, imagesOnly: boolean): boolean {
+function isSelectableEntry(
+  entry: FilePickerEntry,
+  imagesOnly: boolean,
+  directoryOnly: boolean,
+): boolean {
+  if (directoryOnly) return entry.kind === 'directory'
   if (entry.kind === 'directory') return !imagesOnly
   return !imagesOnly || entry.mediaType !== undefined
 }
@@ -123,6 +138,7 @@ interface ColumnProps {
   readonly activeFolderPath: string | null
   readonly selectedPaths: ReadonlySet<string>
   readonly imagesOnly: boolean
+  readonly directoryOnly: boolean
   readonly busy: boolean
   readonly showHidden: boolean
   readonly pathPrefix: string | null
@@ -139,6 +155,7 @@ function MillerColumn({
   activeFolderPath,
   selectedPaths,
   imagesOnly,
+  directoryOnly,
   busy,
   showHidden,
   pathPrefix,
@@ -171,7 +188,7 @@ function MillerColumn({
         const isDir = entry.kind === 'directory'
         const isActiveDir = isDir && entry.path === activeFolderPath
         const isSelected = selectedPaths.has(entry.path)
-        const selectable = isSelectableEntry(entry, imagesOnly)
+        const selectable = isSelectableEntry(entry, imagesOnly, directoryOnly)
         const rowDisabled = busy || (!isDir && !selectable)
 
         return (
@@ -251,12 +268,18 @@ export function FilePickerDialog({
   request,
   listDirectory,
   onCommit,
+  onCommitDirectory,
   onClose,
   t,
 }: FilePickerDialogProps) {
   const open = request !== null
-  const imagesOnly = request?.imagesOnly ?? false
-  const workspacePath = request?.workspacePath
+  const directoryOnly = request?.kind === 'directory'
+  const imagesOnly = request?.kind === 'composer' ? request.imagesOnly : false
+  const workspacePath = request === null
+    ? undefined
+    : request.kind === 'directory'
+      ? request.initialPath
+      : request.workspacePath
 
   const [parent, setParent] = useState<FilePickerListing | null>(null)
   const [activeFolder, setActiveFolder] = useState<FilePickerEntry | null>(null)
@@ -452,7 +475,7 @@ export function FilePickerDialog({
       lastClickedPath.current = null
       scanned.current = null
       previewSuspended.current = false
-      navigate(request.workspacePath, true)
+      navigate(request.kind === 'directory' ? request.initialPath : request.workspacePath, true)
       return
     }
     supersede()
@@ -515,8 +538,15 @@ export function FilePickerDialog({
     visible: readonly FilePickerEntry[],
     shiftKey: boolean,
   ) => {
-    if (!isSelectableEntry(entry, imagesOnly)) return
+    if (!isSelectableEntry(entry, imagesOnly, directoryOnly)) return
     setError(null)
+    if (directoryOnly) {
+      setSelectedMap((prev) => {
+        if (prev.has(entry.path)) return new Map()
+        return new Map([[entry.path, entry]])
+      })
+      return
+    }
     if (entry.kind === 'file' && shiftKey && lastClickedPath.current !== null) {
       const startIndex = visible.findIndex(item => item.path === lastClickedPath.current)
       const endIndex = visible.findIndex(item => item.path === entry.path)
@@ -526,7 +556,7 @@ export function FilePickerDialog({
           const next = new Map(prev)
           for (let i = lo; i <= hi; i += 1) {
             const candidate = visible[i]
-            if (candidate !== undefined && candidate.kind === 'file' && isSelectableEntry(candidate, imagesOnly)) {
+            if (candidate !== undefined && candidate.kind === 'file' && isSelectableEntry(candidate, imagesOnly, false)) {
               next.set(candidate.path, candidate)
             }
           }
@@ -548,7 +578,7 @@ export function FilePickerDialog({
     if (entry.kind === 'file') {
       lastClickedPath.current = entry.path
     }
-  }, [imagesOnly])
+  }, [imagesOnly, directoryOnly])
 
   const removeSelected = useCallback((path: string) => {
     setSelectedMap((prev) => {
@@ -565,7 +595,7 @@ export function FilePickerDialog({
   }, [])
 
   const runCommit = useCallback((entries: readonly FilePickerEntry[]) => {
-    if (request === null || entries.length === 0 || committing) return
+    if (request === null || request.kind !== 'composer' || entries.length === 0 || committing) return
     commitController.current?.abort()
     const controller = new AbortController()
     commitController.current = controller
@@ -586,9 +616,19 @@ export function FilePickerDialog({
     })
   }, [request, committing, onCommit])
 
+  const targetDirectoryPath = directoryOnly
+    ? (selectedEntries[0]?.path ?? currentListing?.path ?? null)
+    : null
+
   const handleConfirm = useCallback(() => {
+    if (request !== null && request.kind === 'directory') {
+      if (targetDirectoryPath !== null) {
+        onCommitDirectory?.(request, targetDirectoryPath)
+      }
+      return
+    }
     runCommit(selectedEntries)
-  }, [runCommit, selectedEntries])
+  }, [request, targetDirectoryPath, onCommitDirectory, runCommit, selectedEntries])
 
   const handleQuickConfirmFile = useCallback((entry: FilePickerEntry) => {
     runCommit([entry])
@@ -601,18 +641,25 @@ export function FilePickerDialog({
 
   if (!open || request === null) return null
 
-  const title = imagesOnly ? t('titleImages') : t('title')
+  const title = request.kind === 'directory'
+    ? (request.title ?? t('titleDirectory'))
+    : (imagesOnly ? t('titleImages') : t('title'))
   const twoPane = activeFolder !== null
   const draftPending = pathDraft !== null
   const homePath = currentListing?.home
   const currentPath = currentListing?.path
   const showWorkspaceBtn = workspacePath !== undefined && workspacePath !== ''
   const showHomeBtn = homePath !== undefined && homePath !== '' && homePath !== workspacePath
-  const confirmLabel = committing
-    ? t('confirming')
-    : selectedEntries.length > 0
-      ? formatMessage(t('confirmCount'), { count: selectedEntries.length })
-      : t('confirm')
+  const canConfirm = directoryOnly
+    ? (targetDirectoryPath !== null && !committing)
+    : (selectedEntries.length > 0 && !committing)
+  const confirmLabel = directoryOnly
+    ? t('confirmDirectory')
+    : committing
+      ? t('confirming')
+      : selectedEntries.length > 0
+        ? formatMessage(t('confirmCount'), { count: selectedEntries.length })
+        : t('confirm')
 
   return (
     <Modal
@@ -637,8 +684,7 @@ export function FilePickerDialog({
             && pathDraft === null
             && !(event.target instanceof HTMLInputElement)
             && !(event.target instanceof HTMLButtonElement)
-            && selectedEntries.length > 0
-            && !committing
+            && canConfirm
           ) {
             event.preventDefault()
             handleConfirm()
@@ -793,6 +839,7 @@ export function FilePickerDialog({
                 activeFolderPath={activeFolder?.path ?? null}
                 selectedPaths={selectedPaths}
                 imagesOnly={imagesOnly}
+                directoryOnly={directoryOnly}
                 busy={committing}
                 showHidden={showHidden}
                 pathPrefix={child === null ? typedPrefix : null}
@@ -812,6 +859,7 @@ export function FilePickerDialog({
                 activeFolderPath={null}
                 selectedPaths={selectedPaths}
                 imagesOnly={imagesOnly}
+                directoryOnly={directoryOnly}
                 busy={committing}
                 showHidden={showHidden}
                 pathPrefix={typedPrefix}
@@ -891,7 +939,7 @@ export function FilePickerDialog({
           <Button
             variant="primary"
             className="dsh-fp-footer-action"
-            disabled={selectedEntries.length === 0 || committing}
+            disabled={!canConfirm}
             onClick={handleConfirm}
           >
             {confirmLabel}
@@ -934,6 +982,7 @@ export function FilePickerOverlay({ controller, translate }: FilePickerOverlayPr
       request={request}
       listDirectory={controller.listDirectory}
       onCommit={(req, entries, signal) => controller.commit(req, entries, signal)}
+      onCommitDirectory={(req, dirPath) => controller.commitDirectory(req, dirPath)}
       onClose={() => { controller.close() }}
       t={translate}
     />

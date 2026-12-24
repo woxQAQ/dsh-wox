@@ -50,7 +50,13 @@ const clientResult = await Bun.build({
   target: 'browser',
   format: 'cjs',
   minify: false,
-  external: ['react', 'react/jsx-runtime', 'react-dom', 'react-dom/client'],
+  external: [
+    'react',
+    'react/jsx-runtime',
+    'react-dom',
+    'react-dom/client',
+    '@deepseek-ai/dsh-client-ui-primitives/client',
+  ],
   define: {
     'process.env.NODE_ENV': '"production"',
   },

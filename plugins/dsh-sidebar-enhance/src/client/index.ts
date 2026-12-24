@@ -200,7 +200,6 @@ export function apply(ctx: ClientContext, config?: SyncedConfig<SidebarEnhanceHo
       },
     },
     {
-      autoCollapseOnMainPanel: config?.autoCollapseOnMainPanel?.get() ?? true,
       defaultSection: config?.defaultSection?.get() ?? 'workspaces',
     },
   )
@@ -217,17 +216,6 @@ export function apply(ctx: ClientContext, config?: SyncedConfig<SidebarEnhanceHo
       void disposeService()
     }
   }, 'sidebar-enhance: provide ctx.leftSidebar')
-
-  // React to synced volatile Host config updates without remounting.
-  const autoCollapseRef = config?.autoCollapseOnMainPanel
-  if (autoCollapseRef !== undefined) {
-    ctx.effect(
-      () => autoCollapseRef.subscribe(() => {
-        controller.setAutoCollapseOnMainPanel(autoCollapseRef.get() ?? true)
-      }),
-      'sidebar-enhance: sync autoCollapseOnMainPanel config',
-    )
-  }
 
   // Subscribe to all slot & locale mutations that affect the L1 rail.
   ctx.effect(() => ctx.slots.subscribe('sidebar.panellist', syncAll), 'sidebar-enhance: watch panellist')

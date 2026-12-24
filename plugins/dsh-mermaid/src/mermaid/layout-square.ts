@@ -7,7 +7,7 @@
 
 import type { FlowDiagram } from './ast.ts'
 import { placePoint, type Plan, type Route } from './layout-rank.ts'
-import type { Point } from './scene.ts'
+import type { Label, Point } from './scene.ts'
 
 const PITCH = 0.6
 const LEAD = 0.6
@@ -15,6 +15,7 @@ const LEAD_SPREAD = 1.6
 const RADIUS = 0.35
 const SNAP = 0.8
 const CORNER = 0.35
+const LABEL_CLEAR = 0.5
 
 export type PortsMode = 'shared' | 'spread'
 export type SquaredRoute = readonly [Point[], Point | undefined]
@@ -67,6 +68,7 @@ export function squareRoutes(
   plan: Plan,
   flow: FlowDiagram,
   sizes: ReadonlyArray<readonly [number, number]>,
+  texts: readonly Label[],
   s: number,
   ports: PortsMode,
 ): [Array<SquaredRoute | undefined>, number[]] {
@@ -112,63 +114,69 @@ export function squareRoutes(
     pushSide(edge.to, p[n - 2]![1] > p[n - 1]![1], { edge: k, isHead: true, far: p[n - 1 - far]![0] })
   })
 
+  // Edges with an arrowhead at their tail are treated as arriving on that side
+  // when ports are shared so their arrowhead stays clear of outgoing edges.
+  const arrowTail = (k: number) => ports === 'shared' && flow.edges[k]!.tail !== 'none'
+  // Assign ports in three passes: plain outgoing tails, arrow-bearing tails, then heads.
+  // Single-rank edges align their head against the already-assigned tail port.
   const tail = new Array<number>(flow.edges.length).fill(0)
   const head = new Array<number>(flow.edges.length).fill(0)
 
-  for (const heads of [false, true]) {
+  for (const [heads, arrows] of [
+    [false, false],
+    [false, true],
+    [true, false],
+  ] as const) {
     for (const { node, entries } of sides.values()) {
       const center = plan.centers[node]![0]
       const lo = center - slack(node)
       const hi = center + slack(node)
       const filtered = entries
-        .filter(e => e.isHead === heads)
+        .filter(e => e.isHead === heads && (heads || arrowTail(e.edge) === arrows))
         .map(e => {
           const direct = heads && routes[e.edge]?.points.length === 3
-          return [e.edge, direct ? tail[e.edge]! : e.far] as const
+          return [e.edge, direct ? tail[e.edge]! : e.far, e.far] as const
         })
         .sort((a, b) => a[1] - b[1])
       const count = filtered.length
       if (count === 0) continue
 
+      // When ports are shared and a node side has both outgoing and arriving edges,
+      // shift arriving ends toward the side they come from so arrowheads stay off
+      // the outgoing line.
+      const outEntry =
+        ports === 'shared' && (heads || arrows)
+          ? entries.find(e => !e.isHead && !arrowTail(e.edge))
+          : undefined
+      const out = outEntry !== undefined ? tail[outEntry.edge]! : undefined
+
       let sharedAt = center
-      if (ports === 'shared') {
+      if (ports === 'shared' && out === undefined) {
         let bestDist = Infinity
-        for (const [, far] of filtered) {
-          if (far >= lo && far <= hi) {
-            const d = Math.abs(far - center)
+        for (const [, nearCol] of filtered) {
+          if (nearCol >= lo && nearCol <= hi) {
+            const d = Math.abs(nearCol - center)
             if (d < bestDist) {
               bestDist = d
-              sharedAt = far
+              sharedAt = nearCol
             }
           }
         }
       }
 
-      filtered.forEach(([k, far], i) => {
-        const at =
-          ports === 'spread'
-            ? count > 1
-              ? lo + ((hi - lo) * (i + 0.5)) / count
-              : clamp(far, lo, hi)
-            : sharedAt
+      filtered.forEach(([k, nearCol, far], i) => {
+        let at: number
+        if (out !== undefined) {
+          const by = Math.min(slack(node), across(node) / 2)
+          at = clamp(far < out ? out - by : out + by, lo, hi)
+        } else if (ports === 'spread') {
+          at = count > 1 ? lo + ((hi - lo) * (i + 0.5)) / count : clamp(nearCol, lo, hi)
+        } else {
+          at = sharedAt
+        }
         if (heads) head[k] = at
         else tail[k] = at
       })
-    }
-  }
-
-  if (ports === 'shared') {
-    for (const { node, entries } of sides.values()) {
-      const outEntry = entries.find(e => !e.isHead)
-      if (outEntry === undefined) continue
-      const center = plan.centers[node]![0]
-      const sl = slack(node)
-      const by = Math.min(sl, across(node) / 2)
-      for (const e of entries) {
-        if (!e.isHead) continue
-        const at = e.far < tail[outEntry.edge]! ? tail[outEntry.edge]! - by : tail[outEntry.edge]! + by
-        head[e.edge] = clamp(at, center - sl, center + sl)
-      }
     }
   }
 
@@ -195,13 +203,13 @@ export function squareRoutes(
     return best
   }
 
-  const lines: Array<Point[] | undefined> = new Array(flow.edges.length).fill(undefined)
-  const labels: Array<Point | undefined> = new Array(flow.edges.length).fill(undefined)
-  const jogs: Jog[] = []
   const near = (p: Point, q: Point) => Math.abs(p[0] - q[0]) < 0.01 && Math.abs(p[1] - q[1]) < 0.01
+  // Waypoints for each edge with endpoint columns adjusted to the assigned ports; empty if unrouted.
+  const lanes: Array<Array<[number, number]>> = Array.from({ length: flow.edges.length }, () => [])
+  // Unlabeled passing waypoints on odd ranks: `[edgeIndex, pointIndex]`.
+  const passing: Array<readonly [number, number]> = []
 
-  flow.edges.forEach((edge, k) => {
-    const route = routes[k]
+  routes.forEach((route, k) => {
     if (route === undefined) return
     const centers: Array<[number, number]> = route.points.map(([x, y]) => [x, y])
     const n = centers.length
@@ -213,13 +221,62 @@ export function squareRoutes(
         centers[i]![0] = centers[i - 2]![0]
       }
     }
-    const hasLabel = edge.label.length > 0
+    const hasLabel = flow.edges[k]!.label.length > 0
     for (let i = 1; i < n - 1; i += 2) {
       const isLabelPt = hasLabel && route.label !== undefined && near(route.label, route.points[i]!)
       if (!isLabelPt) {
         centers[i]![0] = centers[i + 1]![0]
+        passing.push([k, i])
       }
     }
+    lanes[k] = centers
+  })
+
+  // When a passing waypoint lands on another edge's label at the same rank, shift it
+  // to the previous waypoint's column; if that column is also occupied by a label or
+  // another edge, fall back to the column reserved by the rank layout.
+  const level = (p: Point, q: Point) => Math.abs(p[1] - q[1]) < 0.01
+  const onText = (k: number, at: Point): boolean => {
+    for (let other = 0; other < routes.length; other += 1) {
+      if (other === k) continue
+      const text = texts[other]
+      if (text === undefined || flow.edges[other]!.label.length === 0) continue
+      const labelPt = routes[other]?.label
+      if (labelPt === undefined) continue
+      const half = (vertical ? text.w : text.h) / 2 + s * LABEL_CLEAR
+      if (level(labelPt, at) && Math.abs(labelPt[0] - at[0]) < half) {
+        return true
+      }
+    }
+    return false
+  }
+
+  for (const [k, i] of passing) {
+    const route = routes[k]
+    if (route === undefined) continue
+    const at = lanes[k]![i]!
+    if (!onText(k, at)) continue
+    const before: Point = [lanes[k]![i - 1]![0], at[1]]
+    let taken = false
+    for (let other = 0; other < lanes.length; other += 1) {
+      if (other === k) continue
+      if (lanes[other]!.some(p => level(p, before) && Math.abs(p[0] - before[0]) < s * PITCH)) {
+        taken = true
+        break
+      }
+    }
+    lanes[k]![i]![0] = taken || onText(k, before) ? route.points[i]![0] : before[0]
+  }
+
+  const lines: Array<Point[] | undefined> = new Array(flow.edges.length).fill(undefined)
+  const labels: Array<Point | undefined> = new Array(flow.edges.length).fill(undefined)
+  const jogs: Jog[] = []
+
+  flow.edges.forEach((edge, k) => {
+    const route = routes[k]
+    if (route === undefined) return
+    const centers = lanes[k]!
+    const n = centers.length
     if (route.label !== undefined) {
       const atIdx = route.points.findIndex(q => near(route.label!, q))
       labels[k] = placePoint(plan, atIdx !== -1 ? centers[atIdx]! : route.label, flow.dir)

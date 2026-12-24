@@ -303,10 +303,10 @@ export function boxedLayout(
   const heights = titles.map(t => t.h)
 
   let plan = layoutRank(flow, sizes, edgeLabels, heights, s, flow.dir)
-  let [squared, room] = squareRoutes(plan, flow, sizes, s, 'spread')
+  let [squared, room] = squareRoutes(plan, flow, sizes, edgeLabels, s, 'spread')
   if (room.some(more => more > 0.5)) {
     plan = layoutRank(flow, sizes, edgeLabels, heights, s, flow.dir, room)
-    squared = squareRoutes(plan, flow, sizes, s, 'spread')[0]
+    squared = squareRoutes(plan, flow, sizes, edgeLabels, s, 'spread')[0]
   }
 
   const rects: Rect[] = plan.centers.map((c, i) => {
@@ -375,10 +375,10 @@ function layoutFlowchartFlat(
   const heights = titles.map(t => t.h)
 
   let plan = layoutRank(f, sizes, edgeLabels, heights, s, f.dir)
-  let [squared, room] = squareRoutes(plan, f, sizes, s, portsMode)
+  let [squared, room] = squareRoutes(plan, f, sizes, edgeLabels, s, portsMode)
   if (room.some(more => more > 0.5)) {
     plan = layoutRank(f, sizes, edgeLabels, heights, s, f.dir, room)
-    squared = squareRoutes(plan, f, sizes, s, portsMode)[0]
+    squared = squareRoutes(plan, f, sizes, edgeLabels, s, portsMode)[0]
   }
 
   const w = vertical ? plan.cross : plan.along

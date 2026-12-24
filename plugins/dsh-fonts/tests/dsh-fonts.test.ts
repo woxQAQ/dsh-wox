@@ -5,7 +5,7 @@
  * 2. Cross-platform system font enumeration & monospace classification
  *    (Linux fontconfig + SFNT probe, macOS AppKit JXA, fallback handling, and live host smoke test)
  * 3. Compiled `lib/client.js` execution inside a DSH `window.__ModuleLoader__` harness:
- *    - Clean external dependency boundary (React only)
+ *    - Clean external dependency boundary (React + shared DSH ui-primitives)
  *    - Independent UI font CSS separation & DOM lifecycle (bootstrap, live writes, echo guard, unload retraction)
  *    - Reversible `settings.general.item` (`id: 'font-size'`, `order: 11`, `priority: -10`) shadowing
  *    - Role-scoped font filtering (all fonts for `ui`/`text`, monospace-only for `code`/`terminal`) and alias search
@@ -153,6 +153,7 @@ describe('dsh-fonts bundle & Host contract', () => {
     expect(pkg.dsh.bundle.patch).toBe('./cordis.patch.yml')
     expect(pkg.dsh.client.platform).toBe('web')
     expect(pkg.dsh.client.immediately).toBe(true)
+    expect(pkg.dsh.client.inject).toContain('@deepseek-ai/dsh-client-ui-primitives')
     expect(pkg.dsh.client.inject).toContain('@deepseek-ai/dsh-client-ui-theme')
     expect(pkg.dsh.client.inject).toContain('@deepseek-ai/dsh-client-ui-settings')
 
@@ -402,13 +403,28 @@ describe('compiled Client bundle, UI font presenter, and slot shadowing', () => 
 
     expect(loaded?.id).toBe('dsh-fonts')
     const requestedExternals: string[] = []
+    const noopIcon = () => null
     const clientExports = loaded!.factory((id: string) => {
       requestedExternals.push(id)
       if (id === 'react') return { useCallback: () => {}, useEffect: () => {}, useId: () => '', useLayoutEffect: () => {}, useMemo: () => {}, useRef: () => ({ current: null }), useState: () => [false, () => {}], useSyncExternalStore: () => ({}) }
       if (id === 'react/jsx-runtime') return { jsx: () => null, jsxs: () => null, Fragment: Symbol('Fragment') }
+      if (id === '@deepseek-ai/dsh-client-ui-primitives/client') {
+        return {
+          IconCheckOutlineRegular: noopIcon,
+          IconChevronDownOutlineRegular: noopIcon,
+          IconChevronUpOutlineRegular: noopIcon,
+          IconCloseOutlineRegular: noopIcon,
+          IconRefreshOutlineRegular: noopIcon,
+          IconSearchOutlineRegular: noopIcon,
+        }
+      }
       throw new Error(`Unexpected external require: ${id}`)
     })
-    expect([...new Set(requestedExternals)].sort()).toEqual(['react', 'react/jsx-runtime'])
+    expect([...new Set(requestedExternals)].sort()).toEqual([
+      '@deepseek-ai/dsh-client-ui-primitives/client',
+      'react',
+      'react/jsx-runtime',
+    ])
     expect(clientExports.inject).toEqual(['slots', 'locale', 'remote', 'configForms', 'theme'])
 
     // Install fake global document to test DOM/CSS lifecycle end-to-end.

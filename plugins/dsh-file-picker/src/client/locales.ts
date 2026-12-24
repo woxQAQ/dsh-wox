@@ -11,6 +11,7 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
 export const zh = {
   title: '选择文件',
   titleImages: '选择图片',
+  titleDirectory: '打开目录',
   workspace: '工作区',
   home: '主目录',
   editPath: '编辑路径',
@@ -19,6 +20,7 @@ export const zh = {
   showHidden: '显示隐藏文件',
   cancel: '取消',
   confirm: '添加',
+  confirmDirectory: '打开此目录',
   confirmCount: '添加 ({count})',
   confirming: '添加中…',
   loading: '加载中…',
@@ -44,6 +46,7 @@ export type FilePickerLocaleDict = Record<FilePickerLocaleKey, string>
 export const en: FilePickerLocaleDict = {
   title: 'Select Files',
   titleImages: 'Select Images',
+  titleDirectory: 'Open Folder',
   workspace: 'Workspace',
   home: 'Home',
   editPath: 'Edit path',
@@ -52,6 +55,7 @@ export const en: FilePickerLocaleDict = {
   showHidden: 'Show hidden files',
   cancel: 'Cancel',
   confirm: 'Add',
+  confirmDirectory: 'Open Folder',
   confirmCount: 'Add ({count})',
   confirming: 'Adding…',
   loading: 'Loading…',
