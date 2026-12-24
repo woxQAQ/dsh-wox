@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="dcb-bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#111827"/>
+      <stop offset="100%" stop-color="#0b1120"/>
+    </linearGradient>
+    <linearGradient id="dcb-accent" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#38bdf8"/>
+      <stop offset="100%" stop-color="#2563eb"/>
+    </linearGradient>
+  </defs>
+  <rect x="64" y="64" width="896" height="896" rx="208" fill="url(#dcb-bg)"/>
+  <rect x="88" y="88" width="848" height="848" rx="184" fill="none" stroke="#1e293b" stroke-width="12"/>
+  <!-- IDE Window -->
+  <rect x="156" y="180" width="712" height="664" rx="76" fill="#0f172a" stroke="#334155" stroke-width="16"/>
+  <!-- Explorer Sidebar -->
+  <path d="M232 180 H384 V844 H232 A76 76 0 0 1 156 768 V256 A76 76 0 0 1 232 180 Z" fill="#172554" fill-opacity="0.4"/>
+  <line x1="384" y1="188" x2="384" y2="836" stroke="#334155" stroke-width="14"/>
+  <!-- Tree items -->
+  <rect x="196" y="246" width="144" height="30" rx="12" fill="#38bdf8"/>
+  <rect x="216" y="308" width="128" height="24" rx="10" fill="#64748b"/>
+  <rect x="216" y="360" width="112" height="24" rx="10" fill="#334155"/>
+  <rect x="216" y="412" width="132" height="24" rx="10" fill="#475569"/>
+  <!-- Outline section -->
+  <line x1="176" y1="540" x2="368" y2="540" stroke="#334155" stroke-width="10"/>
+  <circle cx="212" cy="600" r="14" fill="#f59e0b"/>
+  <rect x="242" y="588" width="104" height="24" rx="10" fill="#475569"/>
+  <circle cx="212" cy="656" r="14" fill="#38bdf8"/>
+  <rect x="242" y="644" width="90" height="24" rx="10" fill="#334155"/>
+  <!-- Editor tabs -->
+  <line x1="384" y1="268" x2="860" y2="268" stroke="#334155" stroke-width="12"/>
+  <rect x="408" y="204" width="168" height="58" rx="14" fill="#1e293b"/>
+  <rect x="408" y="204" width="168" height="10" rx="5" fill="url(#dcb-accent)"/>
+  <!-- Code lines -->
+  <rect x="424" y="320" width="160" height="24" rx="10" fill="#38bdf8"/>
+  <rect x="604" y="320" width="140" height="24" rx="10" fill="#e2e8f0"/>
+  <rect x="456" y="380" width="248" height="24" rx="10" fill="#94a3b8"/>
+  <rect x="456" y="440" width="192" height="24" rx="10" fill="#10b981"/>
+  <rect x="668" y="440" width="112" height="24" rx="10" fill="#64748b"/>
+  <!-- Hover card overlay -->
+  <rect x="456" y="508" width="356" height="196" rx="28" fill="#1e293b" stroke="url(#dcb-accent)" stroke-width="12"/>
+  <rect x="492" y="548" width="232" height="24" rx="10" fill="#38bdf8"/>
+  <rect x="492" y="596" width="280" height="20" rx="10" fill="#cbd5e1"/>
+  <rect x="492" y="638" width="196" height="20" rx="10" fill="#64748b"/>
+  <!-- Status bar -->
+  <path d="M156 772 H868 V768 A76 76 0 0 1 792 844 H232 A76 76 0 0 1 156 768 Z" fill="url(#dcb-accent)"/>
+</svg>

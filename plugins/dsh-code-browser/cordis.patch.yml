@@ -1,0 +1,7 @@
+# Mount the read-only VS Code-style code browser as an L1 section in
+# `dsh-sidebar-enhance`, with pooled Host stdio LSP navigation and optional
+# bridging into DSH's native `ctx.lsp` service.
+- insert:
+    - id: code-browser
+      name: dsh-code-browser
+      config: {}

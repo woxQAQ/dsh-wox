@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Code explorer",
+    "description": "VS Code-style read-only IDE file browser mounted as an L1 sidebar section with stdio LSP hover, definition and reference jumps, document outline, workspace symbol search, and native ctx.lsp bridging."
+  }
+}
