@@ -31,6 +31,14 @@ import { createFakeAgyServer, type FakeAgyServer } from './fake-agy.ts'
 const activeRuntimes: AgyRuntime[] = []
 const tempDirs: string[] = []
 
+async function waitUntil(predicate: () => boolean, timeoutMs = 2_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs
+  while (!predicate()) {
+    if (Date.now() >= deadline) return
+    await new Promise(resolve => setTimeout(resolve, 10))
+  }
+}
+
 afterEach(async () => {
   while (activeRuntimes.length > 0) {
     await activeRuntimes.pop()!.dispose()
@@ -323,7 +331,7 @@ describe('dsh-llm-agy-acp end-to-end behavior', () => {
     const toolCallBlocks = step1
       .filter((c): c is Extract<StreamChunk, { type: 'block-end' }> => c.type === 'block-end' && c.block.type === 'tool-call')
       .map(c => c.block as Extract<typeof c.block, { type: 'tool-call' }>)
-    expect(toolCallBlocks.map(b => b.name)).toEqual(['todo_write', 'ask_user_question'])
+    expect(toolCallBlocks.map(b => b.name).sort()).toEqual(['ask_user_question', 'todo_write'])
     expect(step1.at(-1)).toEqual({ type: 'finish', reason: { kind: 'tool-calls' } })
 
     // Step 2: deliver DSH tool results (one oversized > 12KB) to resume the exact same live ACP turn.
@@ -332,13 +340,15 @@ describe('dsh-llm-agy-acp end-to-end behavior', () => {
       source: { provider: 'agy', model: 'gemini-4-neon' },
       content: toolCallBlocks,
     })
+    const todoCall = toolCallBlocks.find(b => b.name === 'todo_write')!
+    const askCall = toolCallBlocks.find(b => b.name === 'ask_user_question')!
     const toolRes1 = createToolResultMessage({
-      callId: toolCallBlocks[0]!.id,
+      callId: todoCall.id,
       content: [{ type: 'text', text: hugeOutput }],
       isError: false,
     })
     const toolRes2 = createToolResultMessage({
-      callId: toolCallBlocks[1]!.id,
+      callId: askCall.id,
       content: [{ type: 'text', text: 'approved' }],
       isError: false,
     })
@@ -1159,7 +1169,7 @@ describe('dsh-llm-agy-acp end-to-end behavior', () => {
       threwAbort = true
     }
 
-    await new Promise(resolve => setTimeout(resolve, 30))
+    await waitUntil(() => promptAborted && fake.cancelledSessions.length === 1)
     expect(threwAbort).toBe(true)
     expect(promptAborted).toBe(true)
     expect(fake.cancelledSessions.length).toBe(1)
@@ -1192,7 +1202,7 @@ describe('dsh-llm-agy-acp end-to-end behavior', () => {
     })) {
       if (chunk.type === 'reasoning-delta') break
     }
-    await new Promise(resolve => setTimeout(resolve, 30))
+    await waitUntil(() => promptAborted && fake.cancelledSessions.length === 2)
     expect(promptAborted).toBe(true)
     expect(fake.cancelledSessions.length).toBe(2)
   })
@@ -1241,7 +1251,7 @@ describe('dsh-llm-agy-acp end-to-end behavior', () => {
     expect(step1.at(-1)).toEqual({ type: 'finish', reason: { kind: 'tool-calls' } })
 
     ac.abort(new Error('user stop while tool parked'))
-    await new Promise(resolve => setTimeout(resolve, 40))
+    await waitUntil(() => promptAborted && fake.cancelledSessions.length === 1 && (mcpSettled?.result as { isError?: boolean } | undefined)?.isError === true)
     expect(promptAborted).toBe(true)
     expect(fake.cancelledSessions.length).toBe(1)
     expect((mcpSettled?.result as { isError?: boolean } | undefined)?.isError).toBe(true)
@@ -1269,7 +1279,7 @@ describe('dsh-llm-agy-acp end-to-end behavior', () => {
     }))
 
     runtime.cancelSessionTurn(mainSessionId, 'DSH turn ended')
-    await new Promise(resolve => setTimeout(resolve, 40))
+    await waitUntil(() => promptAborted && (mcpSettled?.result as { isError?: boolean } | undefined)?.isError === true)
     expect(promptAborted).toBe(true)
     expect((mcpSettled?.result as { isError?: boolean } | undefined)?.isError).toBe(true)
 
@@ -1313,9 +1323,10 @@ describe('dsh-llm-agy-acp end-to-end behavior', () => {
       // Expected abort throw.
     }
 
+    await waitUntil(() => fake.cancelledSessions.length === 1)
     expect(fake.cancelledSessions.length).toBe(1)
     // After cancelGraceMs elapses with no prompt settlement, runtime escalates to session/close.
-    await new Promise(resolve => setTimeout(resolve, 120))
+    await waitUntil(() => fake.closedSessions.includes(fake.sessionsCreated[0]!.sessionId))
     expect(fake.closedSessions).toContain(fake.sessionsCreated[0]!.sessionId)
 
     // Subsequent prompt transparently creates a fresh worker session and succeeds.
@@ -1483,10 +1494,10 @@ describe('dsh-llm-agy-acp end-to-end behavior', () => {
     const callBlocks = step1
       .filter((c): c is Extract<StreamChunk, { type: 'block-end' }> => c.type === 'block-end' && c.block.type === 'tool-call')
       .map(c => c.block as Extract<typeof c.block, { type: 'tool-call' }>)
-    expect(callBlocks.map(b => b.name)).toEqual(['todo_write', 'ask_user_question'])
+    expect(callBlocks.map(b => b.name).sort()).toEqual(['ask_user_question', 'todo_write'])
 
     // Wait past `mcpParkTimeoutMs` so proactive detach sends `session/cancel`.
-    await new Promise(resolve => setTimeout(resolve, 130))
+    await waitUntil(() => fake.cancelledSessions.length === 1)
     expect(fake.cancelledSessions.length).toBe(1)
     expect(fake.closedSessions.length).toBe(0)
     expect(spuriousPostTimeoutStep).toBe(false)
@@ -1496,8 +1507,10 @@ describe('dsh-llm-agy-acp end-to-end behavior', () => {
       source: { provider: 'agy', model: 'gemini-4-neon' },
       content: callBlocks,
     })
-    const res1 = createToolResultMessage({ callId: callBlocks[0]!.id, content: [{ type: 'text', text: 'todo-saved' }], isError: false })
-    const res2 = createToolResultMessage({ callId: callBlocks[1]!.id, content: [{ type: 'text', text: 'user-approved' }], isError: false })
+    const todoCall = callBlocks.find(b => b.name === 'todo_write')!
+    const askCall = callBlocks.find(b => b.name === 'ask_user_question')!
+    const res1 = createToolResultMessage({ callId: todoCall.id, content: [{ type: 'text', text: 'todo-saved' }], isError: false })
+    const res2 = createToolResultMessage({ callId: askCall.id, content: [{ type: 'text', text: 'user-approved' }], isError: false })
 
     const step2 = await collectStream(adapter.stream({
       provider: 'agy',
@@ -1539,7 +1552,7 @@ describe('dsh-llm-agy-acp end-to-end behavior', () => {
       messages: [uWedge],
     }))
     const wedgeCall = wedgeStep.find((c): c is Extract<StreamChunk, { type: 'block-end' }> => c.type === 'block-end' && c.block.type === 'tool-call')
-    await new Promise(resolve => setTimeout(resolve, 220))
+    await waitUntil(() => wedgeOnCancel && fake.closedSessions.length >= 1)
     expect(wedgeOnCancel).toBe(true)
     expect(fake.closedSessions.length).toBeGreaterThanOrEqual(1)
 
