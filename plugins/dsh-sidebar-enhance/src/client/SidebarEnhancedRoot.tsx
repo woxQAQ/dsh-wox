@@ -125,7 +125,7 @@ export const SidebarEnhancedRoot = memo(function SidebarEnhancedRoot({
 
   useEffect(() => {
     cachedRectRef.current = null
-  }, [collapsed, drawer, width])
+  }, [collapsed, drawer])
 
   useEffect(() => {
     const el = columnRef.current
@@ -200,7 +200,12 @@ export const SidebarEnhancedRoot = memo(function SidebarEnhancedRoot({
     () => sidebarState.sections.find((s) => s.id === sidebarState.activePaneSectionId),
     [sidebarState.sections, sidebarState.activePaneSectionId],
   )
-  const rootWidth = showPane ? (!drawer && collapsed ? lastWideWidth.current : width) : undefined
+  // Freeze explicit pixel width only while clipping during collapse/expand transitions
+  // or in overlay drawer mode. In steady-state expanded mode (including live resize drag),
+  // `.dse-root { width: 100% }` follows AppFrame's grid track directly with zero React renders.
+  const rootWidth = showPane && (fadingOut || drawer || animating)
+    ? (fadingOut ? lastWideWidth.current : width)
+    : undefined
 
   const rootClassName = [
     'dse-root',

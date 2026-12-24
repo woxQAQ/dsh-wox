@@ -5,9 +5,6 @@
   "description": "Personal DeepSeek Harness (dsh) distribution — plugins and Electron desktop shell workspace.",
   "license": "Apache-2.0",
   "type": "module",
-  "workspaces": [
-    "plugins/*"
-  ],
   "engines": {
     "node": ">=22.19",
     "dsh": ">=0.3.0-rc.4 <0.4.0-0"
@@ -15,8 +12,6 @@
   "dshPeers": [
     "@deepseek-ai",
     "@types",
-    "react",
-    "react-dom",
     "koffi",
     "node-pty",
     "execa",
@@ -25,12 +20,23 @@
     "yaml",
     "zod"
   ],
+  "devDependencies": {
+    "@deepseek-ai/dsh-client-config": "0.3.0-rc.4",
+    "@deepseek-ai/dsh-client-store": "0.3.0-rc.4",
+    "@lobehub/assets-fileicon": "1.0.0",
+    "@types/hosted-git-info": "^10.1.0",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@types/semver": "^7.8.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
   "scripts": {
     "sync:peers": "bun scripts/peers.ts",
     "postinstall": "bun scripts/peers.ts",
-    "build": "bun run sync:peers && bun run --filter '*' build",
-    "typecheck": "bun run sync:peers && bun run --filter '*' typecheck",
-    "test": "bun run sync:peers && bun run --filter '*' test",
+    "build": "bun scripts/workspace.ts build",
+    "typecheck": "bun scripts/workspace.ts typecheck",
+    "test": "bun scripts/workspace.ts test",
     "check": "bun scripts/workspace.ts check",
     "dev:sync": "bun scripts/dev.ts sync",
     "dev": "bun scripts/dev.ts run",

@@ -36,6 +36,7 @@ try {
     extends: join(root, 'tsconfig.json'),
     compilerOptions: {
       noEmit: false,
+      noCheck: true,
       allowImportingTsExtensions: false,
       rewriteRelativeImportExtensions: true,
       outDir: emitDir,

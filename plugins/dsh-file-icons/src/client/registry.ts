@@ -1,41 +1,78 @@
 /**
- * Data-driven file-type icon registry.
+ * Reactive file-type and folder-type icon registry backed by `@lobehub/assets-fileicon`.
  *
- * Matching precedence mirrors `@deepseek-ai/dsh-client-ui-primitives`:
- * exact filename -> prefix -> suffix -> extension, all case-insensitive.
- * Uses Maps instead of plain objects so basenames like `constructor` or
- * `__proto__` never hit `Object.prototype`.
+ * Custom rules registered through `ctx.fileIcons.register(...)` take precedence over
+ * the built-in LobeHub mapping table, allowing other Client plugins to override or
+ * extend icons with automatic Cordis cleanup.
  */
 
 import type { LinkIconKind } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { DEFAULT_FILE_ICONS_CONFIG } from '../types.ts'
+import { resolveLobeAssetUrl, type ColorScheme } from './catalog.ts'
+import {
+  basenameOf,
+  classifyLobeFileIcon,
+  classifyLobeLinkKind,
+  extensionOf,
+  resolveLobeFolderIcon,
+  resolveLobeIconForKind,
+} from './lobe-map.ts'
+
+/** Placeholder replaced with one React-instance id before inline SVG insertion. */
+export const ICON_INSTANCE_ID_TOKEN = '__DSH_FILE_ICON_INSTANCE__'
 
 export interface FileIconRule {
-  /** Unique file-type identifier returned by `classifyFileType` (e.g. `'nix'`, `'just'`). */
+  /** Unique file-type identifier returned by `classifyFileType` (e.g. `'typst'`). */
   readonly id: string
-  /** Exact lowercase basenames (e.g. `['justfile', '.justfile']`). */
+  /** Exact lowercase basenames (e.g. `['flake.lock']`). */
   readonly fileNames?: readonly string[]
   /** Lowercase basename prefixes (e.g. `['dockerfile.']`). */
   readonly prefixes?: readonly string[]
   /** Lowercase basename suffixes (e.g. `['.justfile']`). */
   readonly suffixes?: readonly string[]
-  /** Lowercase extensions without leading dot (e.g. `['nix']`, `['just']`). */
+  /** Lowercase extensions without leading dot (e.g. `['typ']`). */
   readonly extensions?: readonly string[]
   /** Link category returned by `classifyLinkPath` (defaults to `'code'`). */
   readonly linkKind?: LinkIconKind
-  /** Inner SVG markup rendered inside the standard `20x20` `CodeFileIcon` viewport. */
-  readonly artwork: string
+  /** Built-in `@lobehub/assets-fileicon` SVG stem (preferred for visual consistency). */
+  readonly iconName?: string
+  /** Custom image/SVG URL rendered via `<img>`. */
+  readonly src?: string
+  /** Custom inner SVG markup rendered inside a `20x20` `<svg>` viewport. */
+  readonly artwork?: string
 }
+
+export type ResolvedIconVisual =
+  | { readonly kind: 'asset'; readonly iconName: string; readonly url: string }
+  | { readonly kind: 'src'; readonly src: string }
+  | { readonly kind: 'artwork'; readonly artwork: string }
 
 export interface FileIconsService {
   /** Register one custom file-type icon rule; returns a disposer. */
   register(rule: FileIconRule): () => void
-  /** Resolve the registered rule matching a file path or basename, if any. */
+  /** Resolve the registered custom rule matching a file path or basename, if any. */
   matchPath(path: string): FileIconRule | undefined
-  /** Look up a registered rule by its resolved kind id. */
+  /** Look up a registered custom rule by its resolved kind id. */
   getByKind(kind: string): FileIconRule | undefined
-  /** Snapshot of all currently active rules in registration order. */
+  /** Snapshot of all currently registered custom rules in registration order. */
   list(): readonly FileIconRule[]
-  /** Observe registry mutations (for reactive React consumers). */
+  /** Resolve a file path to its concrete icon visual (custom rule -> LobeHub table -> `file`). */
+  resolveFileVisual(path: string): ResolvedIconVisual
+  /** Resolve an explicit `FileTypeIcon` kind to its concrete icon visual. */
+  resolveKindVisual(kind: string): ResolvedIconVisual
+  /** Resolve a directory path/name and expansion state to its `@lobehub/assets-fileicon` URL. */
+  resolveFolderUrl(pathOrName: string, expanded: boolean): string
+  /** Resolve a `@lobehub/assets-fileicon` stem to its theme-aware SVG URL. */
+  resolveAssetUrl(iconName: string): string
+  /** Resolve the link icon category for a file path. */
+  classifyLinkPath(path: string): LinkIconKind
+  /** Current active UI color scheme (`'light' | 'dark'`). */
+  getColorScheme(): ColorScheme
+  /** Whether theme-aware `*_light.svg` variants are enabled. */
+  isThemeAware(): boolean
+  /** Whether workspace file-tree semantic folder icons are enabled. */
+  isFolderIconsEnabled(): boolean
+  /** Observe registry, theme, or config mutations. */
   subscribe(listener: () => void): () => void
   /** Monotonic revision counter advanced on every mutation. */
   getVersion(): number
@@ -50,24 +87,28 @@ interface CompiledIndex {
   readonly rules: readonly FileIconRule[]
 }
 
-function basename(path: string): string {
-  return path.slice(Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\')) + 1)
-}
-
-function extensionOf(lowerName: string): string {
-  const dot = lowerName.lastIndexOf('.')
-  return dot < 0 ? '' : lowerName.slice(dot + 1)
-}
-
 function normalizeRule(rule: FileIconRule): FileIconRule {
+  const id = rule.id.trim().toLowerCase()
+  if (id.length === 0) {
+    throw new Error('dsh-file-icons: rule id must be non-empty')
+  }
+  if (
+    (rule.iconName === undefined || rule.iconName.trim().length === 0)
+    && (rule.src === undefined || rule.src.trim().length === 0)
+    && (rule.artwork === undefined || rule.artwork.trim().length === 0)
+  ) {
+    throw new Error(`dsh-file-icons: rule "${id}" must specify one of iconName, src, or artwork`)
+  }
   return {
-    id: rule.id.trim().toLowerCase(),
+    id,
     ...(rule.fileNames !== undefined ? { fileNames: rule.fileNames.map(s => s.toLowerCase()) } : {}),
     ...(rule.prefixes !== undefined ? { prefixes: rule.prefixes.map(s => s.toLowerCase()) } : {}),
     ...(rule.suffixes !== undefined ? { suffixes: rule.suffixes.map(s => s.toLowerCase()) } : {}),
     ...(rule.extensions !== undefined ? { extensions: rule.extensions.map(s => s.replace(/^\./, '').toLowerCase()) } : {}),
     linkKind: rule.linkKind ?? 'code',
-    artwork: rule.artwork,
+    ...(rule.iconName !== undefined ? { iconName: rule.iconName.trim().toLowerCase() } : {}),
+    ...(rule.src !== undefined ? { src: rule.src.trim() } : {}),
+    ...(rule.artwork !== undefined ? { artwork: rule.artwork } : {}),
   }
 }
 
@@ -75,6 +116,9 @@ export class FileIconRegistry implements FileIconsService {
   private readonly entries: Array<{ readonly token: symbol; readonly rule: FileIconRule }> = []
   private readonly listeners = new Set<() => void>()
   private version = 0
+  private colorScheme: ColorScheme = 'dark'
+  private themeAware: boolean = DEFAULT_FILE_ICONS_CONFIG.themeAware
+  private folderIcons: boolean = DEFAULT_FILE_ICONS_CONFIG.folderIcons
   private index: CompiledIndex = {
     byId: new Map(),
     byFileName: new Map(),
@@ -86,9 +130,6 @@ export class FileIconRegistry implements FileIconsService {
 
   register(rule: FileIconRule): () => void {
     const normalized = normalizeRule(rule)
-    if (normalized.id.length === 0) {
-      throw new Error('dsh-file-icons: rule id must be non-empty')
-    }
     const token = Symbol(normalized.id)
     this.entries.push({ token, rule: normalized })
     this.rebuild()
@@ -106,7 +147,7 @@ export class FileIconRegistry implements FileIconsService {
   }
 
   matchPath(path: string): FileIconRule | undefined {
-    const lowerName = basename(path).toLowerCase()
+    const lowerName = basenameOf(path).toLowerCase()
     if (lowerName.length === 0) return undefined
 
     const exact = this.index.byFileName.get(lowerName)
@@ -125,11 +166,80 @@ export class FileIconRegistry implements FileIconsService {
   }
 
   getByKind(kind: string): FileIconRule | undefined {
-    return this.index.byId.get(kind)
+    return this.index.byId.get(kind.trim().toLowerCase())
   }
 
   list(): readonly FileIconRule[] {
     return this.index.rules
+  }
+
+  resolveAssetUrl(iconName: string): string {
+    return resolveLobeAssetUrl(iconName, this.colorScheme, this.themeAware)
+  }
+
+  resolveRuleVisual(rule: FileIconRule): ResolvedIconVisual {
+    if (rule.iconName !== undefined) {
+      return { kind: 'asset', iconName: rule.iconName, url: this.resolveAssetUrl(rule.iconName) }
+    }
+    if (rule.src !== undefined) {
+      return { kind: 'src', src: rule.src }
+    }
+    return { kind: 'artwork', artwork: rule.artwork ?? '' }
+  }
+
+  resolveFileVisual(path: string): ResolvedIconVisual {
+    const custom = this.matchPath(path)
+    if (custom !== undefined) return this.resolveRuleVisual(custom)
+    const iconName = classifyLobeFileIcon(path)
+    return { kind: 'asset', iconName, url: this.resolveAssetUrl(iconName) }
+  }
+
+  resolveKindVisual(kind: string): ResolvedIconVisual {
+    const custom = this.getByKind(kind)
+    if (custom !== undefined) return this.resolveRuleVisual(custom)
+    const iconName = resolveLobeIconForKind(kind)
+    return { kind: 'asset', iconName, url: this.resolveAssetUrl(iconName) }
+  }
+
+  resolveFolderUrl(pathOrName: string, expanded: boolean): string {
+    const iconName = resolveLobeFolderIcon(pathOrName, expanded)
+    return this.resolveAssetUrl(iconName)
+  }
+
+  classifyLinkPath(path: string): LinkIconKind {
+    const custom = this.matchPath(path)
+    if (custom !== undefined) return custom.linkKind ?? 'code'
+    return classifyLobeLinkKind(path)
+  }
+
+  getColorScheme(): ColorScheme {
+    return this.colorScheme
+  }
+
+  isThemeAware(): boolean {
+    return this.themeAware
+  }
+
+  isFolderIconsEnabled(): boolean {
+    return this.folderIcons
+  }
+
+  setColorScheme(next: ColorScheme): void {
+    if (this.colorScheme === next) return
+    this.colorScheme = next
+    this.bump()
+  }
+
+  setThemeAware(next: boolean): void {
+    if (this.themeAware === next) return
+    this.themeAware = next
+    this.bump()
+  }
+
+  setFolderIconsEnabled(next: boolean): void {
+    if (this.folderIcons === next) return
+    this.folderIcons = next
+    this.bump()
   }
 
   subscribe = (listener: () => void): (() => void) => {
@@ -140,6 +250,11 @@ export class FileIconRegistry implements FileIconsService {
   }
 
   getVersion = (): number => this.version
+
+  private bump(): void {
+    this.version += 1
+    for (const listener of [...this.listeners]) listener()
+  }
 
   private rebuild(): void {
     const byId = new Map<string, FileIconRule>()
@@ -163,7 +278,6 @@ export class FileIconRegistry implements FileIconsService {
     }
 
     this.index = { byId, byFileName, byPrefix, bySuffix, byExtension, rules }
-    this.version += 1
-    for (const listener of [...this.listeners]) listener()
+    this.bump()
   }
 }

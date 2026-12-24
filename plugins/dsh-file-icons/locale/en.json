@@ -1,6 +1,6 @@
 {
   "meta": {
-    "title": "Nix & Justfile icons",
-    "description": "Adds Nix (*.nix, flake.lock) and Justfile (justfile, .justfile, *.just, *.justfile) file-type icons across the workspace file tree, preview tabs, deliverables, and attachments."
+    "title": "LobeHub File Icons",
+    "description": "Replaces all native DSH file and workspace folder icons with the unified @lobehub/assets-fileicon SVG set across the file tree, preview tabs, deliverables, diffs, and attachments."
   }
 }

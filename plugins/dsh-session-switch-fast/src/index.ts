@@ -3,12 +3,17 @@
  * to the browser client half by `@deepseek-ai/dsh-client-modules`.
  */
 
+import type { Volatile } from '@deepseek-ai/cordis'
 import Schema from '@deepseek-ai/schemastery'
-import { DEFAULT_SESSION_SWITCH_FAST_CONFIG } from './types.ts'
+import { DEFAULT_SESSION_SWITCH_FAST_CONFIG, type SessionSwitchFastConfig } from './types.ts'
 
 export { DEFAULT_SESSION_SWITCH_FAST_CONFIG, type SessionSwitchFastConfig } from './types.ts'
 
 export const name = 'session-switch-fast'
+
+export type Config = {
+  readonly [K in keyof SessionSwitchFastConfig]: Volatile<SessionSwitchFastConfig[K]>
+}
 
 export const Config = Schema.object({
   suppressTrackAnimation: Schema.boolean()

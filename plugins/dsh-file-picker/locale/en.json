@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Composer File Picker",
+    "description": "Replaces the OS system file dialog in the composer with a built-in Miller-column file browser supporting multi-select, image attachments, and @path file/folder references."
+  }
+}

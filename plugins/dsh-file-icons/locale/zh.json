@@ -1,6 +1,6 @@
 {
   "meta": {
-    "title": "Nix 与 Justfile 文件图标",
-    "description": "为工作区文件树、文档预览标签页、产物卡片和附件补全 Nix（*.nix、flake.lock）与 Justfile（justfile、.justfile、*.just、*.justfile）专属文件图标。"
+    "title": "LobeHub 文件图标",
+    "description": "将 DSH 原生文件图标与工作区文件夹图标全部替换为风格统一的 @lobehub/assets-fileicon SVG 图标集，覆盖文件树、文档预览标签、产物卡片、Diff 视图和附件。"
   }
 }

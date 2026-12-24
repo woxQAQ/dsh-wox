@@ -3,12 +3,15 @@
  * browser client half by `@deepseek-ai/dsh-client-modules`.
  */
 
+import type { Volatile } from '@deepseek-ai/cordis'
 import Schema from '@deepseek-ai/schemastery'
 import { DEFAULT_DIFF_FAST_CONFIG, type DiffFastConfig } from './types.ts'
 
 export { DEFAULT_DIFF_FAST_CONFIG, type DiffFastConfig } from './types.ts'
 
 export const name = 'diff-fast'
+
+export type Config = { readonly [K in keyof DiffFastConfig]: Volatile<DiffFastConfig[K]> }
 
 export const Config = Schema.object({
   overscanRows: Schema.number()

@@ -123,7 +123,7 @@ export const SecondaryPane = memo(function SecondaryPane({
       data-sidebar-pane={activePaneSectionId}
       hidden={hidden}
       aria-hidden={hidden || undefined}
-      inert={hidden ? 'inert' : undefined}
+      inert={hidden}
     >
       {/* L2 Header */}
       <header className="dse-pane-header" data-window-drag>

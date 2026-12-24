@@ -11,6 +11,7 @@ import type { SyncedConfig } from '@deepseek-ai/dsh-client-config/types'
 import type {} from '@deepseek-ai/dsh-client-ui-layout/client'
 import type {} from '@deepseek-ai/dsh-client-ui-session/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
+import type { Config as SessionSwitchFastHostConfig } from '../index.ts'
 import { DEFAULT_SESSION_SWITCH_FAST_CONFIG, type SessionSwitchFastConfig } from '../types.ts'
 import {
   predictRightbarPresentation,
@@ -26,7 +27,7 @@ export { SESSION_SWITCHING_ATTR, SESSION_SWITCH_FAST_CSS } from './styles.ts'
 
 export const inject = ['layout', 'uiSession', 'sidebarRight']
 
-function readConfig(config?: SyncedConfig<SessionSwitchFastConfig>): SessionSwitchFastConfig {
+function readConfig(config?: SyncedConfig<SessionSwitchFastHostConfig>): SessionSwitchFastConfig {
   return {
     suppressTrackAnimation: config?.suppressTrackAnimation?.get() ?? DEFAULT_SESSION_SWITCH_FAST_CONFIG.suppressTrackAnimation,
     prealignRightbar: config?.prealignRightbar?.get() ?? DEFAULT_SESSION_SWITCH_FAST_CONFIG.prealignRightbar,
@@ -76,7 +77,7 @@ function readGeometry(cachedViewportWidth: number): FrameGeometrySnapshot {
   }
 }
 
-export function apply(ctx: ClientContext, config?: SyncedConfig<SessionSwitchFastConfig>): void {
+export function apply(ctx: ClientContext, config?: SyncedConfig<SessionSwitchFastHostConfig>): void {
   let cachedViewportWidth = typeof window !== 'undefined' ? window.innerWidth : 0
 
   // Track the AppFrame width passively so session switches perform zero forced layout reads.

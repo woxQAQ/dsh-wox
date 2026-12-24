@@ -1,0 +1,53 @@
+{
+  "lockfileVersion": 2,
+  "configVersion": 1,
+  "workspaces": {
+    "": {
+      "name": "dsh-wox",
+      "devDependencies": {
+        "@deepseek-ai/dsh-client-config": "0.3.0-rc.4",
+        "@deepseek-ai/dsh-client-store": "0.3.0-rc.4",
+        "@lobehub/assets-fileicon": "1.0.0",
+        "@types/hosted-git-info": "^10.1.0",
+        "@types/react": "^19.3.4",
+        "@types/react-dom": "^19.3.0",
+        "@types/semver": "^7.8.0",
+        "react": "^19.3.1",
+        "react-dom": "^19.3.1",
+      },
+    },
+  },
+  "packages": {
+    "@deepseek-ai/cordis": ["@deepseek-ai/cordis@4.2.1", "https://registry.npmmirror.com/@deepseek-ai/cordis/-/cordis-4.2.1.tgz", { "dependencies": { "@deepseek-ai/cosmokit": "~1.10.1", "@standard-schema/spec": "^1.1.0" }, "peerDependencies": { "@deepseek-ai/cordis-plugin-include": "~1.2.1", "@deepseek-ai/cordis-plugin-loader": "~1.2.1" }, "optionalPeers": ["@deepseek-ai/cordis-plugin-include", "@deepseek-ai/cordis-plugin-loader"], "bin": { "cordis": "bin.js" } }, "sha512-Rjk4v00CUpqyKhH9jdvK+Y8nPLQs249EiCz363d+rApBuGsPGTreV6zP3UAsS+7D2MAmwhT4S6kk20S2Pv8Irw=="],
+
+    "@deepseek-ai/cosmokit": ["@deepseek-ai/cosmokit@1.10.1", "https://registry.npmmirror.com/@deepseek-ai/cosmokit/-/cosmokit-1.10.1.tgz", {}, "sha512-Bt+qKeTm3T+07KAgycJ4CovtSOBeb3XVxqDGa6tKj/UR7qaw2qFeXvGEzdfziQ2pBNSEO21myoREMI6Yy4XyxA=="],
+
+    "@deepseek-ai/dsh-client-config": ["@deepseek-ai/dsh-client-config@0.3.0-rc.4", "https://registry.npmmirror.com/@deepseek-ai/dsh-client-config/-/dsh-client-config-0.3.0-rc.4.tgz", { "peerDependencies": { "@deepseek-ai/cordis": "~4.2.1" } }, "sha512-ieLMfs/tqcCbj+VJyALa4bDubbxKFiDCmj9vxsMK2y5FUEZhHqPjWOyqO6mJsg/8wZTMQR9E+t/3REWXyMXBmQ=="],
+
+    "@deepseek-ai/dsh-client-store": ["@deepseek-ai/dsh-client-store@0.3.0-rc.4", "https://registry.npmmirror.com/@deepseek-ai/dsh-client-store/-/dsh-client-store-0.3.0-rc.4.tgz", { "peerDependencies": { "@deepseek-ai/cordis": "~4.2.1" } }, "sha512-JcYUR61tMsUadl3f1fh8WUHhrYhDsZghhcXh6mCVTAvbVRJwIAE9ERUT65eQ0p+2auepDirQGsWa878T4MmwNQ=="],
+
+    "@lobehub/assets-fileicon": ["@lobehub/assets-fileicon@1.0.0", "https://registry.npmmirror.com/@lobehub/assets-fileicon/-/assets-fileicon-1.0.0.tgz", {}, "sha512-7U8Aj6WfC/Ve6ysYziFBVCC0veID7ES/B8pEtVAzxkq1zY9MXwSXZtplYgjbNx4l2dCsvB6wEK9TBabgo0knpA=="],
+
+    "@standard-schema/spec": ["@standard-schema/spec@1.1.0", "https://registry.npmmirror.com/@standard-schema/spec/-/spec-1.1.0.tgz", {}, "sha512-l2aFy5jALhniG5HgqrD6jXLi/rUWrKvqN/qJx6yoJsgKhblVd+iqqU4RCXavm/jPityDo5TCvKMnpjKnOriy0w=="],
+
+    "@types/hosted-git-info": ["@types/hosted-git-info@10.1.0", "https://registry.npmmirror.com/@types/hosted-git-info/-/hosted-git-info-10.1.0.tgz", { "dependencies": { "@types/node": "*" } }, "sha512-E2HciuBQDUASaDWeg69UaIaiQF0afadblRtlhVqPYFbZyYMVVcJ94Z4cgRwa3XKRtm4TXex6qTk+yIdMkGEH3w=="],
+
+    "@types/node": ["@types/node@26.6.12", "https://registry.npmmirror.com/@types/node/-/node-26.6.12.tgz", { "dependencies": { "undici-types": "~8.9.0" } }, "sha512-h66s0eBOU3ft10iH445vz5xkINr7pxStqYUwrKDsTPlSFX8cpr95NvPL7//EXRZSWHAS5lhQMp+sRWO5a3teXg=="],
+
+    "@types/react": ["@types/react@19.3.4", "https://registry.npmmirror.com/@types/react/-/react-19.3.4.tgz", { "dependencies": { "csstype": "^3.2.2" } }, "sha512-T+yZThgNTZ3fbdj82vUZZMO8JtHd6YiHXHhd65LkIyi8wrWmc3rMXgQsFM0M7AqNqkr+A0Yvvg9+Do6MlK5GbA=="],
+
+    "@types/react-dom": ["@types/react-dom@19.3.0", "https://registry.npmmirror.com/@types/react-dom/-/react-dom-19.3.0.tgz", { "peerDependencies": { "@types/react": "^19.3.0" } }, "sha512-ZI7bU42mZXXKHn/qNLEw2IrbiINU7X5+vfgdixBHkCNpYWXjKgfQ/P+uyGb5CjOLB9UcnTeg3rylQtV2hym44Q=="],
+
+    "@types/semver": ["@types/semver@7.8.0", "https://registry.npmmirror.com/@types/semver/-/semver-7.8.0.tgz", {}, "sha512-1mAINjtQCXXeLkJ9ehXkwOcBpqtLxiVtKhpUf83DdRNdQKV0iXZpaHYqRr7nj+wvxuJzoAmAwXI+sCNMv1CzLQ=="],
+
+    "csstype": ["csstype@3.2.4", "https://registry.npmmirror.com/csstype/-/csstype-3.2.4.tgz", {}, "sha512-PoKaoPzQapnEoqUSnHx1u6W6ku8CVEgKsnpmmzU3m1nwkidpPBQ8V/Zq2+bWNrsOKoKLwTGdbx6xF7BXP1zLVQ=="],
+
+    "react": ["react@19.3.1", "https://registry.npmmirror.com/react/-/react-19.3.1.tgz", {}, "sha512-QNhWdt7nrgVWWQG58QuGsAR3jv3Hbe4mb4vz7w2csnHavciZJgda1CPNaldF6eVxv90ud3jUXpKlHL69gO38yw=="],
+
+    "react-dom": ["react-dom@19.3.1", "https://registry.npmmirror.com/react-dom/-/react-dom-19.3.1.tgz", { "dependencies": { "scheduler": "^0.28.0" }, "peerDependencies": { "react": "^19.3.1" } }, "sha512-Y0bARz53lhEC1NMCASs0/j+faB/zqt3R8hpvg1e8+61ZVJ4UL0UdC4cBbXfZMcIuhrfgeILTLe+ZeBCavQPtKQ=="],
+
+    "scheduler": ["scheduler@0.28.0", "https://registry.npmmirror.com/scheduler/-/scheduler-0.28.0.tgz", {}, "sha512-juorfCmIkIw8tT+p5BXSm6PJjQF/ycEYmKyzURCIt/RaZIhL+PulbQ9Yu2z1HdOJDdqDTlxA1+xKBmHXJsczAw=="],
+
+    "undici-types": ["undici-types@8.9.0", "https://registry.npmmirror.com/undici-types/-/undici-types-8.9.0.tgz", {}, "sha512-KTDyRTYX8sWmKXAikPHHSyc63CRPETMctyjKFupcC6OBLXT3xsN0e9aF7m+mIXutFWpUXuedtowG7iLOzp0kQg=="],
+  }
+}

@@ -58,6 +58,9 @@
           dsh-file-icons = pkgs.callPackage ./nix/packages/dsh-file-icons.nix {
             inherit dsh;
           };
+          dsh-file-picker = pkgs.callPackage ./nix/packages/dsh-file-picker.nix {
+            inherit dsh;
+          };
           dsh-fonts = pkgs.callPackage ./nix/packages/dsh-fonts.nix {
             inherit dsh;
           };
@@ -91,6 +94,7 @@
             dsh-sidebar-enhance
             dsh-mermaid
             dsh-file-icons
+            dsh-file-picker
             dsh-fonts
             dsh-plugin-manager-fast
             dsh-subprocess-fast
@@ -133,6 +137,7 @@
         }:
         let
           selfPkgs = self.packages.${system};
+          lobeFileiconAssets = pkgs.callPackage ./nix/packages/lobe-fileicon-assets.nix { };
         in
         {
           default = pkgs.mkShell {
@@ -143,6 +148,7 @@
               pkgs.typescript
               pkgs.git
             ];
+            LOBE_FILEICON_PACKAGE = "${lobeFileiconAssets}";
           };
         }
       );

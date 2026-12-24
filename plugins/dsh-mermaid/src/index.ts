@@ -3,12 +3,15 @@
  * browser client half by `@deepseek-ai/dsh-client-modules`.
  */
 
+import type { Volatile } from '@deepseek-ai/cordis'
 import Schema from '@deepseek-ai/schemastery'
 import { DEFAULT_MERMAID_CONFIG, type MermaidConfig } from './types.ts'
 
 export { DEFAULT_MERMAID_CONFIG, type MermaidConfig, type MermaidDefaultView } from './types.ts'
 
 export const name = 'mermaid'
+
+export type Config = { readonly [K in keyof MermaidConfig]: Volatile<MermaidConfig[K]> }
 
 export const Config = Schema.object({
   defaultView: Schema.union([

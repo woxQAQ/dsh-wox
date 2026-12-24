@@ -25,6 +25,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
+import type { Config as DiffFastHostConfig } from '../index.ts'
 import { DEFAULT_DIFF_FAST_CONFIG, type DiffFastConfig } from '../types.ts'
 import {
   DELIVERABLES_TAB_KEY,
@@ -77,7 +78,7 @@ export const inject = ['slots', 'locale', 'sidebarRight']
 
 function createConfigTracker(
   ctx: ClientContext,
-  config?: SyncedConfig<DiffFastConfig>,
+  config?: SyncedConfig<DiffFastHostConfig>,
 ): {
   readonly get: () => DiffFastConfig
   readonly subscribe: (listener: () => void) => () => void
@@ -160,7 +161,7 @@ function quoteToSessionInput(
   return ok
 }
 
-export function apply(ctx: ClientContext, config?: SyncedConfig<DiffFastConfig>): void {
+export function apply(ctx: ClientContext, config?: SyncedConfig<DiffFastHostConfig>): void {
   const dictionaries = { zh, en, ja, es, fr, de, ru, pt }
   ctx.effect(() => ctx.locale.register(DIFF_FAST_NS, dictionaries), 'dsh-diff-fast: locale')
 

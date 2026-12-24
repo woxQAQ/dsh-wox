@@ -13,6 +13,7 @@ import {
   existsSync,
   lstatSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   readlinkSync,
   realpathSync,
@@ -27,8 +28,6 @@ import { fileURLToPath } from 'node:url'
 const DEFAULT_DSH_PEERS = [
   '@deepseek-ai',
   '@types',
-  'react',
-  'react-dom',
   'koffi',
   'node-pty',
   'execa',
@@ -103,11 +102,33 @@ function linkDirectoryAtomic(target: string, link: string): void {
   }
 }
 
+function ensureRealDirectory(dir: string): void {
+  try {
+    const st = lstatSync(dir)
+    if (st.isSymbolicLink() || !st.isDirectory()) {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  } catch {
+    // Directory does not exist yet.
+  }
+  mkdirSync(dir, { recursive: true })
+}
+
 /**
  * Ensure all unified DSH peer symlinks exist in `<workspaceRoot>/node_modules/`.
+ * Scoped entries (`@scope`) are linked per package inside a real directory so
+ * devDependencies installed under the same scope (e.g. `@types/react`,
+ * `@deepseek-ai/dsh-client-store`) coexist with DSH host peers.
  * Returns the resolved `DSH_NODE_MODULES` path when found.
  */
 export function ensurePeerSymlinks(workspaceRoot = WORKSPACE_ROOT): string | undefined {
+  const lobePkg = process.env.LOBE_FILEICON_PACKAGE
+  if (lobePkg && existsSync(lobePkg)) {
+    const lobeScope = join(workspaceRoot, 'node_modules', '@lobehub')
+    ensureRealDirectory(lobeScope)
+    linkDirectoryAtomic(resolve(lobePkg), join(lobeScope, 'assets-fileicon'))
+  }
+
   const dshNm = resolveDshNodeModules()
   if (dshNm === undefined) return undefined
 
@@ -115,6 +136,14 @@ export function ensurePeerSymlinks(workspaceRoot = WORKSPACE_ROOT): string | und
   for (const entry of peers) {
     const target = join(dshNm, entry)
     if (!existsSync(target)) continue
+    if (entry.startsWith('@')) {
+      const scopeDir = join(workspaceRoot, 'node_modules', entry)
+      ensureRealDirectory(scopeDir)
+      for (const pkg of readdirSync(target)) {
+        linkDirectoryAtomic(join(target, pkg), join(scopeDir, pkg))
+      }
+      continue
+    }
     linkDirectoryAtomic(target, join(workspaceRoot, 'node_modules', entry))
   }
   return dshNm

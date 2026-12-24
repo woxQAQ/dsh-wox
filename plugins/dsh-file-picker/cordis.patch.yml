@@ -1,0 +1,8 @@
+# Mount the built-in composer file picker: authenticated Host directory/file
+# listing & image read routes + browser Miller-column modal intercepting the
+# composer's hidden `<input type="file">`. Disabling or removing this bundle
+# restores the stock OS file chooser immediately.
+- insert:
+    - id: file-picker
+      name: dsh-file-picker
+      config: {}

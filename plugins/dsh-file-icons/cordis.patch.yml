@@ -1,4 +1,4 @@
-# Register custom file-type icons (Nix and Justfile) for the DSH web UI.
+# Replace all DSH file and workspace folder icons with `@lobehub/assets-fileicon`.
 - insert:
     - id: file-icons
       name: dsh-file-icons

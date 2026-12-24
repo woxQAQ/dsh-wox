@@ -17,6 +17,7 @@ import type { MainPanelId } from '@deepseek-ai/dsh-client-ui-layout/client'
 import type { FactoryComponentPropsOf } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { SidebarSectionInjected } from '@deepseek-ai/dsh-client-ui-sidebar/client'
 import type { SyncedConfig } from '@deepseek-ai/dsh-client-config/types'
+import type { Config as SidebarEnhanceHostConfig } from '../index.ts'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-session/client'
@@ -28,6 +29,7 @@ import { LeftSidebarController, type SlotEntryMetadata } from './controller.ts'
 import { HeaderLeadingControls } from './HeaderLeadingControls.tsx'
 import { de, en, es, fr, ja, pt, ru, zh } from './locales.ts'
 import { createPanelPins } from './panel-pins.ts'
+import { installSidebarResizeDriver } from './resize-driver.ts'
 import { SidebarEnhancedRoot } from './SidebarEnhancedRoot.tsx'
 import { createObservableStore } from './store.ts'
 
@@ -47,6 +49,13 @@ export {
   type SidebarSectionSource,
 } from './contract.ts'
 export { LeftSidebarController } from './controller.ts'
+export {
+  installSidebarResizeDriver,
+  SidebarResizeController,
+  type SidebarResizeDriverHandle,
+  type SidebarResizeMode,
+} from './resize-driver.ts'
+export { LAYOUT_RESIZE_GUIDE_ATTR, LAYOUT_RESIZING_ATTR } from './styles.ts'
 
 const SIDEBAR_SECTION_INJECT: SidebarSectionInjected = {
   hooks: { sectionScroller: (_standard, { useSectionScroller }) => useSectionScroller },
@@ -81,12 +90,25 @@ interface WorkspaceNavigation {
 
 export const inject = ['slots', 'layout', 'uiWorkspace', 'locale', 'shortcuts']
 
-export function apply(ctx: ClientContext, config?: SyncedConfig<SidebarEnhanceConfig>): void {
+export function apply(ctx: ClientContext, config?: SyncedConfig<SidebarEnhanceHostConfig>): void {
   const workspaceNavigation = ctx.get('uiWorkspace') as unknown as WorkspaceNavigation
   const dictionaries = { zh, en, ja, es, fr, de, ru, pt }
 
   ctx.effect(() => ctx.locale.register(ENHANCE_NS, dictionaries), 'sidebar-enhance: enhance locale')
   ctx.effect(() => ctx.locale.register(STOCK_NS, dictionaries), 'sidebar-enhance: stock sidebar locale')
+  ctx.effect(() => {
+    const resizeModeRef = config?.resizeMode
+    const driver = installSidebarResizeDriver({
+      mode: resizeModeRef?.get() ?? 'preview',
+    })
+    const unsubscribeMode = resizeModeRef?.subscribe(() => {
+      driver.setMode(resizeModeRef.get() ?? 'preview')
+    })
+    return () => {
+      unsubscribeMode?.()
+      driver.dispose()
+    }
+  }, 'sidebar-enhance: layout resize driver')
 
   const t = ctx.locale.bind(ENHANCE_NS)
   const panelPins = createPanelPins()

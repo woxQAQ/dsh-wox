@@ -14,6 +14,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-chat/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar-documentpreview/client'
 import type {} from '@deepseek-ai/dsh-client-ui-theme/client'
+import type { Config as MermaidHostConfig } from '../index.ts'
 import { DEFAULT_MERMAID_CONFIG, type MermaidConfig } from '../types.ts'
 import { de, en, es, fr, ja, MERMAID_LOCALE_NS, pt, ru, zh } from './locales.ts'
 import { MermaidDocumentBody } from './MermaidDocumentBody.tsx'
@@ -26,7 +27,7 @@ export const inject = ['slots', 'locale', 'theme']
 
 function createConfigStore(
   ctx: ClientContext,
-  config?: SyncedConfig<MermaidConfig>,
+  config?: SyncedConfig<MermaidHostConfig>,
 ): ConfigStore {
   const read = (): MermaidConfig => ({
     defaultView: config?.defaultView?.get() ?? DEFAULT_MERMAID_CONFIG.defaultView,
@@ -68,7 +69,7 @@ function createConfigStore(
   }
 }
 
-export function apply(ctx: ClientContext, config?: SyncedConfig<MermaidConfig>): void {
+export function apply(ctx: ClientContext, config?: SyncedConfig<MermaidHostConfig>): void {
   const dictionaries = { zh, en, ja, es, fr, de, ru, pt }
   ctx.effect(() => ctx.locale.register(MERMAID_LOCALE_NS, dictionaries), 'dsh-mermaid: locale')
 

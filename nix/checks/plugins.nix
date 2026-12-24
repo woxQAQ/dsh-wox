@@ -6,6 +6,7 @@
 let
   inherit (pkgs) lib;
   repoRoot = ../..;
+  lobeFileiconAssets = pkgs.callPackage ../packages/lobe-fileicon-assets.nix { };
 
   mkPluginCheck =
     {
@@ -13,6 +14,7 @@ let
       drvName ? "${plugin}-test",
       extraFiles ? [ ],
       extraBuildInputs ? [ ],
+      preBuild ? "",
       verifyComposition ? false,
       disabledStockId ? null,
       postTest ? "",
@@ -42,7 +44,6 @@ let
     pkgs.runCommand drvName {
       nativeBuildInputs = [
         pkgs.bun
-        pkgs.typescript
       ]
       ++ lib.optionals verifyComposition [
         dsh
@@ -55,8 +56,8 @@ let
       export DSH_NODE_MODULES="${dsh}/lib/node_modules/@deepseek-ai/dsh/node_modules"
       cp -r "${src}" ./workspace
       chmod -R u+w ./workspace
+      ${preBuild}
       cd ./workspace/plugins/${plugin}
-      bun scripts/build.ts --check
       bun scripts/build.ts
       bun scripts/test.ts
       ${lib.optionalString verifyComposition ''
@@ -107,6 +108,15 @@ in
 
   file-icons-test = mkPluginCheck {
     plugin = "dsh-file-icons";
+    preBuild = ''
+      mkdir -p ./workspace/node_modules/@lobehub
+      ln -s "${lobeFileiconAssets}" ./workspace/node_modules/@lobehub/assets-fileicon
+    '';
+    verifyComposition = true;
+  };
+
+  file-picker-test = mkPluginCheck {
+    plugin = "dsh-file-picker";
     verifyComposition = true;
   };
 
@@ -117,6 +127,7 @@ in
 
   plugin-manager-fast-test = mkPluginCheck {
     plugin = "dsh-plugin-manager-fast";
+    extraBuildInputs = [ pkgs.typescript ];
     verifyComposition = true;
     disabledStockId = "plugin-manager$";
   };

@@ -6,6 +6,12 @@
  * `--dsh-sidebar-*` CSS custom properties required by `sidebar.workspaces`.
  */
 
+/** Attribute toggled on `document.documentElement` while a column resize drag is active. */
+export const LAYOUT_RESIZING_ATTR = 'data-dsh-layout-resizing'
+
+/** Attribute toggled on the active `AppFrame` drag handle while preview-guide mode is dragging. */
+export const LAYOUT_RESIZE_GUIDE_ATTR = 'data-dsh-resize-guide'
+
 export const SIDEBAR_ENHANCE_CSS = /* css */ `
 .dse-root {
   --dsh-sidebar-inline-padding: 8px;
@@ -16,6 +22,7 @@ export const SIDEBAR_ENHANCE_CSS = /* css */ `
   --dsh-scrollbar-thumb-hover: var(--dsw-alias-scrollbar-hover-l2);
   display: flex;
   flex-direction: column;
+  width: 100%;
   height: 100%;
   box-sizing: border-box;
   background: var(--dsw-specific-sidebar-fill, var(--dsw-alias-bg-secondary));
@@ -23,6 +30,10 @@ export const SIDEBAR_ENHANCE_CSS = /* css */ `
   font-size: 14px;
   user-select: none;
   contain: layout style;
+}
+
+.dse-root.dse-collapsed {
+  width: 56px;
 }
 
 [data-platform='darwin'] .dse-root {
@@ -573,6 +584,42 @@ export const SIDEBAR_ENHANCE_CSS = /* css */ `
   font-size: 13px;
   font-weight: 500;
   box-shadow: 0 8px 20px rgba(0, 0, 0, 0.22);
+}
+
+/* ---------------- Direct-DOM Layout Resize Isolation ---------------- */
+html[${LAYOUT_RESIZING_ATTR}] {
+  cursor: col-resize !important;
+  user-select: none !important;
+}
+
+html[${LAYOUT_RESIZING_ATTR}] [data-dragging]:has(> [data-rightbar-col]) > :not([data-side]) {
+  pointer-events: none !important;
+}
+
+html[${LAYOUT_RESIZING_ATTR}] [data-sidebar-animating],
+html[${LAYOUT_RESIZING_ATTR}] [data-sidebar-right-panel],
+html[${LAYOUT_RESIZING_ATTR}] [data-sidebar-right-panel] [data-dockkit-host='dock'],
+html[${LAYOUT_RESIZING_ATTR}] [data-sidebar-right-panel] [data-dockkit-empty],
+html[${LAYOUT_RESIZING_ATTR}] [data-sidebar-right-panel] [data-dockkit-divider] {
+  transition: none !important;
+}
+
+[${LAYOUT_RESIZE_GUIDE_ATTR}] {
+  will-change: transform;
+  contain: layout style;
+  z-index: 19 !important;
+}
+
+[${LAYOUT_RESIZE_GUIDE_ATTR}]::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 3px;
+  width: 2px;
+  pointer-events: none;
+  background: var(--dsw-alias-state-business-primary, #3b82f6);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--dsw-alias-state-business-primary, #3b82f6) 18%, transparent);
 }
 
 @media (prefers-reduced-motion: reduce) {

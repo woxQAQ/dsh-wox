@@ -9,6 +9,7 @@
 
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
 import type { SyncedConfig } from '@deepseek-ai/dsh-client-config/types'
+import type { Config as FontsHostConfig } from '../index.ts'
 import type {} from '@deepseek-ai/dsh-client-connection/client'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
@@ -44,7 +45,7 @@ export { FONTS_LOCALE_NS, zh, en } from './locales.ts'
 
 export const inject = ['slots', 'locale', 'remote', 'configForms', 'theme']
 
-export function apply(ctx: ClientContext, config?: SyncedConfig<FontsSettings>): void {
+export function apply(ctx: ClientContext, config?: SyncedConfig<FontsHostConfig>): void {
   installFontStyles(ctx)
 
   const dictionaries = { zh, en, ja, es, fr, de, ru, pt }

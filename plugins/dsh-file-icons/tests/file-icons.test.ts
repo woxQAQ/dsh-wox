@@ -1,21 +1,31 @@
 /**
- * End-to-end plugin contract & behavioral tests for `dsh-file-icons`:
- * 1. Manifest, locale metadata, icon SVG, and Host volatile Config contract
- * 2. Compiled `lib/client.js` execution inside a DSH `window.__ModuleLoader__` harness
- *    with a realistic mutable `@deepseek-ai/dsh-client-ui-primitives/client` module table:
- *    - Nix & Justfile matching across `FileTree` (`kind={classifyFileType(name)}`),
- *      `PresentedFileCard` / `FileCard` (`path={file.path}`), and `classifyLinkPath`
- *    - Prototype-safety & passthrough for built-in DSH file types
- *    - Live volatile config toggles (`enableNix`, `enableJustfile`, `matchFlakeLock`)
- *    - Third-party extensibility through `ctx.fileIcons.register(...)`
- *    - Clean HMR / disable teardown restoring original `ui-primitives` exports
+ * End-to-end plugin contract & behavioral tests for `dsh-file-icons` (`@lobehub/assets-fileicon`):
+ * 1. Package manifest (`./assets/*` export), patch, locales, safe SVG icon, Host volatile config,
+ *    and packaged `lib/assets/<rev>/*.svg` integrity (zero missing assets across all mappings).
+ * 2. Compiled `lib/client.js` execution inside a DSH `window.__ModuleLoader__` harness with a
+ *    mutable `@deepseek-ai/dsh-client-ui-primitives/client` module table:
+ *    - Full replacement of all 11 traditional + 48 stock DSH code kinds (never falls back to stock)
+ *    - Rich `@lobehub/assets-fileicon` coverage (Nix, Justfile, TypeScript/TSX/d.ts/test, Bun,
+ *      Rust, Go, Python, Markdown/README/LICENSE, Office/PDF/Media/Archives, prototype-safety)
+ *    - Theme-aware `*_light.svg` switching via `ctx.theme` (`theme/change`) and volatile `themeAware`
+ *    - Semantic workspace `FileTree` folder icons (closed/open, live toggle, clean DOM teardown)
+ *    - Third-party extensibility (`iconName`, `src`, and inline `artwork` rules via `ctx.fileIcons`)
+ *    - Clean HMR / disable teardown restoring exact original `ui-primitives` exports
  */
 
 import { describe, expect, it } from 'bun:test'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import type { FileIconsService, MutablePrimitivesExports } from '../src/client/index.ts'
+import type {
+  ColorScheme,
+  FileIconsService,
+  MutablePrimitivesExports,
+} from '../src/client/index.ts'
+import {
+  collectReferencedLobeIcons,
+  STOCK_KIND_TO_LOBE_ICON,
+} from '../src/client/lobe-map.ts'
 import type { FileIconsConfig } from '../src/types.ts'
 
 const pluginRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -65,16 +75,20 @@ interface BuiltHarness {
   readonly originalClassifyFileType: MutablePrimitivesExports['classifyFileType']
   readonly originalFileTypeIcon: MutablePrimitivesExports['FileTypeIcon']
   readonly originalClassifyLinkPath: NonNullable<MutablePrimitivesExports['classifyLinkPath']>
+  readonly stockIconCalls: number
   readonly providedServices: Map<string, unknown>
   readonly config: {
-    readonly enableNix: ReactiveField<boolean>
-    readonly enableJustfile: ReactiveField<boolean>
-    readonly matchFlakeLock: ReactiveField<boolean>
+    readonly folderIcons: ReactiveField<boolean>
+    readonly themeAware: ReactiveField<boolean>
   }
+  readonly setTheme: (scheme: ColorScheme) => void
   readonly disposeAll: () => void
 }
 
-function bootBuiltClientPlugin(initialConfig?: Partial<FileIconsConfig>): BuiltHarness {
+function bootBuiltClientPlugin(options?: {
+  readonly config?: Partial<FileIconsConfig>
+  readonly colorScheme?: ColorScheme
+}): BuiltHarness {
   const clientPath = join(pluginRoot, 'lib', 'client.js')
   expect(existsSync(clientPath)).toBe(true)
   const source = readFileSync(clientPath, 'utf8')
@@ -99,33 +113,14 @@ function bootBuiltClientPlugin(initialConfig?: Partial<FileIconsConfig>): BuiltH
   })
   expect(captured).toBeDefined()
 
-  const originalClassifyFileType: MutablePrimitivesExports['classifyFileType'] = (path) => {
-    const base = path.slice(Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\')) + 1).toLowerCase()
-    if (base === 'package.json') return 'node'
-    if (base === 'makefile') return 'makefile'
-    if (base.endsWith('.rs')) return 'rust'
-    if (base.endsWith('.json')) return 'json'
-    if (base.endsWith('.md')) return 'markdown'
-    return 'other'
+  let stockIconCalls = 0
+  const originalClassifyFileType: MutablePrimitivesExports['classifyFileType'] = () => 'stock-original'
+  const originalFileTypeIcon: MutablePrimitivesExports['FileTypeIcon'] = () => {
+    stockIconCalls += 1
+    return ({ type: 'stock-file-type-icon', props: {} }) as unknown as ReturnType<MutablePrimitivesExports['FileTypeIcon']>
   }
+  const originalClassifyLinkPath: NonNullable<MutablePrimitivesExports['classifyLinkPath']> = () => 'other'
 
-  const originalFileTypeIcon: MutablePrimitivesExports['FileTypeIcon'] = (props) =>
-    ({
-      type: 'stock-file-type-icon',
-      props: {
-        resolved: 'path' in props ? originalClassifyFileType(props.path, props.context) : props.kind,
-        size: props.size ?? 28,
-        className: props.className,
-      },
-    }) as unknown as ReturnType<MutablePrimitivesExports['FileTypeIcon']>
-
-  const originalClassifyLinkPath: NonNullable<MutablePrimitivesExports['classifyLinkPath']> = (path) => {
-    const lower = path.toLowerCase()
-    if (lower.endsWith('.rs') || lower.endsWith('.ts') || lower.endsWith('.json')) return 'code'
-    return 'other'
-  }
-
-  // Mutable CJS exports object matching `@deepseek-ai/dsh-client-ui-primitives/client`.
   const primitives: MutablePrimitivesExports = {
     FileTypeIcon: originalFileTypeIcon,
     classifyFileType: originalClassifyFileType,
@@ -156,6 +151,12 @@ function bootBuiltClientPlugin(initialConfig?: Partial<FileIconsConfig>): BuiltH
 
   const providedServices = new Map<string, unknown>()
   const cleanups: Array<() => void> = []
+  let activeScheme: ColorScheme = options?.colorScheme ?? 'dark'
+  const themeListeners = new Set<(snapshot: { active: { colorScheme: ColorScheme } }) => void>()
+
+  const fakeTheme = {
+    getTheme: () => ({ active: { colorScheme: activeScheme } }),
+  }
 
   const fakeCtx = {
     effect(fn: () => void | (() => void)) {
@@ -173,12 +174,26 @@ function bootBuiltClientPlugin(initialConfig?: Partial<FileIconsConfig>): BuiltH
         }
       },
     },
+    inject(deps: readonly string[], callback: (sub: unknown) => void) {
+      if (deps.includes('theme')) {
+        callback({
+          get: (key: string) => (key === 'theme' ? fakeTheme : undefined),
+          effect: fakeCtx.effect,
+          on: (event: string, listener: (snapshot: { active: { colorScheme: ColorScheme } }) => void) => {
+            if (event === 'theme/change') {
+              themeListeners.add(listener)
+              return () => { themeListeners.delete(listener) }
+            }
+            return () => {}
+          },
+        })
+      }
+    },
   }
 
   const config = {
-    enableNix: createReactiveField(initialConfig?.enableNix ?? true),
-    enableJustfile: createReactiveField(initialConfig?.enableJustfile ?? true),
-    matchFlakeLock: createReactiveField(initialConfig?.matchFlakeLock ?? true),
+    folderIcons: createReactiveField(options?.config?.folderIcons ?? true),
+    themeAware: createReactiveField(options?.config?.themeAware ?? true),
   }
 
   clientExports.apply(fakeCtx, config)
@@ -190,8 +205,17 @@ function bootBuiltClientPlugin(initialConfig?: Partial<FileIconsConfig>): BuiltH
     originalClassifyFileType,
     originalFileTypeIcon,
     originalClassifyLinkPath,
+    get stockIconCalls() {
+      return stockIconCalls
+    },
     providedServices,
     config,
+    setTheme(scheme: ColorScheme) {
+      activeScheme = scheme
+      for (const listener of [...themeListeners]) {
+        listener({ active: { colorScheme: scheme } })
+      }
+    },
     disposeAll() {
       for (let i = cleanups.length - 1; i >= 0; i--) {
         cleanups[i]!()
@@ -200,12 +224,13 @@ function bootBuiltClientPlugin(initialConfig?: Partial<FileIconsConfig>): BuiltH
   }
 }
 
-describe('dsh-file-icons bundle & manifest contract', () => {
-  it('declares valid package metadata, patch, locales, safe SVG artwork, and Host volatile config', async () => {
+describe('dsh-file-icons bundle, manifest & @lobehub/assets-fileicon package integrity', () => {
+  it('publishes valid exports, Host volatile config, and every referenced SVG under lib/assets/<rev>/', async () => {
     const pkg = JSON.parse(readFileSync(join(pluginRoot, 'package.json'), 'utf8'))
     expect(pkg.name).toBe('dsh-file-icons')
     expect(pkg.exports['.']).toBe('./lib/index.js')
     expect(pkg.exports['./client']).toBe('./lib/client.js')
+    expect(pkg.exports['./assets/*']).toBe('./lib/assets/*')
     expect(pkg.exports['./icon']).toBe('./icon.svg')
     expect(pkg.dsh.bundle.patch).toBe('./cordis.patch.yml')
     expect(pkg.dsh.client.platform).toBe('web')
@@ -226,6 +251,21 @@ describe('dsh-file-icons bundle & manifest contract', () => {
     expect(iconSvg).toContain('viewBox="0 0 36 36"')
     expect(iconSvg).not.toMatch(/<script|onload|onerror|<style/i)
 
+    // Verify packaged `@lobehub/assets-fileicon` SVG directory & every referenced icon exists.
+    const assetsParent = join(pluginRoot, 'lib', 'assets')
+    expect(existsSync(assetsParent)).toBe(true)
+    const revDirs = readdirSync(assetsParent)
+    expect(revDirs.length).toBe(1)
+    const assetsDir = join(assetsParent, revDirs[0]!)
+    const svgFiles = readdirSync(assetsDir).filter(name => name.endsWith('.svg'))
+    expect(svgFiles.length).toBeGreaterThanOrEqual(900)
+
+    const svgStems = new Set(svgFiles.map(name => name.slice(0, -4)))
+    for (const referenced of collectReferencedLobeIcons()) {
+      expect(svgStems.has(referenced)).toBe(true)
+    }
+
+    // Verify Host volatile config contract.
     const hostPath = join(pluginRoot, 'lib', 'index.js')
     expect(existsSync(hostPath)).toBe(true)
     const hostMod = await import(hostPath)
@@ -233,121 +273,158 @@ describe('dsh-file-icons bundle & manifest contract', () => {
     expect(typeof hostMod.apply).toBe('function')
 
     const defaults = hostMod.Config({})
-    expect(defaults.enableNix.get()).toBe(true)
-    expect(defaults.enableJustfile.get()).toBe(true)
-    expect(defaults.matchFlakeLock.get()).toBe(true)
+    expect(defaults.folderIcons.get()).toBe(true)
+    expect(defaults.themeAware.get()).toBe(true)
 
-    const custom = hostMod.Config({ enableNix: false, matchFlakeLock: false })
-    expect(custom.enableNix.get()).toBe(false)
-    expect(custom.enableJustfile.get()).toBe(true)
-    expect(custom.matchFlakeLock.get()).toBe(false)
+    const custom = hostMod.Config({ folderIcons: false, themeAware: false })
+    expect(custom.folderIcons.get()).toBe(false)
+    expect(custom.themeAware.get()).toBe(false)
   })
 })
 
 describe('dsh-file-icons runtime behavior on built lib/client.js', () => {
-  it('renders Nix and Justfile icons across FileTree, path-based FileTypeIcon, and link classification while preserving stock icons', () => {
-    const h = bootBuiltClientPlugin()
+  it('replaces every stock DSH FileType and modern developer file with @lobehub/assets-fileicon SVGs without calling stock renderer', () => {
+    const h = bootBuiltClientPlugin({ colorScheme: 'dark' })
     expect(h.moduleId).toBe('dsh-file-icons')
     expect(new Set(h.requestedExternals)).toEqual(
       new Set(['react', 'react/jsx-runtime', '@deepseek-ai/dsh-client-ui-primitives/client']),
     )
 
-    // Nix paths (case-insensitive, nested POSIX & Windows paths, plus flake.lock).
-    for (const path of ['flake.nix', 'default.nix', 'nix/packages/dsh-shell.nix', 'FLAKE.NIX', 'C:\\repo\\shell.nix', 'flake.lock']) {
-      expect(h.primitives.classifyFileType(path)).toBe('nix')
-      expect(h.primitives.classifyLinkPath!(path)).toBe('code')
-
-      // FileTree pattern: <FileTypeIcon kind={classifyFileType(entry.name)} size={16} />
-      const treeIcon = renderElement(
-        h.primitives.FileTypeIcon({ kind: h.primitives.classifyFileType(path) as never, size: 16, className: 'tree-icon' }),
+    // 1. Every stock DSH explicit `kind` (11 traditional + 48 code) renders as a LobeHub `<img>`.
+    for (const [stockKind, expectedIcon] of STOCK_KIND_TO_LOBE_ICON.entries()) {
+      const el = renderElement(
+        h.primitives.FileTypeIcon({ kind: stockKind as never, size: 20, className: 'tile' }),
       )
-      expect(treeIcon.type).toBe('svg')
-      expect(treeIcon.props.width).toBe(16)
-      expect(treeIcon.props.height).toBe(16)
-      expect(treeIcon.props.viewBox).toBe('0 0 20 20')
-      expect(treeIcon.props.className).toBe('tree-icon')
-      const html = (treeIcon.props.dangerouslySetInnerHTML as { __html: string }).__html
-      expect(html).toContain('#5277C3')
-      expect(html).toContain('#7EBAE4')
-      expect(html).not.toMatch(/<script|onload|onerror/i)
-
-      // PresentedFileCard / FileCard pattern: <FileTypeIcon path={file.path} /> (defaults to size 28)
-      const cardIcon = renderElement(h.primitives.FileTypeIcon({ path }))
-      expect(cardIcon.type).toBe('svg')
-      expect(cardIcon.props.width).toBe(28)
-      expect((cardIcon.props.dangerouslySetInnerHTML as { __html: string }).__html).toContain('#5277C3')
+      expect(el.type).toBe('img')
+      expect(el.props.width).toBe(20)
+      expect(el.props.height).toBe(20)
+      expect(el.props.className).toBe('tile')
+      expect(el.props['data-lobe-file-icon']).toBe(expectedIcon)
+      expect(String(el.props.src)).toMatch(new RegExp(`^plugins/dsh-file-icons/assets/lobe-[^/]+/${expectedIcon}\\.svg$`))
     }
 
-    // Justfile paths (exact, dotfile, .just extension, and *.justfile suffix).
-    for (const path of ['justfile', 'Justfile', 'JUSTFILE', '.justfile', 'scripts/ci.just', 'dev.justfile', 'repo/ops/Justfile']) {
-      expect(h.primitives.classifyFileType(path)).toBe('just')
-      expect(h.primitives.classifyLinkPath!(path)).toBe('code')
+    // 2. Path-based & FileTree (`kind={classifyFileType(name)}`) rendering across diverse real-world paths.
+    const cases: ReadonlyArray<readonly [string, string, string]> = [
+      ['flake.nix', 'nix', 'code'],
+      ['flake.lock', 'nix', 'code'],
+      ['Justfile', 'robot', 'code'],
+      ['scripts/ci.just', 'robot', 'code'],
+      ['src/App.tsx', 'react_ts', 'code'],
+      ['src/types.d.ts', 'typescript-def', 'code'],
+      ['tests/app.test.ts', 'test-ts', 'code'],
+      ['package.json', 'nodejs', 'code'],
+      ['bunfig.toml', 'bun', 'code'],
+      ['pnpm-lock.yaml', 'pnpm', 'code'],
+      ['tsconfig.json', 'tsconfig', 'code'],
+      ['Cargo.toml', 'rust', 'code'],
+      ['src/main.rs', 'rust', 'code'],
+      ['go.mod', 'go-mod', 'code'],
+      ['README.md', 'readme', 'other'],
+      ['LICENSE', 'certificate', 'other'],
+      ['docs/guide.mdx', 'mdx', 'other'],
+      ['paper.typ', 'typst', 'document'],
+      ['report.pdf', 'pdf', 'document'],
+      ['budget.xlsx', 'table', 'document'],
+      ['slides.pptx', 'powerpoint', 'document'],
+      ['spec.docx', 'word', 'document'],
+      ['logo.svg', 'svg', 'image'],
+      ['photo.png', 'image', 'image'],
+      ['demo.mp4', 'video', 'other'],
+      ['archive.tar.gz', 'zip', 'other'],
+      ['.env.local', 'tune', 'code'],
+      ['C:\\repo\\Dockerfile.prod', 'docker', 'code'],
+      ['constructor', 'file', 'other'],
+      ['__proto__', 'file', 'other'],
+      ['unknown-file', 'file', 'other'],
+    ]
 
-      const treeIcon = renderElement(
-        h.primitives.FileTypeIcon({ kind: h.primitives.classifyFileType(path) as never, size: 16 }),
+    for (const [path, expectedIcon, expectedLink] of cases) {
+      const classified = h.primitives.classifyFileType(path)
+      expect(classified).toBe(expectedIcon)
+      expect(h.primitives.classifyLinkPath!(path)).toBe(expectedLink)
+
+      // FileTree pattern: <FileTypeIcon kind={classifyFileType(name)} size={16} />
+      const treeEl = renderElement(
+        h.primitives.FileTypeIcon({ kind: classified as never, size: 16 }),
       )
-      expect(treeIcon.type).toBe('svg')
-      expect(treeIcon.props.width).toBe(16)
-      const html = (treeIcon.props.dangerouslySetInnerHTML as { __html: string }).__html
-      expect(html).toContain('#D95F1E')
-      expect(html).not.toMatch(/<script|onload|onerror/i)
+      expect(treeEl.type).toBe('img')
+      expect(treeEl.props['data-lobe-file-icon']).toBe(expectedIcon)
+      expect(treeEl.props.width).toBe(16)
+
+      // Card pattern: <FileTypeIcon path={path} /> (defaults to size 28)
+      const cardEl = renderElement(h.primitives.FileTypeIcon({ path }))
+      expect(cardEl.type).toBe('img')
+      expect(cardEl.props['data-lobe-file-icon']).toBe(expectedIcon)
+      expect(cardEl.props.width).toBe(28)
     }
 
-    // Stock DSH file types & Object.prototype-named files pass straight through untouched.
-    expect(h.primitives.classifyFileType('package.json')).toBe('node')
-    expect(h.primitives.classifyFileType('Makefile')).toBe('makefile')
-    expect(h.primitives.classifyFileType('src/main.rs')).toBe('rust')
-    expect(h.primitives.classifyFileType('README.md')).toBe('markdown')
-    expect(h.primitives.classifyFileType('constructor')).toBe('other')
-    expect(h.primitives.classifyFileType('__proto__')).toBe('other')
-
-    const stockIcon = renderElement(h.primitives.FileTypeIcon({ path: 'src/main.rs', size: 20 }))
-    expect(stockIcon.type).toBe('stock-file-type-icon')
-    expect(stockIcon.props.resolved).toBe('rust')
-    expect(stockIcon.props.size).toBe(20)
+    // Stock FileTypeIcon renderer is never invoked once the bridge is active.
+    expect(h.stockIconCalls).toBe(0)
 
     h.disposeAll()
   })
 
-  it('reacts live to volatile Host config toggles and restores original ui-primitives exports on teardown', () => {
-    const h = bootBuiltClientPlugin()
-
-    expect(h.primitives.classifyFileType('flake.lock')).toBe('nix')
-    expect(h.primitives.classifyFileType('flake.nix')).toBe('nix')
-    expect(h.primitives.classifyFileType('justfile')).toBe('just')
-
-    // Disable flake.lock override while keeping *.nix enabled.
-    h.config.matchFlakeLock.set(false)
-    expect(h.primitives.classifyFileType('flake.lock')).toBe('other')
-    expect(h.primitives.classifyFileType('flake.nix')).toBe('nix')
-
-    // Disable Justfile live -> falls back to stock classifier.
-    h.config.enableJustfile.set(false)
-    expect(h.primitives.classifyFileType('justfile')).toBe('other')
-    expect(h.primitives.classifyFileType('ci.just')).toBe('other')
-
-    // Re-enable Justfile live -> immediately active again.
-    h.config.enableJustfile.set(true)
-    expect(h.primitives.classifyFileType('justfile')).toBe('just')
-
-    // Third-party plugin extensibility through `ctx.fileIcons`.
+  it('switches *_light.svg variants reactively on theme changes, resolves semantic folders, supports extensions, and tears down cleanly', () => {
+    const h = bootBuiltClientPlugin({ colorScheme: 'dark' })
     const fileIcons = h.providedServices.get('fileIcons') as FileIconsService
     expect(fileIcons).toBeDefined()
-    const disposeTypst = fileIcons.register({
-      id: 'typst',
-      extensions: ['typ'],
+
+    // Dark mode uses base SVG for icons with light variants (e.g. bun, pnpm, next, vercel).
+    const darkBun = renderElement(h.primitives.FileTypeIcon({ path: 'bunfig.toml', size: 16 }))
+    expect(String(darkBun.props.src)).toMatch(/\/bun\.svg$/)
+
+    // Switch DSH theme to light -> automatically picks `bun_light.svg` and `folder-intellij_light.svg`.
+    h.setTheme('light')
+    const lightBun = renderElement(h.primitives.FileTypeIcon({ path: 'bunfig.toml', size: 16 }))
+    expect(String(lightBun.props.src)).toMatch(/\/bun_light\.svg$/)
+    expect(fileIcons.resolveFolderUrl('.idea', false)).toMatch(/\/folder-intellij_light\.svg$/)
+    expect(fileIcons.resolveFolderUrl('.idea', true)).toMatch(/\/folder-intellij-open_light\.svg$/)
+
+    // Disable `themeAware` live -> reverts to base SVG even in light theme.
+    h.config.themeAware.set(false)
+    const nonAwareBun = renderElement(h.primitives.FileTypeIcon({ path: 'bunfig.toml', size: 16 }))
+    expect(String(nonAwareBun.props.src)).toMatch(/\/bun\.svg$/)
+
+    // Re-enable `themeAware` and check semantic folder URLs (closed & open).
+    h.config.themeAware.set(true)
+    expect(fileIcons.resolveFolderUrl('plugins/dsh-file-icons/src', false)).toMatch(/\/folder-src\.svg$/)
+    expect(fileIcons.resolveFolderUrl('plugins/dsh-file-icons/src', true)).toMatch(/\/folder-src-open\.svg$/)
+    expect(fileIcons.resolveFolderUrl('tests', false)).toMatch(/\/folder-test\.svg$/)
+    expect(fileIcons.resolveFolderUrl('docs', true)).toMatch(/\/folder-docs-open\.svg$/)
+    expect(fileIcons.resolveFolderUrl('nix', false)).toMatch(/\/folder-config\.svg$/)
+    expect(fileIcons.resolveFolderUrl('random-dir', false)).toMatch(/\/folder\.svg$/)
+    expect(fileIcons.resolveFolderUrl('random-dir', true)).toMatch(/\/folder-open\.svg$/)
+
+    // Explicit semantic folder kinds through `FileTypeIcon`.
+    const folderEl = renderElement(h.primitives.FileTypeIcon({ kind: 'folder-open:scripts' as never, size: 16 }))
+    expect(folderEl.type).toBe('img')
+    expect(String(folderEl.props.src)).toMatch(/\/folder-scripts-open\.svg$/)
+
+    // Third-party plugin extensibility: `iconName` rule, `src` rule, and inline `artwork` rule.
+    const disposeCustomAsset = fileIcons.register({
+      id: 'acme-config',
+      fileNames: ['acme.config'],
+      iconName: 'settings',
+    })
+    expect(h.primitives.classifyFileType('acme.config')).toBe('acme-config')
+    const customAssetEl = renderElement(h.primitives.FileTypeIcon({ path: 'acme.config', size: 16 }))
+    expect(customAssetEl.type).toBe('img')
+    expect(String(customAssetEl.props.src)).toMatch(/\/settings\.svg$/)
+    disposeCustomAsset()
+
+    const disposeArtwork = fileIcons.register({
+      id: 'custom-vec',
+      extensions: ['cvec'],
       artwork: '<defs><linearGradient id="__DSH_FILE_ICON_INSTANCE__g"/></defs><rect x="1" y="1" width="18" height="18" rx="4" fill="#239DAD"/>',
     })
-
-    expect(h.primitives.classifyFileType('paper.typ')).toBe('typst')
-    const typstSvg = renderElement(h.primitives.FileTypeIcon({ path: 'paper.typ', size: 16 }))
-    const typstHtml = (typstSvg.props.dangerouslySetInnerHTML as { __html: string }).__html
-    expect(typstHtml).toContain('#239DAD')
-    expect(typstHtml).not.toContain('__DSH_FILE_ICON_INSTANCE__')
-    expect(typstHtml).toMatch(/id="dsh-file-icon-r\d+g"/)
-
-    disposeTypst()
-    expect(h.primitives.classifyFileType('paper.typ')).toBe('other')
+    const artworkEl = renderElement(h.primitives.FileTypeIcon({ path: 'demo.cvec', size: 16 }))
+    expect(artworkEl.type).toBe('svg')
+    const html = (artworkEl.props.dangerouslySetInnerHTML as { __html: string }).__html
+    expect(html).toContain('#239DAD')
+    expect(html).not.toContain('__DSH_FILE_ICON_INSTANCE__')
+    expect(html).toMatch(/id="dsh-file-icon-r\d+g"/)
+    disposeArtwork()
+    expect(h.primitives.classifyFileType('demo.cvec')).toBe('file')
 
     // Full plugin teardown (disable / HMR reload) restores exact original exports and drops service.
     h.disposeAll()
@@ -355,5 +432,91 @@ describe('dsh-file-icons runtime behavior on built lib/client.js', () => {
     expect(h.primitives.classifyFileType).toBe(h.originalClassifyFileType)
     expect(h.primitives.FileTypeIcon).toBe(h.originalFileTypeIcon)
     expect(h.primitives.classifyLinkPath).toBe(h.originalClassifyLinkPath)
+  })
+
+  it('syncs workspace FileTree directory CSS variables and cleans up style/properties when folderIcons toggles or plugin disposes', async () => {
+    const { installFolderTreeIcons } = await import('../src/client/folder-tree.ts')
+    const { FileIconRegistry } = await import('../src/client/registry.ts')
+
+    const registry = new FileIconRegistry()
+    registry.setColorScheme('dark')
+
+    // Lightweight DOM double covering the exact selector & style contract used by `installFolderTreeIcons`.
+    const createStyleBag = () => {
+      const map = new Map<string, string>()
+      return {
+        getPropertyValue: (k: string) => map.get(k) ?? '',
+        setProperty: (k: string, v: string) => { map.set(k, v) },
+        removeProperty: (k: string) => { map.delete(k) },
+        snapshot: () => Object.fromEntries(map),
+      }
+    }
+
+    const mkDirRow = (path: string, expanded: boolean) => {
+      let isExpanded = expanded
+      const style = createStyleBag()
+      const button = {
+        getAttribute: (name: string) => (name === 'aria-expanded' ? String(isExpanded) : null),
+      }
+      return {
+        style,
+        setExpanded(next: boolean) { isExpanded = next },
+        getAttribute: (name: string) => (name === 'data-files-path' ? path : null),
+        querySelector: () => button,
+      }
+    }
+
+    const srcRow = mkDirRow('plugins/dsh-file-icons/src', false)
+    const ideaRow = mkDirRow('.idea', true)
+    const rows = [srcRow, ideaRow]
+    const headChildren: Array<{ attrs: Map<string, string>; textContent: string; remove: () => void }> = []
+
+    const fakeDoc = {
+      head: {
+        appendChild(el: { attrs: Map<string, string>; textContent: string; remove: () => void }) {
+          headChildren.push(el)
+        },
+      },
+      body: {},
+      createElement(_tag: string) {
+        const el = {
+          attrs: new Map<string, string>(),
+          textContent: '',
+          setAttribute(k: string, v: string) { el.attrs.set(k, v) },
+          remove() {
+            const idx = headChildren.indexOf(el)
+            if (idx >= 0) headChildren.splice(idx, 1)
+          },
+        }
+        return el
+      },
+      querySelectorAll: () => rows,
+    }
+
+    const dispose = installFolderTreeIcons(registry, fakeDoc as unknown as Document)
+    expect(headChildren.length).toBe(1)
+    expect(headChildren[0]!.textContent).toContain('li[data-files-entry="directory"]')
+    expect(srcRow.style.getPropertyValue('--dsh-lobe-folder-icon')).toContain('folder-src.svg')
+    expect(ideaRow.style.getPropertyValue('--dsh-lobe-folder-icon')).toContain('folder-intellij-open.svg')
+
+    // Switching to light theme updates `.idea` row to `folder-intellij-open_light.svg`.
+    registry.setColorScheme('light')
+    expect(ideaRow.style.getPropertyValue('--dsh-lobe-folder-icon')).toContain('folder-intellij-open_light.svg')
+
+    // Disabling `folderIcons` removes the injected stylesheet and clears inline CSS variables.
+    registry.setFolderIconsEnabled(false)
+    expect(headChildren.length).toBe(0)
+    expect(srcRow.style.getPropertyValue('--dsh-lobe-folder-icon')).toBe('')
+    expect(ideaRow.style.getPropertyValue('--dsh-lobe-folder-icon')).toBe('')
+
+    // Re-enabling restores them, and final dispose cleans everything up.
+    srcRow.setExpanded(true)
+    registry.setFolderIconsEnabled(true)
+    expect(headChildren.length).toBe(1)
+    expect(srcRow.style.getPropertyValue('--dsh-lobe-folder-icon')).toContain('folder-src-open.svg')
+
+    dispose()
+    expect(headChildren.length).toBe(0)
+    expect(srcRow.style.getPropertyValue('--dsh-lobe-folder-icon')).toBe('')
   })
 })

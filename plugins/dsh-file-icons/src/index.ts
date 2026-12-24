@@ -3,28 +3,27 @@
  * browser client half by `@deepseek-ai/dsh-client-modules`.
  */
 
+import type { Volatile } from '@deepseek-ai/cordis'
 import Schema from '@deepseek-ai/schemastery'
-import { DEFAULT_FILE_ICONS_CONFIG } from './types.ts'
+import { DEFAULT_FILE_ICONS_CONFIG, type FileIconsConfig } from './types.ts'
 
 export { DEFAULT_FILE_ICONS_CONFIG, type FileIconsConfig } from './types.ts'
 
 export const name = 'file-icons'
 
+export type Config = { readonly [K in keyof FileIconsConfig]: Volatile<FileIconsConfig[K]> }
+
 export const Config = Schema.object({
-  enableNix: Schema.boolean()
-    .default(DEFAULT_FILE_ICONS_CONFIG.enableNix)
+  folderIcons: Schema.boolean()
+    .default(DEFAULT_FILE_ICONS_CONFIG.folderIcons)
     .volatile()
-    .description('Render Nix snowflake icons for *.nix files (and flake.lock when enabled).'),
-  enableJustfile: Schema.boolean()
-    .default(DEFAULT_FILE_ICONS_CONFIG.enableJustfile)
+    .description('Replace workspace file-tree directory icons with semantic @lobehub/assets-fileicon folder icons.'),
+  themeAware: Schema.boolean()
+    .default(DEFAULT_FILE_ICONS_CONFIG.themeAware)
     .volatile()
-    .description('Render Justfile icons for justfile, .justfile, *.just, and *.justfile files.'),
-  matchFlakeLock: Schema.boolean()
-    .default(DEFAULT_FILE_ICONS_CONFIG.matchFlakeLock)
-    .volatile()
-    .description('Use the Nix icon for flake.lock files instead of the default fallback icon.'),
+    .description('Automatically switch icons with dedicated *_light.svg variants when DSH uses a light theme.'),
 })
 
 export function apply(): void {
-  // All icon registration and UI primitives bridging live in `./client`.
+  // All icon resolution, asset serving, and UI primitives bridging live in `./client`.
 }
