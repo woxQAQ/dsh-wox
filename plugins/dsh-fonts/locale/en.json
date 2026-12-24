@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "System Font Settings",
+    "description": "Adds a searchable system font picker in General Settings, restricts code and terminal pickers to monospace fonts, and supports configuring an independent UI chrome font."
+  }
+}

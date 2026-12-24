@@ -10,6 +10,7 @@ import {
   unlinkSync,
   writeFileSync,
 } from 'node:fs'
+import { lstat, rmdir, unlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join } from 'node:path'
 
@@ -263,6 +264,30 @@ export function deserializeRunnerError(serialized: SerializedRunnerError): Error
 export function cleanupLinuxLaunchFiles(files: LinuxLaunchFiles): void {
   try {
     removeLinuxLaunchFiles(files)
+  } catch (_residueRetained) {
+    // Crash residue remains private and no later spawn reuses this directory.
+  }
+}
+
+/**
+ * Best-effort async removal of only the private paths created for this Linux spawn,
+ * keeping normal exit cleanup off the Host event loop.
+ * @param files - exact private paths owned by this launch.
+ */
+export async function cleanupLinuxLaunchFilesAsync(files: LinuxLaunchFiles): Promise<void> {
+  try {
+    if ((await lstat(files.directory)).isSymbolicLink()) {
+      await unlink(files.directory)
+      return
+    }
+    for (const path of [files.requestPath, files.startupErrorPath]) {
+      try {
+        await unlink(path)
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+      }
+    }
+    await rmdir(files.directory)
   } catch (_residueRetained) {
     // Crash residue remains private and no later spawn reuses this directory.
   }

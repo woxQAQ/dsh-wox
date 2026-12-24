@@ -101,6 +101,7 @@ export class LeftSidebarController implements ILeftSidebarService {
   private collapsed = false
   private drawer = false
   private collapsedByMainPanel = false
+  private selectingMainPanel = false
   private autoCollapseOnMainPanel: boolean
   private readonly sectionsStore = createObservableStore<readonly ResolvedSidebarSection[]>([])
   private readonly stateStore: ReturnType<typeof createObservableStore<LeftSidebarState>>
@@ -182,6 +183,9 @@ export class LeftSidebarController implements ILeftSidebarService {
 
   /** React to external `ctx.layout.panelInfo` changes (e.g. More menu, session open, New Session). */
   syncMainPanel(panelId: MainPanelId | null): void {
+    // Ignore synchronous re-entrant notifications caused by our own `selectMainPanel()` call;
+    // the initiating method owns the follow-up collapse/expand transition.
+    if (this.selectingMainPanel) return
     const sections = this.sectionsStore.getSnapshot()
     if (panelId !== null) {
       const target = sections.find((s) => s.id === panelId || s.mainPanelId === panelId)
@@ -191,7 +195,7 @@ export class LeftSidebarController implements ILeftSidebarService {
           this.lastPanelId = target.id
         } else if (this.autoCollapseOnMainPanel && !this.collapsed && !this.drawer) {
           this.collapsedByMainPanel = true
-          this.bridge.toggleLayoutSidebar()
+          this.requestToggleSidebar()
         }
         this.publishState(sections)
       }
@@ -205,7 +209,7 @@ export class LeftSidebarController implements ILeftSidebarService {
       this.lastPanelId = this.activeId
       if (this.collapsedByMainPanel && this.collapsed && !this.drawer) {
         this.collapsedByMainPanel = false
-        this.bridge.toggleLayoutSidebar()
+        this.requestToggleSidebar()
       }
       this.publishState(sections)
     }
@@ -233,7 +237,7 @@ export class LeftSidebarController implements ILeftSidebarService {
       if (this.activeId === section.id && mainAlreadyMatches) {
         // Clicking the already-active L2 section toggles L2 collapse/expand.
         this.collapsedByMainPanel = false
-        this.bridge.toggleLayoutSidebar()
+        this.requestToggleSidebar()
         this.publishState(sections)
         return
       }
@@ -245,7 +249,7 @@ export class LeftSidebarController implements ILeftSidebarService {
       }
       if (this.collapsed) {
         this.collapsedByMainPanel = false
-        this.bridge.toggleLayoutSidebar()
+        this.requestToggleSidebar()
       }
       this.publishState(sections)
       return
@@ -258,7 +262,7 @@ export class LeftSidebarController implements ILeftSidebarService {
     }
     if (this.autoCollapseOnMainPanel && !this.collapsed && !this.drawer) {
       this.collapsedByMainPanel = true
-      this.bridge.toggleLayoutSidebar()
+      this.requestToggleSidebar()
     }
     this.publishState(sections)
   }
@@ -284,11 +288,11 @@ export class LeftSidebarController implements ILeftSidebarService {
     if (section.hasPanel) {
       if (shouldExpand && this.collapsed) {
         this.collapsedByMainPanel = false
-        this.bridge.toggleLayoutSidebar()
+        this.requestToggleSidebar()
       }
     } else if (this.autoCollapseOnMainPanel && !this.collapsed && !this.drawer) {
       this.collapsedByMainPanel = true
-      this.bridge.toggleLayoutSidebar()
+      this.requestToggleSidebar()
     }
 
     this.publishState(sections)
@@ -301,20 +305,30 @@ export class LeftSidebarController implements ILeftSidebarService {
   expand(): void {
     if (!this.collapsed) return
     this.collapsedByMainPanel = false
-    this.bridge.toggleLayoutSidebar()
+    this.requestToggleSidebar()
   }
 
   collapse(): void {
     if (this.collapsed) return
     this.collapsedByMainPanel = false
+    this.requestToggleSidebar()
+  }
+
+  private requestToggleSidebar(): void {
+    // Flip optimistically before React commits `syncLayoutGeometry()` so synchronous
+    // follow-up checks in the same tick never read a stale `collapsed` flag and double-toggle.
+    this.collapsed = !this.collapsed
     this.bridge.toggleLayoutSidebar()
   }
 
   private safeSelectMainPanel(panelId: MainPanelId | null): void {
+    this.selectingMainPanel = true
     try {
       this.bridge.selectMainPanel(panelId)
     } catch {
       // Main panel may have unregistered concurrently; preserve sidebar stability.
+    } finally {
+      this.selectingMainPanel = false
     }
   }
 

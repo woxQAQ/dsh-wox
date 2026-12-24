@@ -58,6 +58,9 @@
           dsh-file-icons = pkgs.callPackage ./nix/packages/dsh-file-icons.nix {
             inherit dsh;
           };
+          dsh-fonts = pkgs.callPackage ./nix/packages/dsh-fonts.nix {
+            inherit dsh;
+          };
           dsh-plugin-manager-fast = pkgs.callPackage ./nix/packages/dsh-plugin-manager-fast.nix {
             inherit dsh;
           };
@@ -65,6 +68,9 @@
             inherit dsh;
           };
           dsh-diff-fast = pkgs.callPackage ./nix/packages/dsh-diff-fast.nix {
+            inherit dsh;
+          };
+          dsh-session-switch-fast = pkgs.callPackage ./nix/packages/dsh-session-switch-fast.nix {
             inherit dsh;
           };
           dsh-shell-viewer = pkgs.callPackage ./nix/packages/dsh-shell-viewer.nix { };
@@ -85,9 +91,11 @@
             dsh-sidebar-enhance
             dsh-mermaid
             dsh-file-icons
+            dsh-fonts
             dsh-plugin-manager-fast
             dsh-subprocess-fast
             dsh-diff-fast
+            dsh-session-switch-fast
             ;
           default = dsh-shell;
         }

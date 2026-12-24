@@ -110,6 +110,11 @@ in
     verifyComposition = true;
   };
 
+  fonts-test = mkPluginCheck {
+    plugin = "dsh-fonts";
+    verifyComposition = true;
+  };
+
   plugin-manager-fast-test = mkPluginCheck {
     plugin = "dsh-plugin-manager-fast";
     verifyComposition = true;
@@ -124,6 +129,11 @@ in
 
   diff-fast-test = mkPluginCheck {
     plugin = "dsh-diff-fast";
+    verifyComposition = true;
+  };
+
+  session-switch-fast-test = mkPluginCheck {
+    plugin = "dsh-session-switch-fast";
     verifyComposition = true;
   };
 }

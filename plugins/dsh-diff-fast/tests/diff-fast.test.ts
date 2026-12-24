@@ -492,8 +492,10 @@ describe('Built browser bundle ModuleLoader, keyed-slot shadowing & PR Review br
     expect(loadedModule).toBeDefined()
     expect(loadedModule!.id).toBe('dsh-diff-fast')
     const cssText = loadedModule!.meta().stylesheets['src/client/diff-fast.css']?.text() ?? ''
-    expect(cssText).toContain('.df-scroller')
-    expect(cssText).toContain('.df-tree-dir-row')
+    expect(cssText).toContain('.dsh-diff-scroller')
+    expect(cssText).toContain('.dsh-diff-tree-dir-row')
+    expect(cssText).toContain('.dsh-diff-row')
+    expect(cssText).not.toMatch(/\.df-[a-z]/u)
     expect(cssText).not.toContain('minmax(max-content')
 
     const StockDiffBlock = (_p: Record<string, unknown>) => makeEl('stock-diff-block', _p)
@@ -691,8 +693,8 @@ describe('Built browser bundle ModuleLoader, keyed-slot shadowing & PR Review br
     // Verify rendered `InlineDiffCard` mounts `VirtualDiffView` with bounded viewport height.
     const renderedCard = (toolDiffEl!.type as (p: Record<string, unknown>) => FakeEl)(toolDiffEl!.props)
     expect(renderedCard.props['data-diff-fast']).toBe('session-tool')
-    expect(cssText).toContain('.df-inline-card')
-    expect(cssText).toContain('.df-inline-viewport')
+    expect(cssText).toContain('.dsh-diff-inline-card')
+    expect(cssText).toContain('.dsh-diff-inline-viewport')
 
     // 2. Late registration of `forge.review.detail` Factory automatically wraps both page & tab placements.
     const StockReviewChanges = (_p: Record<string, unknown>) => null

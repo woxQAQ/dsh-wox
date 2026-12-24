@@ -9,6 +9,7 @@
  */
 
 import { type ChildProcess, type SpawnOptions, spawn, spawnSync } from 'node:child_process'
+import { performance } from 'node:perf_hooks'
 import type { Readable } from 'node:stream'
 import { setTimeout as sleepMs } from 'node:timers/promises'
 import { scrubbedParentEnv, SubprocessError } from '@deepseek-ai/dsh-subprocess'
@@ -23,7 +24,7 @@ import type {
 import type { BoundProcessOwner, ManagedProcessLaunch } from './managed-owner.ts'
 import { waitWithAbort } from './managed-owner.ts'
 import { controlEnvironment, controlPipe } from './control-spawn.ts'
-import { SUBPROCESS_CONTROL_FD } from '@deepseek-ai/dsh-subprocess/control'
+import { SUBPROCESS_CONTROL_ENV, SUBPROCESS_CONTROL_FD } from '@deepseek-ai/dsh-subprocess/control'
 import { linuxProcessGroupLiveMember } from './process-inspector.ts'
 import { OutputCollector, prepareManagedProcessBinding, type SpillFailureReporter } from './output.ts'
 
@@ -32,6 +33,72 @@ type SpawnProcess = (
   args: readonly string[],
   options: SpawnOptions,
 ) => ChildProcess
+
+const SCRUBBED_ENV_TTL_MS = 1_000
+const RUNNER_CONTROL_ENV_PREFIXES = ['NODE_', 'TSX_'] as const
+
+/** Pre-scrubbed parent environment snapshot shared across spawn, runner, and systemd paths. */
+export interface CachedScrubbedBase {
+  readonly expiresAt: number
+  readonly signature: string
+  /** Scrubbed parent environment containing only defined string entries. */
+  readonly env: Readonly<Record<string, string>>
+  /** Pre-built manager environment (`LC_ALL=C`, without `SYSTEMD_LOG_TARGET`). */
+  readonly managerEnv: Readonly<Record<string, string>>
+  /** Pre-built bootstrap runner environment (without `NODE_*`/`TSX_*`, `SYSTEMD_LOG_TARGET=null`). */
+  readonly runnerEnv: Readonly<Record<string, string>>
+  /** Whether any key in `env` collides with `SUBPROCESS_CONTROL_ENV` (case-insensitively). */
+  readonly hasControlEnv: boolean
+  /** Whether any key or value in `env` contains an embedded NUL byte. */
+  readonly hasNullByte: boolean
+}
+
+let cachedBase: CachedScrubbedBase | undefined
+
+function parentEnvSignature(): string {
+  const e = process.env
+  return `${e.PATH ?? ''}\0${e.XDG_RUNTIME_DIR ?? ''}\0${e.DBUS_SESSION_BUS_ADDRESS ?? ''}\0${e.HTTP_PROXY ?? ''}\0${e.HTTPS_PROXY ?? ''}\0${e.NO_PROXY ?? ''}\0${e.ALL_PROXY ?? ''}\0${e.http_proxy ?? ''}\0${e.https_proxy ?? ''}\0${e.no_proxy ?? ''}\0${e.all_proxy ?? ''}\0${e.PATHEXT ?? ''}`
+}
+
+/**
+ * Return a short-TTL cached snapshot of `scrubbedParentEnv()` and its derived
+ * manager/runner bases, avoiding full `process.env` scans on every short-lived spawn.
+ */
+export function cachedScrubbedBase(): CachedScrubbedBase {
+  const now = performance.now()
+  const signature = parentEnvSignature()
+  if (cachedBase !== undefined && now < cachedBase.expiresAt && cachedBase.signature === signature) {
+    return cachedBase
+  }
+  const raw = scrubbedParentEnv()
+  const env: Record<string, string> = {}
+  const runnerEnv: Record<string, string> = {}
+  let hasControlEnv = false
+  let hasNullByte = false
+  for (const [key, value] of Object.entries(raw)) {
+    if (value === undefined) continue
+    env[key] = value
+    if (key.includes('\0') || value.includes('\0')) hasNullByte = true
+    const upper = key.toUpperCase()
+    if (upper === SUBPROCESS_CONTROL_ENV) hasControlEnv = true
+    if (!RUNNER_CONTROL_ENV_PREFIXES.some(prefix => upper.startsWith(prefix))) {
+      runnerEnv[key] = value
+    }
+  }
+  runnerEnv.SYSTEMD_LOG_TARGET = 'null'
+  const managerEnv: Record<string, string> = { ...env, LC_ALL: 'C' }
+  delete managerEnv.SYSTEMD_LOG_TARGET
+  cachedBase = {
+    expiresAt: now + SCRUBBED_ENV_TTL_MS,
+    signature,
+    env,
+    managerEnv,
+    runnerEnv,
+    hasControlEnv,
+    hasNullByte,
+  }
+  return cachedBase
+}
 
 /**
  * Build a child environment: explicit caller entries override the scrubbed
@@ -42,8 +109,8 @@ type SpawnProcess = (
  * @returns the environment to hand to `spawn` for the child process.
  */
 export function childEnv(extra?: Readonly<NodeJS.ProcessEnv>): NodeJS.ProcessEnv {
-  const env = scrubbedParentEnv()
-  if (process.platform !== 'win32') return { ...env, ...extra }
+  const env = cachedScrubbedBase().env
+  if (process.platform !== 'win32') return extra === undefined ? { ...env } : { ...env, ...extra }
   let entries: [string, string | undefined][] = Object.entries(env)
   for (const [key, value] of Object.entries(extra ?? {})) {
     const normalized = key.toUpperCase()

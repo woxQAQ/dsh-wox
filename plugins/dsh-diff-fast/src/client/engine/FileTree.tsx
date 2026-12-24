@@ -110,10 +110,10 @@ export function FileTree<T extends FileTreeEntry>({
       if (node.kind === 'directory') {
         const expanded = filtering || !collapsedDirs.has(node.path)
         return (
-          <div key={`dir:${node.path}`} className="df-tree-branch" data-tree-dir={node.path}>
+          <div key={`dir:${node.path}`} className="dsh-diff-tree-branch" data-tree-dir={node.path}>
             <button
               type="button"
-              className="df-tree-row df-tree-dir-row"
+              className="dsh-diff-tree-row dsh-diff-tree-dir-row"
               style={indentStyle}
               aria-expanded={expanded}
               data-viewed={isViewed ? '' : undefined}
@@ -121,16 +121,16 @@ export function FileTree<T extends FileTreeEntry>({
               onClick={() => { toggleDir(node.path) }}
               onKeyDown={(e) => { handleDirKeyDown(e, node.path, expanded) }}
             >
-              <span className="df-tree-chevron" aria-hidden="true">
+              <span className="dsh-diff-tree-chevron" aria-hidden="true">
                 <IconChevronDownOutlineRegular
                   size={12}
-                  className={expanded ? undefined : 'df-chevron-collapsed'}
+                  className={expanded ? undefined : 'dsh-diff-chevron-collapsed'}
                 />
               </span>
-              <span className="df-tree-folder" aria-hidden="true">
+              <span className="dsh-diff-tree-folder" aria-hidden="true">
                 {expanded ? <IconFolderOpenOutlineRegular size={14} /> : <IconFolderCloseRegular size={14} />}
               </span>
-              <span className="df-tree-name">{node.name}</span>
+              <span className="dsh-diff-tree-name">{node.name}</span>
             </button>
             {expanded && renderNodes(node.children, depth + 1)}
           </div>
@@ -145,7 +145,7 @@ export function FileTree<T extends FileTreeEntry>({
         <button
           key={`file:${file.path}`}
           type="button"
-          className="df-tree-row df-tree-file-row"
+          className="dsh-diff-tree-row dsh-diff-tree-file-row"
           style={indentStyle}
           data-active={isActive ? '' : undefined}
           data-viewed={isViewed ? '' : undefined}
@@ -154,13 +154,13 @@ export function FileTree<T extends FileTreeEntry>({
           title={tooltip}
           onClick={() => { onSelectFile(file.path) }}
         >
-          <span className="df-tree-chevron" aria-hidden="true" />
+          <span className="dsh-diff-tree-chevron" aria-hidden="true" />
           <FileTypeIcon path={file.path} size={14} />
-          <span className="df-tree-name">{node.name}</span>
+          <span className="dsh-diff-tree-name">{node.name}</span>
           {!file.binary && (
-            <span className="df-counts">
-              <span className="df-added">+{file.additions}</span>
-              <span className="df-deleted">−{file.deletions}</span>
+            <span className="dsh-diff-counts">
+              <span className="dsh-diff-added">+{file.additions}</span>
+              <span className="dsh-diff-deleted">−{file.deletions}</span>
             </span>
           )}
         </button>
@@ -168,11 +168,11 @@ export function FileTree<T extends FileTreeEntry>({
     })
 
   return (
-    <aside className="df-tree" aria-label={t('toolbar.toggleTree')} data-diff-fast-tree="">
-      <div className="df-tree-filter">
+    <aside className="dsh-diff-tree" aria-label={t('toolbar.toggleTree')} data-diff-fast-tree="">
+      <div className="dsh-diff-tree-filter">
         <input
           type="text"
-          className="df-tree-input"
+          className="dsh-diff-tree-input"
           value={query}
           placeholder={t('file.filterPlaceholder')}
           onChange={(e) => { onQueryChange(e.target.value) }}
@@ -181,9 +181,9 @@ export function FileTree<T extends FileTreeEntry>({
           }}
         />
       </div>
-      <div ref={listRef} className="df-tree-list">
+      <div ref={listRef} className="dsh-diff-tree-list">
         {filtered.length === 0 ? (
-          <div className="df-tree-empty">{t('file.noMatchingFiles')}</div>
+          <div className="dsh-diff-tree-empty">{t('file.noMatchingFiles')}</div>
         ) : (
           renderNodes(filtered, 0)
         )}

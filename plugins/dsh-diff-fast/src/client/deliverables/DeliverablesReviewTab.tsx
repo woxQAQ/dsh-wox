@@ -53,12 +53,12 @@ export interface DeliverablesReviewTabDeps {
 }
 
 function FileCounts({ file, t }: { readonly file: WorkspaceChangedFile; readonly t: DiffTranslate }): ReactNode {
-  if (file.binary === true) return <span className="df-muted">binary</span>
-  if (file.oversized === true) return <span className="df-muted">{t('status.oversized')}</span>
+  if (file.binary === true) return <span className="dsh-diff-muted">binary</span>
+  if (file.oversized === true) return <span className="dsh-diff-muted">{t('status.oversized')}</span>
   return (
-    <span className="df-counts">
-      <span className="df-added">+{GROUPED.format(file.added)}</span>
-      <span className="df-deleted">−{GROUPED.format(file.deleted)}</span>
+    <span className="dsh-diff-counts">
+      <span className="dsh-diff-added">+{GROUPED.format(file.added)}</span>
+      <span className="dsh-diff-deleted">−{GROUPED.format(file.deleted)}</span>
     </span>
   )
 }
@@ -179,38 +179,38 @@ export function createDeliverablesReviewTab(deps: DeliverablesReviewTabDeps) {
     }, [sessionId, seq, summary, activeFile, safeIndex])
 
     if (coordinates === undefined) {
-      return <div className="df-root"><div className="df-status">{t('status.missing')}</div></div>
+      return <div className="dsh-diff-root"><div className="dsh-diff-status">{t('status.missing')}</div></div>
     }
 
     let body: ReactNode
     if (summary === undefined || summary === 'loading') {
-      body = <div className="df-status" role="status">{t('status.loading')}</div>
+      body = <div className="dsh-diff-status" role="status">{t('status.loading')}</div>
     } else if (summary === 'missing') {
-      body = <div className="df-status">{t('status.missing')}</div>
+      body = <div className="dsh-diff-status">{t('status.missing')}</div>
     } else if (summary === 'error') {
       body = (
-        <div className="df-status">
+        <div className="dsh-diff-status">
           <span>{t('status.error')}</span>
           <Button size="sm" variant="outline" onClick={retry}>{t('status.retry')}</Button>
         </div>
       )
     } else if (activeFile === undefined) {
-      body = <div className="df-status">{t('status.empty')}</div>
+      body = <div className="dsh-diff-status">{t('status.empty')}</div>
     } else if (diffState === undefined || diffState === 'loading') {
-      body = <div className="df-status" role="status">{t('status.loading')}</div>
+      body = <div className="dsh-diff-status" role="status">{t('status.loading')}</div>
     } else if (diffState === 'missing') {
-      body = <div className="df-status">{t('status.missing')}</div>
+      body = <div className="dsh-diff-status">{t('status.missing')}</div>
     } else if (diffState === 'error') {
       body = (
-        <div className="df-status">
+        <div className="dsh-diff-status">
           <span>{t('status.error')}</span>
           <Button size="sm" variant="outline" onClick={retry}>{t('status.retry')}</Button>
         </div>
       )
     } else if (diffState.kind === 'binary') {
-      body = <div className="df-status">{t('status.binary')}</div>
+      body = <div className="dsh-diff-status">{t('status.binary')}</div>
     } else if (diffState.kind === 'oversized') {
-      body = <div className="df-status">{t('status.oversized')}</div>
+      body = <div className="dsh-diff-status">{t('status.oversized')}</div>
     } else {
       body = (
         <VirtualDiffView
@@ -226,10 +226,10 @@ export function createDeliverablesReviewTab(deps: DeliverablesReviewTabDeps) {
     }
 
     return (
-      <div className="df-root" data-diff-fast="deliverables" data-changes-review="">
-        <div className="df-header">
+      <div className="dsh-diff-root" data-diff-fast="deliverables" data-changes-review="">
+        <div className="dsh-diff-header">
           {activeFile === undefined ? (
-            <span className="df-muted">{t('review.title', { turn: String(coordinates.turn) })}</span>
+            <span className="dsh-diff-muted">{t('review.title', { turn: String(coordinates.turn) })}</span>
           ) : (
             <Menu
               open={menuOpen}
@@ -241,7 +241,7 @@ export function createDeliverablesReviewTab(deps: DeliverablesReviewTabDeps) {
               anchor={(
                 <button
                   type="button"
-                  className="df-selector-btn"
+                  className="dsh-diff-selector-btn"
                   aria-haspopup="menu"
                   aria-expanded={menuOpen}
                   aria-label={t('toolbar.selectFile')}
@@ -257,8 +257,8 @@ export function createDeliverablesReviewTab(deps: DeliverablesReviewTabDeps) {
               items={files.map((entry, idx) => ({
                 id: String(idx),
                 label: (
-                  <span className="df-menu-item">
-                    <span className="df-menu-path">
+                  <span className="dsh-diff-menu-item">
+                    <span className="dsh-diff-menu-path">
                       <FileTypeIcon path={entry.path} size={14} />
                       <span>{entry.display}</span>
                     </span>
@@ -272,15 +272,15 @@ export function createDeliverablesReviewTab(deps: DeliverablesReviewTabDeps) {
           )}
 
           {files.length > 1 && (
-            <span className="df-tools">
+            <span className="dsh-diff-tools">
               <Tooltip label={t('toolbar.prevFile')} side="bottom" delayMs={400}>
-                <button type="button" className="df-icon-btn" aria-label={t('toolbar.prevFile')} onClick={() => { stepFile(-1) }}>
+                <button type="button" className="dsh-diff-icon-btn" aria-label={t('toolbar.prevFile')} onClick={() => { stepFile(-1) }}>
                   <IconChevronLeftOutlineRegular />
                 </button>
               </Tooltip>
-              <span className="df-muted">{`${safeIndex + 1}/${files.length}`}</span>
+              <span className="dsh-diff-muted">{`${safeIndex + 1}/${files.length}`}</span>
               <Tooltip label={t('toolbar.nextFile')} side="bottom" delayMs={400}>
-                <button type="button" className="df-icon-btn" aria-label={t('toolbar.nextFile')} onClick={() => { stepFile(1) }}>
+                <button type="button" className="dsh-diff-icon-btn" aria-label={t('toolbar.nextFile')} onClick={() => { stepFile(1) }}>
                   <IconChevronRightOutlineRegular />
                 </button>
               </Tooltip>
@@ -288,13 +288,13 @@ export function createDeliverablesReviewTab(deps: DeliverablesReviewTabDeps) {
           )}
 
           {activeFile !== undefined && <FileCounts file={activeFile} t={t} />}
-          <span className="df-spacer" />
+          <span className="dsh-diff-spacer" />
 
-          <span className="df-tools">
+          <span className="dsh-diff-tools">
             <Tooltip label={t('toolbar.search')} side="bottom" delayMs={400}>
               <button
                 type="button"
-                className="df-icon-btn"
+                className="dsh-diff-icon-btn"
                 aria-pressed={searchOpen}
                 aria-label={t('toolbar.search')}
                 onClick={() => {
@@ -309,20 +309,20 @@ export function createDeliverablesReviewTab(deps: DeliverablesReviewTabDeps) {
             <Tooltip label={t(split ? 'toolbar.unified' : 'toolbar.split')} side="bottom" delayMs={400}>
               <button
                 type="button"
-                className="df-icon-btn"
+                className="dsh-diff-icon-btn"
                 aria-pressed={split}
                 aria-label={t('toolbar.split')}
                 data-review-tool="split"
                 onClick={() => { setSplit(v => !v) }}
               >
-                <IconCompareSplitOutlineRegular className={split ? 'df-compare-rotated' : undefined} />
+                <IconCompareSplitOutlineRegular className={split ? 'dsh-diff-compare-rotated' : undefined} />
               </button>
             </Tooltip>
 
             <Tooltip label={t(wrap ? 'toolbar.nowrap' : 'toolbar.wrap')} side="bottom" delayMs={400}>
               <button
                 type="button"
-                className="df-icon-btn"
+                className="dsh-diff-icon-btn"
                 aria-pressed={wrap}
                 aria-label={t('toolbar.wrap')}
                 data-review-tool="wrap"
@@ -336,7 +336,7 @@ export function createDeliverablesReviewTab(deps: DeliverablesReviewTabDeps) {
               <Tooltip label={t('toolbar.openFile')} side="bottom" delayMs={400}>
                 <button
                   type="button"
-                  className="df-icon-btn"
+                  className="dsh-diff-icon-btn"
                   aria-label={t('toolbar.openFile')}
                   data-review-tool="open-file"
                   onClick={() => {

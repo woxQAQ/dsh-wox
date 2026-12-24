@@ -7,6 +7,8 @@
  */
 
 import assert from 'node:assert/strict'
+import { chmodSync, mkdtempSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
@@ -109,4 +111,93 @@ test('negative control: resolveExecutable rejects with SUBPROCESS_EXECUTABLE_NOT
     () => ctx.subprocess.resolveExecutable('dsh-definitely-nonexistent-binary-999999'),
     (error) => error instanceof SubprocessExecutableNotFoundError && error.code === 'SUBPROCESS_EXECUTABLE_NOT_FOUND',
   )
+})
+
+test('cgroup v2 fast path does not skip signalling when a background child outlives a normally exiting parent', async () => {
+  const ctx = new Context()
+  ctx.plugin(LocalSubprocessRuntime)
+  await new Promise(r => setImmediate(r))
+
+  const handle = ctx.subprocess.spawn({
+    argv: ['/bin/sh', '-c', 'sleep 30 >/dev/null 2>&1 & echo "$!"; exit 0'],
+    cwd: process.cwd(),
+    graceMs: 500,
+    stdio: {
+      stdin: 'ignore',
+      stdout: { maxBytes: 4096 },
+      stderr: 'ignore',
+    },
+  })
+
+  const outcome = await handle.done
+  assert.equal(outcome.exitCode, 0)
+  const survivorPid = Number(handle.collected.stdout.readFrom(0).text.trim())
+  assert.ok(Number.isInteger(survivorPid) && survivorPid > 0, 'expected surviving background child PID')
+  assert.equal(pidAlive(survivorPid), true, 'background child should still be alive after direct parent exits')
+
+  handle.terminate()
+  await handle.waitForExit()
+  assert.equal(pidAlive(survivorPid), false, 'surviving background child must be terminated when scope is populated')
+})
+
+test('resolveExecutable validates cached hits and rejects immediately if the executable is deleted', async () => {
+  const ctx = new Context()
+  ctx.plugin(LocalSubprocessRuntime)
+  await new Promise(r => setImmediate(r))
+
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-resolve-cache-'))
+  const bin = join(dir, 'dsh-ephemeral-tool')
+  try {
+    writeFileSync(bin, '#!/bin/sh\nexit 0\n')
+    chmodSync(bin, 0o755)
+    const env = { PATH: dir }
+
+    assert.equal(await ctx.subprocess.resolveExecutable('dsh-ephemeral-tool', env), bin)
+    // Second lookup exercises the validated cache hit path.
+    assert.equal(await ctx.subprocess.resolveExecutable('dsh-ephemeral-tool', env), bin)
+
+    unlinkSync(bin)
+    await assert.rejects(
+      () => ctx.subprocess.resolveExecutable('dsh-ephemeral-tool', env),
+      (error) => error instanceof SubprocessExecutableNotFoundError && error.code === 'SUBPROCESS_EXECUTABLE_NOT_FOUND',
+    )
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('cached child environment applies explicit overrides and rejects reserved control marker', async () => {
+  const ctx = new Context()
+  ctx.plugin(LocalSubprocessRuntime)
+  await new Promise(r => setImmediate(r))
+
+  const handle = ctx.subprocess.spawn({
+    argv: ['/bin/sh', '-c', 'printf "%s|%s" "${DSH_FAST_TEST_VAR:-unset}" "${HOME:-unset}"'],
+    cwd: process.cwd(),
+    env: { DSH_FAST_TEST_VAR: 'applied', HOME: undefined },
+    graceMs: 1000,
+    stdio: {
+      stdin: 'ignore',
+      stdout: { maxBytes: 4096 },
+      stderr: 'ignore',
+    },
+  })
+  try {
+    const outcome = await handle.done
+    assert.equal(outcome.exitCode, 0)
+    assert.equal(handle.collected.stdout.readFrom(0).text, 'applied|unset')
+  } finally {
+    handle.terminate()
+    await handle.waitForExit()
+  }
+
+  assert.throws(() => {
+    ctx.subprocess.spawn({
+      argv: ['/bin/sh', '-c', 'exit 0'],
+      cwd: process.cwd(),
+      env: { DSH_SUBPROCESS_CONTROL: 'forged' },
+      graceMs: 1000,
+      stdio: { stdin: 'ignore', stdout: 'ignore', stderr: 'ignore' },
+    })
+  }, /DSH_SUBPROCESS_CONTROL/)
 })

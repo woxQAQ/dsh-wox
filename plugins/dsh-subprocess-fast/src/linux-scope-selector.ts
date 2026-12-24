@@ -1,15 +1,15 @@
 /** Linux native containment decisions over injected host observations. */
 
 import { performance } from 'node:perf_hooks'
-import type { LiteralArgvOptions } from './linux-scope.ts'
+import type { LinuxScopeCapabilities, LiteralArgvOptions } from './linux-scope.ts'
 
 /** Positive manager/launcher confirmation TTL; invalidated immediately if a launch fails to start. */
 const DEFAULT_CONFIRM_TTL_MS = 2_000
 
 /** Host observations behind each decision; the runtime supplies the real checks and tests script them. */
 export interface LinuxScopeObservations {
-  /** Run the deep transient-scope probe: literal-argv options when a scope can start, otherwise undefined. */
-  probe(): LiteralArgvOptions | undefined
+  /** Run the deep transient-scope probe: verified scope capabilities when a scope can start, otherwise undefined. */
+  probe(): LinuxScopeCapabilities | undefined
   /** Identify the process listening on the user manager's private socket, or undefined when none listens. */
   managerListener(): string | undefined
   /** Confirm the user manager before a launch under a positive verdict. */
@@ -28,6 +28,8 @@ export type LinuxScopeDecision =
     /** A probe found scope support, or a positive verdict confirmed the user manager. */
     readonly reason: 'probe-available' | 'manager-confirmed'
     readonly literalArgv: LiteralArgvOptions
+    /** Verified cgroup v2 parent directory for transient scopes, or undefined when unavailable. */
+    readonly cgroupParentDir: string | undefined
     /** Probe count when the verdict was made; pass it to scopeNotStarted for a failed launch. */
     readonly generation: number
     readonly probe: LinuxProbeTrigger | undefined
@@ -44,7 +46,13 @@ export type LinuxScopeDecision =
 
 type LinuxScopeState =
   | { readonly kind: 'unprobed'; readonly trigger: LinuxProbeTrigger }
-  | { readonly kind: 'available'; readonly literalArgv: LiteralArgvOptions; readonly launcher: string | undefined; confirmedAt: number }
+  | {
+    readonly kind: 'available'
+    readonly literalArgv: LiteralArgvOptions
+    readonly cgroupParentDir: string | undefined
+    readonly launcher: string | undefined
+    confirmedAt: number
+  }
   | { readonly kind: 'unavailable'; readonly listener: string | undefined }
 
 /**
@@ -74,12 +82,26 @@ export class LinuxScopeSelector {
     if (state.kind === 'available') {
       const now = performance.now()
       if (this.confirmTtlMs > 0 && now - state.confirmedAt < this.confirmTtlMs) {
-        return { kind: 'scope', reason: 'manager-confirmed', literalArgv: state.literalArgv, generation: this.generation, probe: undefined }
+        return {
+          kind: 'scope',
+          reason: 'manager-confirmed',
+          literalArgv: state.literalArgv,
+          cgroupParentDir: state.cgroupParentDir,
+          generation: this.generation,
+          probe: undefined,
+        }
       }
       if (this.observe.launcherIdentity() !== state.launcher) return this.probe('launcher-changed')
       if (this.observe.confirmManager()) {
         state.confirmedAt = now
-        return { kind: 'scope', reason: 'manager-confirmed', literalArgv: state.literalArgv, generation: this.generation, probe: undefined }
+        return {
+          kind: 'scope',
+          reason: 'manager-confirmed',
+          literalArgv: state.literalArgv,
+          cgroupParentDir: state.cgroupParentDir,
+          generation: this.generation,
+          probe: undefined,
+        }
       }
       return { kind: 'fallback', reason: 'manager-unconfirmed', probe: undefined }
     }
@@ -103,12 +125,25 @@ export class LinuxScopeSelector {
     // Read before probing: a manager that starts during a failed probe then counts as a new listener.
     const listener = this.observe.managerListener()
     const launcher = this.observe.launcherIdentity()
-    const literalArgv = this.observe.probe()
-    if (literalArgv === undefined) {
+    const capabilities = this.observe.probe()
+    if (capabilities === undefined) {
       this.state = { kind: 'unavailable', listener }
       return { kind: 'fallback', reason: 'probe-unavailable', probe: trigger }
     }
-    this.state = { kind: 'available', literalArgv, launcher, confirmedAt: performance.now() }
-    return { kind: 'scope', reason: 'probe-available', literalArgv, generation: this.generation, probe: trigger }
+    this.state = {
+      kind: 'available',
+      literalArgv: capabilities.literalArgv,
+      cgroupParentDir: capabilities.cgroupParentDir,
+      launcher,
+      confirmedAt: performance.now(),
+    }
+    return {
+      kind: 'scope',
+      reason: 'probe-available',
+      literalArgv: capabilities.literalArgv,
+      cgroupParentDir: capabilities.cgroupParentDir,
+      generation: this.generation,
+      probe: trigger,
+    }
   }
 }

@@ -6,10 +6,9 @@ import { extname, isAbsolute } from 'node:path'
 import { inspect } from 'node:util'
 import { fileURLToPath } from 'node:url'
 import type { SubprocessSpawnSpec } from '@deepseek-ai/dsh-subprocess'
-import { childEnv } from './spawn.ts'
-import { cachedScrubbedEnv } from './linux-scope.ts'
+import { cachedScrubbedBase, childEnv } from './spawn.ts'
 import { controlEnvironment } from './control-spawn.ts'
-import { SUBPROCESS_CONTROL_FD } from '@deepseek-ai/dsh-subprocess/control'
+import { SUBPROCESS_CONTROL_ENV, SUBPROCESS_CONTROL_FD } from '@deepseek-ai/dsh-subprocess/control'
 
 /** The one private environment variable consumed before target state is restored. */
 export const SUBPROCESS_RUNNER_ENV = 'DSH_SUBPROCESS_RUNNER' as const
@@ -21,7 +20,6 @@ export const WINDOWS_RUNNER_SELECTION = 'windows' as const
 export type RunnerInvocation = [string, ...string[]]
 
 const SOURCE_TSCONFIG_PATH = fileURLToPath(new URL('../../../../tsconfig.base.json', import.meta.url))
-const RUNNER_CONTROL_ENV_PREFIXES = ['NODE_', 'TSX_'] as const
 
 /**
  * Resolve the source, built, or packaged entry that calls the same runner core.
@@ -71,17 +69,9 @@ export function runnerEnvironment(
   invocation?: RunnerInvocation,
 ): NodeJS.ProcessEnv {
   const entry = invocation?.at(-1)
-  const env = process.platform === 'linux' ? { ...cachedScrubbedEnv() } : childEnv()
-  for (const name of Object.keys(env)) {
-    const normalized = name.toUpperCase()
-    if (RUNNER_CONTROL_ENV_PREFIXES.some(prefix => normalized.startsWith(prefix))) {
-      Reflect.deleteProperty(env, name)
-    }
-  }
   return {
-    ...env,
+    ...cachedScrubbedBase().runnerEnv,
     [SUBPROCESS_RUNNER_ENV]: selection,
-    SYSTEMD_LOG_TARGET: 'null',
     ...entry?.endsWith('.ts') === true ? { TSX_TSCONFIG_PATH: SOURCE_TSCONFIG_PATH } : {},
   }
 }
@@ -305,12 +295,43 @@ export function targetEnvironment(
     validateNoNullByte(index === 0 ? 'file' : `args[${String(index - 1)}]`, value, true)
   })
   validateNoNullByte('options.cwd', spec.cwd)
-  const env = Object.fromEntries(
-    Object.entries(childEnv(spec.env)).filter((entry): entry is [string, string] => entry[1] !== undefined),
-  )
-  for (const [key, value] of Object.entries(env)) {
-    validateNoNullByte(`options.env['${key}']`, key)
-    validateNoNullByte(`options.env['${key}']`, value)
+
+  if (process.platform === 'win32') {
+    const env = Object.fromEntries(
+      Object.entries(childEnv(spec.env)).filter((entry): entry is [string, string] => entry[1] !== undefined),
+    )
+    for (const [key, value] of Object.entries(env)) {
+      validateNoNullByte(`options.env['${key}']`, key)
+      validateNoNullByte(`options.env['${key}']`, value)
+    }
+    return controlEnvironment(env, spec.stdio?.control)
   }
-  return controlEnvironment(env, spec.stdio?.control)
+
+  const base = cachedScrubbedBase()
+  const env: Record<string, string> = { ...base.env }
+  if (spec.env !== undefined) {
+    for (const [key, value] of Object.entries(spec.env)) {
+      if (value === undefined) {
+        delete env[key]
+        continue
+      }
+      validateNoNullByte(`options.env['${key}']`, key)
+      validateNoNullByte(`options.env['${key}']`, value)
+      if (key.toUpperCase() === SUBPROCESS_CONTROL_ENV) {
+        throw new Error(`${SUBPROCESS_CONTROL_ENV} is reserved for subprocess control-channel setup`)
+      }
+      env[key] = value
+    }
+  }
+  if (base.hasNullByte) {
+    for (const [key, value] of Object.entries(env)) {
+      validateNoNullByte(`options.env['${key}']`, key)
+      validateNoNullByte(`options.env['${key}']`, value)
+    }
+  }
+  if (base.hasControlEnv) {
+    return controlEnvironment(env, spec.stdio?.control)
+  }
+  if (spec.stdio?.control === 'pipe') env[SUBPROCESS_CONTROL_ENV] = 'pipe'
+  return env
 }

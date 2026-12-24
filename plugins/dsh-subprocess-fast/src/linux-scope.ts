@@ -5,7 +5,6 @@ import { execFile, spawn, spawnSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
-import { performance } from 'node:perf_hooks'
 import { setTimeout as sleepMs } from 'node:timers/promises'
 import type {
   SubprocessOutcome,
@@ -16,6 +15,7 @@ import { loadLinuxExecve } from './linux-execve.ts'
 import type { BoundProcessOwner, ManagedProcessLaunch } from './managed-owner.ts'
 import {
   cleanupLinuxLaunchFiles,
+  cleanupLinuxLaunchFilesAsync,
   createLinuxLaunchFiles,
   deserializeRunnerError,
   readLinuxStartupError,
@@ -28,7 +28,7 @@ import {
   spawnRunnerInvocation,
 } from './runner-launch.ts'
 import type { RunnerInvocation } from './runner-launch.ts'
-import { childEnv } from './spawn.ts'
+import { cachedScrubbedBase, childEnv } from './spawn.ts'
 
 /** Test seams for systemd command execution. */
 export interface LinuxScopeInternals {
@@ -44,6 +44,10 @@ export interface LinuxScopeInternals {
   sleep?: (delayMs: number, signal?: AbortSignal) => Promise<void>
   /** Kernel unix socket table read by the user-manager confirmation; defaults to /proc/net/unix. */
   unixSocketTable?: string
+  /** Cgroup v2 mount root used to verify transient scope directories; defaults to /sys/fs/cgroup. */
+  cgroupRoot?: string
+  /** Verified cgroup v2 parent directory holding transient scopes; skips `systemctl` on clean exits. */
+  cgroupParentDir?: string
 }
 
 interface SystemctlResult {
@@ -55,6 +59,9 @@ interface SystemctlResult {
 
 const SYSTEMCTL_TIMEOUT_MS = 5_000
 const SCOPE_INITIAL_POLL_INTERVAL_MS = 50
+const CGROUP_INITIAL_POLL_INTERVAL_MS = 15
+const CGROUP_MAX_POLL_INTERVAL_MS = 100
+const DEFAULT_CGROUP_ROOT = '/sys/fs/cgroup'
 const MISSING_UNIT = /\bunit\b[^\r\n]*(?:could not be found|not found|not loaded)/iu
 const LITERAL_ARGV_OPTION = '--expand-environment=no'
 // systemd-run before v254 rejects the option; its scope mode passes argv to execvpe unexpanded.
@@ -67,28 +74,52 @@ const UNIX_SOCKET_ACCEPTING = 0x10000
 /** systemd-run options that keep target argv literal; empty where scope mode never expands argv. */
 export type LiteralArgvOptions = readonly string[]
 
-/** Short TTL cache for `managerEnvironment()` to avoid full `process.env` scans on every `systemctl` call. */
-const MANAGER_ENV_TTL_MS = 1_000
-let cachedManagerEnv: {
-  readonly expiresAt: number
-  readonly key: string
-  readonly env: NodeJS.ProcessEnv
-} | undefined
+/** Verified Linux transient-scope capabilities discovered by `probeLinuxScope`. */
+export interface LinuxScopeCapabilities {
+  readonly literalArgv: LiteralArgvOptions
+  /** Verified cgroup v2 parent directory holding transient `--user --scope` units, or undefined to use systemctl. */
+  readonly cgroupParentDir: string | undefined
+}
 
-export function cachedScrubbedEnv(): NodeJS.ProcessEnv {
-  const now = performance.now()
-  const key = `${process.env.XDG_RUNTIME_DIR ?? ''}\0${process.env.DBUS_SESSION_BUS_ADDRESS ?? ''}\0${process.env.PATH ?? ''}`
-  if (cachedManagerEnv !== undefined && now < cachedManagerEnv.expiresAt && cachedManagerEnv.key === key) {
-    return cachedManagerEnv.env
+type ScopeCgroupState = 'populated' | 'empty' | 'absent' | 'unreadable'
+
+function readScopeCgroupState(cgroupDir: string): ScopeCgroupState {
+  let text: string
+  try {
+    text = readFileSync(join(cgroupDir, 'cgroup.events'), 'utf8')
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code
+    if (code === 'ENOENT' || code === 'ENODEV') return 'absent'
+    return 'unreadable'
   }
-  const environment = childEnv({ LC_ALL: 'C' })
-  delete environment.SYSTEMD_LOG_TARGET
-  cachedManagerEnv = { expiresAt: now + MANAGER_ENV_TTL_MS, key, env: environment }
-  return environment
+  for (const line of text.split('\n')) {
+    if (line === 'populated 0') return 'empty'
+    if (line === 'populated 1') return 'populated'
+  }
+  return 'unreadable'
+}
+
+function parseControlGroupParentDir(stdout: string, unit: string, cgroupRoot: string): string | undefined {
+  let controlGroup: string | undefined
+  for (const line of stdout.split(/\r?\n/u)) {
+    if (line.startsWith('ControlGroup=')) {
+      controlGroup = line.slice('ControlGroup='.length).trim()
+      break
+    }
+  }
+  const suffix = `/${unit}`
+  if (controlGroup === undefined || !controlGroup.startsWith('/') || !controlGroup.endsWith(suffix)) {
+    return undefined
+  }
+  const parentRel = controlGroup.slice(0, -suffix.length)
+  if (parentRel.length === 0) return undefined
+  const parentDir = join(cgroupRoot, parentRel)
+  // Only cgroup v2 unified hierarchy exposes `cgroup.events` on the slice directory.
+  return existsSync(join(parentDir, 'cgroup.events')) ? parentDir : undefined
 }
 
 function managerEnvironment(): NodeJS.ProcessEnv {
-  return cachedScrubbedEnv()
+  return cachedScrubbedBase().managerEnv
 }
 
 function quietSystemdEnvironment(): NodeJS.ProcessEnv {
@@ -138,13 +169,18 @@ export function probeLinuxBootstrap(internals: LinuxScopeInternals = {}): boolea
 }
 
 /**
- * Confirm current literal-argv transient-scope support before selecting native launch.
+ * Confirm current literal-argv transient-scope support and discover its cgroup v2 parent directory
+ * before selecting native launch.
  * @param internals - optional systemd command seams used by tests.
- * @returns the options that keep target argv literal, or undefined when the user manager cannot create the scope.
+ * @returns verified literal-argv options and cgroup v2 parent directory, or undefined when the user manager cannot create the scope.
  */
-export function probeLinuxScope(internals: LinuxScopeInternals = {}): LiteralArgvOptions | undefined {
-  const attempt = (literalArgv: LiteralArgvOptions): { created: boolean; stderr: string } => {
+export function probeLinuxScope(internals: LinuxScopeInternals = {}): LinuxScopeCapabilities | undefined {
+  const cgroupRoot = internals.cgroupRoot ?? DEFAULT_CGROUP_ROOT
+  const attempt = (
+    literalArgv: LiteralArgvOptions,
+  ): { created: boolean; stderr: string; cgroupParentDir: string | undefined } => {
     const unitBase = unitStem('dsh-subprocess-probe')
+    const unit = `${unitBase}.scope`
     const result = (internals.spawnSync ?? spawnSync)(internals.systemdRun ?? 'systemd-run', [
       '--user',
       '--scope',
@@ -156,29 +192,34 @@ export function probeLinuxScope(internals: LinuxScopeInternals = {}): LiteralArg
       internals.systemctl ?? 'systemctl',
       '--user',
       'show',
-      `${unitBase}.scope`,
+      unit,
       '--property=ActiveState',
-      '--value',
+      '--property=ControlGroup',
     ], {
       encoding: 'utf8',
       env: quietSystemdEnvironment(),
-      stdio: ['ignore', 'ignore', 'pipe'],
+      stdio: ['ignore', 'pipe', 'pipe'],
       timeout: SYSTEMCTL_TIMEOUT_MS,
     })
-    return { created: result.error === undefined && result.status === 0, stderr: result.stderr }
+    const created = result.error === undefined && result.status === 0
+    const cgroupParentDir = created && typeof result.stdout === 'string'
+      ? parseControlGroupParentDir(result.stdout, unit, cgroupRoot)
+      : undefined
+    return { created, stderr: result.stderr, cgroupParentDir }
   }
   const current = attempt([LITERAL_ARGV_OPTION])
-  if (current.created) return [LITERAL_ARGV_OPTION]
+  if (current.created) return { literalArgv: [LITERAL_ARGV_OPTION], cgroupParentDir: current.cgroupParentDir }
   if (!LITERAL_ARGV_OPTION_REJECTED.test(current.stderr)) return undefined
-  return attempt([]).created ? [] : undefined
+  const fallback = attempt([])
+  return fallback.created ? { literalArgv: [], cgroupParentDir: fallback.cgroupParentDir } : undefined
 }
 
 /**
  * Check every Linux native prerequisite on each call.
  * @param internals - optional native capability seams used by tests.
- * @returns the literal-argv scope options when Linux native containment is available, otherwise undefined.
+ * @returns the verified scope capabilities when Linux native containment is available, otherwise undefined.
  */
-export function probeLinuxNative(internals: LinuxScopeInternals = {}): LiteralArgvOptions | undefined {
+export function probeLinuxNative(internals: LinuxScopeInternals = {}): LinuxScopeCapabilities | undefined {
   return probeLinuxBootstrap(internals) ? probeLinuxScope(internals) : undefined
 }
 
@@ -320,7 +361,12 @@ class SystemdScopeOwner implements BoundProcessOwner {
     private readonly runSync: typeof spawnSync,
     private readonly query: (command: string, args: readonly string[]) => Promise<SystemctlResult>,
     private readonly sleep: (delayMs: number, signal?: AbortSignal) => Promise<void>,
-  ) {}
+    private readonly cgroupDir: string | undefined = undefined,
+  ) {
+    // Wake any active observation poll as soon as the direct process exits so waitForExit()
+    // does not sit idle waiting for the next poll interval.
+    void this.direct.settled.then(() => { this.wakeObservation() }, () => { this.wakeObservation() })
+  }
 
   inspectTaskCount(): number | undefined {
     const result = this.runSync(this.systemctl, [
@@ -334,11 +380,23 @@ class SystemdScopeOwner implements BoundProcessOwner {
   signal(signal: 'SIGTERM' | 'SIGKILL'): void {
     if (this.stopped) return
     this.terminationRequested = true
-    if (this.direct.running()) this.startup.terminationSignals.add(signal)
+    const directRunning = this.direct.running()
+    if (directRunning) this.startup.terminationSignals.add(signal)
     this.observeRequestConsumption()
+    // Fast path: once the bootstrap consumed the launch request and the direct child
+    // has exited, an absent or unpopulated cgroup v2 scope proves zero live descendants
+    // remain anywhere in the scope subtree — no `systemctl kill` spawn is needed.
+    if (!directRunning && this.establishment === 'established' && this.cgroupDir !== undefined) {
+      const cg = readScopeCgroupState(this.cgroupDir)
+      if (cg === 'absent' || cg === 'empty') {
+        this.stopped = true
+        this.wakeObservation()
+        return
+      }
+    }
     const directFallbackRequired = this.establishment === 'pending'
     let directSignalled = false
-    if (directFallbackRequired && this.direct.running()) directSignalled = this.direct.signal(signal)
+    if (directFallbackRequired && directRunning) directSignalled = this.direct.signal(signal)
     // Deliver `systemctl --user kill` asynchronously on the serialized queue so normal
     // termination never stalls the Host event loop while preserving SIGTERM -> SIGKILL ordering.
     this.pendingSignals = this.pendingSignals.then(async () => {
@@ -385,11 +443,21 @@ class SystemdScopeOwner implements BoundProcessOwner {
 
   terminateForHostExit(): void {
     if (this.stopped) return
-    if (this.direct.running()) {
+    const directRunning = this.direct.running()
+    if (directRunning) {
       try {
         this.direct.signal('SIGKILL')
       } catch (_directSignalFailed) {
         // Host exit cannot report one range; the scope kill below remains the next attempt.
+      }
+    } else {
+      this.observeRequestConsumption()
+      if (this.establishment === 'established' && this.cgroupDir !== undefined) {
+        const cg = readScopeCgroupState(this.cgroupDir)
+        if (cg === 'absent' || cg === 'empty') {
+          this.stopped = true
+          return
+        }
       }
     }
     try {
@@ -482,6 +550,43 @@ class SystemdScopeOwner implements BoundProcessOwner {
     this.observeRequestConsumption()
     const generation = this.wakeGeneration
     const directRunning = this.direct.running()
+    // Cgroup v2 fast path: observe scope population directly via `cgroup.events`
+    // without spawning `systemctl --user show` on the Host thread.
+    if (this.cgroupDir !== undefined) {
+      const cg = readScopeCgroupState(this.cgroupDir)
+      if (cg === 'absent') {
+        if (this.establishment === 'established') return false
+        if (generation !== this.wakeGeneration) return true
+        return this.absentUnit()
+      }
+      if (cg === 'empty') {
+        if (this.establishment === 'established') {
+          // A populated-to-empty established scope is collected automatically by systemd;
+          // wait only if Node has not yet dispatched the direct child's exit event.
+          return directRunning
+        }
+        if (this.emptyRange(0)) {
+          await this.releaseEmptyRange()
+          return false
+        }
+        return true
+      }
+      if (cg === 'populated') {
+        this.establishment = 'established'
+        if (generation !== this.wakeGeneration) return true
+        if (this.killFailure !== undefined) {
+          if (directRunning && this.directKillSettlement !== undefined) {
+            const settlement = this.directKillSettlement
+            this.directKillSettlement = undefined
+            await settlement
+            return this.rangeActive()
+          }
+          throw this.killFailure
+        }
+        return true
+      }
+      // `cg === 'unreadable'`: fall through to authoritative `systemctl --user show`.
+    }
     const result = await this.query(this.systemctl, [
       '--user',
       'show',
@@ -559,15 +664,16 @@ class SystemdScopeOwner implements BoundProcessOwner {
   async waitForExit(): Promise<void> {
     if (this.stopped) return
     this.observation ??= (async () => {
-      let pollIntervalMs = SCOPE_INITIAL_POLL_INTERVAL_MS
+      const useCgroupPoll = this.cgroupDir !== undefined
+      let pollIntervalMs = useCgroupPoll ? CGROUP_INITIAL_POLL_INTERVAL_MS : SCOPE_INITIAL_POLL_INTERVAL_MS
+      const maxPollIntervalMs = useCgroupPoll ? CGROUP_MAX_POLL_INTERVAL_MS : SYSTEMCTL_TIMEOUT_MS
       let generation = this.wakeGeneration
       while (await this.rangeActive()) {
         await this.waitForPoll(pollIntervalMs, generation)
         generation = this.wakeGeneration
-        // Keep establishment responsive, then reduce systemctl process churn
-        // while systemd remains the authoritative owner of an active range.
+        // Keep establishment responsive, then back off polling while active.
         if (this.establishment === 'established') {
-          pollIntervalMs = Math.min(pollIntervalMs * 2, SYSTEMCTL_TIMEOUT_MS)
+          pollIntervalMs = Math.min(pollIntervalMs * 2, maxPollIntervalMs)
         }
       }
       this.stopped = true
@@ -579,7 +685,7 @@ class SystemdScopeOwner implements BoundProcessOwner {
   }
 
   cleanup(): void {
-    cleanupLinuxLaunchFiles(this.startup.files)
+    void cleanupLinuxLaunchFilesAsync(this.startup.files)
   }
 }
 
@@ -686,19 +792,22 @@ export function prepareLinuxTerminalScope(
   const files = createLinuxLaunchFiles({ cwd: spec.cwd, env: targetEnv })
   const startup = new LinuxScopeStartup(files, 'terminal')
   const unitBase = unitStem('dsh-terminal')
+  const unit = `${unitBase}.scope`
+  const cgroupDir = internals.cgroupParentDir === undefined ? undefined : join(internals.cgroupParentDir, unit)
   return {
     command: internals.systemdRun ?? 'systemd-run',
     args: scopeArgs(unitBase, literalArgv, invocation, spec.argv),
     cwd: process.cwd(),
     env: runnerEnvironment(files.requestPath, invocation),
     bindOwner: direct => new SystemdScopeOwner(
-      `${unitBase}.scope`,
+      unit,
       startup,
       direct,
       internals.systemctl ?? 'systemctl',
       internals.spawnSync ?? spawnSync,
       internals.systemctlQuery ?? querySystemctl,
       internals.sleep ?? sleepWithAbort,
+      cgroupDir,
     ),
     resolveOutcome: outcome => startup.resolveOutcome(outcome),
     cleanup: () => { cleanupLinuxLaunchFiles(files) },
@@ -728,6 +837,8 @@ export function launchLinuxScope(
   })
   const startup = new LinuxScopeStartup(files, 'subprocess')
   const unitBase = unitStem('dsh-subprocess')
+  const unit = `${unitBase}.scope`
+  const cgroupDir = internals.cgroupParentDir === undefined ? undefined : join(internals.cgroupParentDir, unit)
   let child: ReturnType<typeof spawn>
   try {
     child = (internals.spawn ?? spawn)(internals.systemdRun ?? 'systemd-run', scopeArgs(
@@ -747,7 +858,7 @@ export function launchLinuxScope(
   }
   const direct = directOutcome(child, startup)
   const owner = new SystemdScopeOwner(
-    `${unitBase}.scope`,
+    unit,
     startup,
     {
       running: () => child.pid !== undefined && child.exitCode === null && child.signalCode === null,
@@ -758,6 +869,7 @@ export function launchLinuxScope(
     internals.spawnSync ?? spawnSync,
     internals.systemctlQuery ?? querySystemctl,
     internals.sleep ?? sleepWithAbort,
+    cgroupDir,
   )
   return {
     stdin: child.stdin,

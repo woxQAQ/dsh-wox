@@ -69,7 +69,7 @@ export function createForgeChangesTab(deps: ForgeChangesTabDeps) {
     }), [sessionId, cwd, tab.actions])
 
     if (target === undefined) {
-      return <div className="df-root"><div className="df-status">{deps.translate('status.missing')}</div></div>
+      return <div className="dsh-diff-root"><div className="dsh-diff-status">{deps.translate('status.missing')}</div></div>
     }
 
     const rawParams = tab.navigation.params as { readonly path?: unknown } | undefined

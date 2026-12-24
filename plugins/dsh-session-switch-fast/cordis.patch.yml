@@ -1,0 +1,7 @@
+# Eliminate 240ms grid-template-columns reflow jank and two-phase layout jumps
+# when switching between sessions with different right-sidebar open states.
+# Non-invasive: removing or disabling this bundle restores default DSH behavior.
+- insert:
+    - id: session-switch-fast
+      name: dsh-session-switch-fast
+      config: {}

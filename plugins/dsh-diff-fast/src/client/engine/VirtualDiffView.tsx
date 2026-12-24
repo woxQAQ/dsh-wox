@@ -126,7 +126,7 @@ function renderHighlightedText(
       while (hit >= 0) {
         if (hit > cursor) parts.push(text.slice(cursor, hit))
         parts.push(
-          <mark key={key++} className="df-search-hit">
+          <mark key={key++} className="dsh-diff-search-hit">
             {text.slice(hit, hit + searchQuery.length)}
           </mark>,
         )
@@ -164,7 +164,7 @@ const gutterStyleCache = new Map<number, CSSProperties>()
 function gutterStyleFor(digits: number): CSSProperties {
   let cached = gutterStyleCache.get(digits)
   if (cached === undefined) {
-    cached = { '--df-gutter-w': `calc(${digits}ch + 20px)` } as CSSProperties
+    cached = { '--dsh-diff-gutter-w': `calc(${digits}ch + 20px)` } as CSSProperties
     gutterStyleCache.set(digits, cached)
   }
   return cached
@@ -207,14 +207,14 @@ const UnifiedLineRow = memo(function UnifiedLineRow({
 
   return (
     <div
-      className={`df-row df-unified-row df-kind-${item.kind}${wrap ? ' df-wrap' : ''}${selected ? ' df-selected' : ''}${isCurrentMatch ? ' df-search-current' : ''}`}
+      className={`dsh-diff-row dsh-diff-unified-row dsh-diff-kind-${item.kind}${wrap ? ' dsh-diff-wrap' : ''}${selected ? ' dsh-diff-selected' : ''}${isCurrentMatch ? ' dsh-diff-search-current' : ''}`}
       style={gutterStyleFor(gutterDigits)}
       data-diff-line={item.kind}
       data-single-side={singleSide ?? undefined}
     >
       {singleSide !== 'R' && (
         <span
-          className={`df-gutter${selectable && item.oldNo !== null ? ' df-gutter-btn' : ''}`}
+          className={`dsh-diff-gutter${selectable && item.oldNo !== null ? ' dsh-diff-gutter-btn' : ''}`}
           onClick={selectable ? handleOldClick : undefined}
         >
           {item.oldNo ?? ''}
@@ -222,14 +222,14 @@ const UnifiedLineRow = memo(function UnifiedLineRow({
       )}
       {singleSide !== 'L' && (
         <span
-          className={`df-gutter${selectable && item.newNo !== null ? ' df-gutter-btn' : ''}`}
+          className={`dsh-diff-gutter${selectable && item.newNo !== null ? ' dsh-diff-gutter-btn' : ''}`}
           onClick={selectable ? handleNewClick : undefined}
         >
           {item.newNo ?? ''}
         </span>
       )}
-      <span className="df-sign">{sign}</span>
-      <span className="df-code" data-diff-code={spans === undefined ? undefined : ''}>
+      <span className="dsh-diff-sign">{sign}</span>
+      <span className="dsh-diff-code" data-diff-code={spans === undefined ? undefined : ''}>
         {renderHighlightedText(item.text, spans, searchQuery)}
       </span>
     </div>
@@ -258,24 +258,24 @@ const SplitCellView = memo(function SplitCellView({
   readonly onSelectLine: ((filePath: string, side: 'L' | 'R', lineNo: number, extend: boolean) => void) | undefined
 }) {
   if (cell === null) {
-    return <div className="df-split-cell df-kind-empty" data-diff-side={side} />
+    return <div className="dsh-diff-split-cell dsh-diff-kind-empty" data-diff-side={side} />
   }
   const handleClick = (event: MouseEvent) => {
     if (onSelectLine) onSelectLine(filePath, side, cell.no, event.shiftKey)
   }
   return (
     <div
-      className={`df-split-cell df-kind-${cell.kind}${wrap ? ' df-wrap' : ''}${selected ? ' df-selected' : ''}`}
+      className={`dsh-diff-split-cell dsh-diff-kind-${cell.kind}${wrap ? ' dsh-diff-wrap' : ''}${selected ? ' dsh-diff-selected' : ''}`}
       data-diff-side={side}
     >
       <span
-        className={`df-gutter${selectable ? ' df-gutter-btn' : ''}`}
+        className={`dsh-diff-gutter${selectable ? ' dsh-diff-gutter-btn' : ''}`}
         onClick={selectable ? handleClick : undefined}
       >
         {cell.no}
       </span>
-      <div className="df-split-code-clip">
-        <span className="df-code df-split-code-inner" data-diff-code={spans === undefined ? undefined : ''}>
+      <div className="dsh-diff-split-code-clip">
+        <span className="dsh-diff-code dsh-diff-split-code-inner" data-diff-code={spans === undefined ? undefined : ''}>
           {renderHighlightedText(cell.text, spans, searchQuery)}
         </span>
       </div>
@@ -310,7 +310,7 @@ const SplitLineRow = memo(function SplitLineRow({
 }) {
   return (
     <div
-      className={`df-row df-split-row${wrap ? ' df-wrap' : ''}${isCurrentMatch ? ' df-search-current' : ''}`}
+      className={`dsh-diff-row dsh-diff-split-row${wrap ? ' dsh-diff-wrap' : ''}${isCurrentMatch ? ' dsh-diff-search-current' : ''}`}
       style={gutterStyleFor(gutterDigits)}
       data-diff-split-row=""
     >
@@ -357,7 +357,7 @@ const GapRow = memo(function GapRow({
     return (
       <button
         type="button"
-        className="df-gap-btn"
+        className="dsh-diff-gap-btn"
         disabled={item.loading || onExpandGap === undefined}
         data-diff-gap={item.gapIndex}
         onClick={() => onExpandGap?.(item.filePath, item.gapIndex, item.count === null ? 'down' : 'all')}
@@ -369,11 +369,11 @@ const GapRow = memo(function GapRow({
   }
 
   return (
-    <div className="df-gap-bar" data-diff-gap={item.gapIndex}>
+    <div className="dsh-diff-gap-bar" data-diff-gap={item.gapIndex}>
       {item.edge !== 'leading' && (
         <button
           type="button"
-          className="df-gap-step"
+          className="dsh-diff-gap-step"
           disabled={item.loading || onExpandGap === undefined}
           title={t('gap.expandDown', { count: String(EXPAND_STEP) })}
           onClick={() => onExpandGap?.(item.filePath, item.gapIndex, 'down')}
@@ -384,7 +384,7 @@ const GapRow = memo(function GapRow({
       {item.edge !== 'trailing' && (
         <button
           type="button"
-          className="df-gap-step"
+          className="dsh-diff-gap-step"
           disabled={item.loading || onExpandGap === undefined}
           title={t('gap.expandUp', { count: String(EXPAND_STEP) })}
           onClick={() => onExpandGap?.(item.filePath, item.gapIndex, 'up')}
@@ -392,10 +392,10 @@ const GapRow = memo(function GapRow({
           <IconChevronUpOutlineRegular size={12} />
         </button>
       )}
-      <span className="df-gap-label">{label}</span>
+      <span className="dsh-diff-gap-label">{label}</span>
       <button
         type="button"
-        className="df-gap-all"
+        className="dsh-diff-gap-all"
         disabled={item.loading || onExpandGap === undefined}
         onClick={() => onExpandGap?.(item.filePath, item.gapIndex, 'all')}
       >
@@ -423,7 +423,7 @@ const MeasuredSlot = memo(function MeasuredSlot({
     [index, wrap, onElement],
   )
   return (
-    <div ref={wrap ? refCb : undefined} data-df-index={index} className="df-slot">
+    <div ref={wrap ? refCb : undefined} data-dsh-diff-index={index} className="dsh-diff-slot">
       {children}
     </div>
   )
@@ -751,9 +751,9 @@ export const VirtualDiffView = forwardRef<VirtualDiffHandle, VirtualDiffViewProp
 
   const rootStyle = useMemo(
     (): CSSProperties => ({
-      '--df-gutter-w': `calc(${model.gutterDigits}ch + 20px)`,
-      '--df-line-h': `${CODE_LINE_HEIGHT}px`,
-      '--df-scroll-x': `${splitScrollX}px`,
+      '--dsh-diff-gutter-w': `calc(${model.gutterDigits}ch + 20px)`,
+      '--dsh-diff-line-h': `${CODE_LINE_HEIGHT}px`,
+      '--dsh-diff-scroll-x': `${splitScrollX}px`,
     }) as CSSProperties,
     [model.gutterDigits, splitScrollX],
   )
@@ -787,23 +787,23 @@ export const VirtualDiffView = forwardRef<VirtualDiffHandle, VirtualDiffViewProp
     switch (item.type) {
       case 'file-header':
         node = (
-          <div className="df-file-header-wrap" data-diff-file={item.file.path}>
+          <div className="dsh-diff-file-header-wrap" data-diff-file={item.file.path}>
             {renderFileHeader ? renderFileHeader(item.file, false) : (
-              <div className="df-default-file-header">{item.file.display}</div>
+              <div className="dsh-diff-default-file-header">{item.file.display}</div>
             )}
           </div>
         )
         break
       case 'notice':
         node = (
-          <div className={`df-notice-row df-notice-${item.tone}`} data-diff-notice="">
+          <div className={`dsh-diff-notice-row dsh-diff-notice-${item.tone}`} data-diff-notice="">
             {item.text}
           </div>
         )
         break
       case 'hunk-header':
         node = (
-          <div className="df-hunk-header" data-diff-hunk-header="">
+          <div className="dsh-diff-hunk-header" data-diff-hunk-header="">
             {item.header}
           </div>
         )
@@ -863,7 +863,7 @@ export const VirtualDiffView = forwardRef<VirtualDiffHandle, VirtualDiffViewProp
 
   return (
     <div
-      className="df-viewport-host"
+      className="dsh-diff-viewport-host"
       style={rootStyle}
       tabIndex={-1}
       onKeyDown={handleRootKeyDown}
@@ -873,12 +873,12 @@ export const VirtualDiffView = forwardRef<VirtualDiffHandle, VirtualDiffViewProp
       ))}
 
       {searchOpen && (
-        <div className="df-search-bar" role="search">
-          <IconSearchOutlineRegular size={14} className="df-search-icon" />
+        <div className="dsh-diff-search-bar" role="search">
+          <IconSearchOutlineRegular size={14} className="dsh-diff-search-icon" />
           <input
             ref={searchInputRef}
             type="text"
-            className="df-search-input"
+            className="dsh-diff-search-input"
             value={searchText}
             placeholder={t('toolbar.searchPlaceholder')}
             onChange={(e) => { setSearchText(e.target.value) }}
@@ -892,14 +892,14 @@ export const VirtualDiffView = forwardRef<VirtualDiffHandle, VirtualDiffViewProp
               }
             }}
           />
-          <span className="df-search-count">
+          <span className="dsh-diff-search-count">
             {searchMatches.length === 0
               ? t('toolbar.searchNoMatches')
               : `${matchCursor + 1} / ${searchMatches.length}`}
           </span>
           <button
             type="button"
-            className="df-icon-btn"
+            className="dsh-diff-icon-btn"
             aria-label={t('toolbar.searchPrev')}
             disabled={searchMatches.length === 0}
             onClick={() => { jumpMatch(-1) }}
@@ -908,7 +908,7 @@ export const VirtualDiffView = forwardRef<VirtualDiffHandle, VirtualDiffViewProp
           </button>
           <button
             type="button"
-            className="df-icon-btn"
+            className="dsh-diff-icon-btn"
             aria-label={t('toolbar.searchNext')}
             disabled={searchMatches.length === 0}
             onClick={() => { jumpMatch(1) }}
@@ -917,7 +917,7 @@ export const VirtualDiffView = forwardRef<VirtualDiffHandle, VirtualDiffViewProp
           </button>
           <button
             type="button"
-            className="df-icon-btn"
+            className="dsh-diff-icon-btn"
             aria-label={t('toolbar.close')}
             onClick={() => { setSearchOpen(false) }}
           >
@@ -929,31 +929,31 @@ export const VirtualDiffView = forwardRef<VirtualDiffHandle, VirtualDiffViewProp
       {topOverlay}
 
       {showPinnedHeader && activeFile !== undefined && renderFileHeader !== undefined && (
-        <div className="df-pinned-header" data-diff-pinned-file={activeFile.path}>
+        <div className="dsh-diff-pinned-header" data-diff-pinned-file={activeFile.path}>
           {renderFileHeader(activeFile, true)}
         </div>
       )}
 
       <div
         ref={scrollerRef}
-        className={`df-scroller${model.split ? ' df-mode-split' : ' df-mode-unified'}${wrap ? ' df-mode-wrap' : ' df-mode-nowrap'}`}
+        className={`dsh-diff-scroller${model.split ? ' dsh-diff-mode-split' : ' dsh-diff-mode-unified'}${wrap ? ' dsh-diff-mode-wrap' : ' dsh-diff-mode-nowrap'}`}
         data-diff-fast-scroll=""
         data-forge-changes-scroll=""
         onScroll={handleScroll}
         onWheel={handleWheel}
       >
-        <div className="df-track" style={trackStyle}>
-          <div className="df-window" style={sliceStyle}>
+        <div className="dsh-diff-track" style={trackStyle}>
+          <div className="dsh-diff-window" style={sliceStyle}>
             {renderedRows}
           </div>
         </div>
       </div>
 
       {model.split && !wrap && maxSplitScrollX > 0 && (
-        <div className="df-hscroll-bar" aria-label="Horizontal diff scroll">
+        <div className="dsh-diff-hscroll-bar" aria-label="Horizontal diff scroll">
           <input
             type="range"
-            className="df-hscroll-range"
+            className="dsh-diff-hscroll-range"
             min={0}
             max={maxSplitScrollX}
             value={splitScrollX}

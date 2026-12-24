@@ -725,37 +725,37 @@ export function ForgeChangesView({
     const hostFileUrl = data?.kind === 'change' ? data.fileUrls[file.path] : undefined
 
     return (
-      <div className="df-file-header">
+      <div className="dsh-diff-file-header">
         <button
           type="button"
-          className="df-file-path-btn"
+          className="dsh-diff-file-path-btn"
           title={file.previousPath ? `${file.previousPath} → ${file.path}` : file.path}
           onClick={() => { toggleFileExpanded(file) }}
         >
           <IconChevronDownOutlineRegular
             size={14}
-            className={`df-chevron${section.expanded ? '' : ' df-chevron-collapsed'}`}
+            className={`dsh-diff-chevron${section.expanded ? '' : ' dsh-diff-chevron-collapsed'}`}
           />
           <FileTypeIcon path={file.path} size={15} />
-          <span className="df-file-path-text">{file.path}</span>
+          <span className="dsh-diff-file-path-text">{file.path}</span>
         </button>
 
-        {badge !== '' && <span className="df-badge">{badge}</span>}
+        {badge !== '' && <span className="dsh-diff-badge">{badge}</span>}
 
         {!file.binary && (
-          <span className="df-counts">
-            <span className="df-added">+{GROUPED.format(file.additions)}</span>
-            <span className="df-deleted">−{GROUPED.format(file.deletions)}</span>
+          <span className="dsh-diff-counts">
+            <span className="dsh-diff-added">+{GROUPED.format(file.additions)}</span>
+            <span className="dsh-diff-deleted">−{GROUPED.format(file.deletions)}</span>
           </span>
         )}
 
         {writeSide === 'unstaged' && (
-          <span className="df-tools">
+          <span className="dsh-diff-tools">
             {isRestorable(file) && (
               <Tooltip label={t('file.restore')} side="bottom" delayMs={400}>
                 <button
                   type="button"
-                  className="df-select-chip"
+                  className="dsh-diff-select-chip"
                   disabled={writing}
                   onClick={() => { setRestoreTarget(file) }}
                 >
@@ -766,7 +766,7 @@ export function ForgeChangesView({
             <Tooltip label={t('file.stage')} side="bottom" delayMs={400}>
               <button
                 type="button"
-                className="df-icon-btn"
+                className="dsh-diff-icon-btn"
                 aria-label={t('file.stage')}
                 disabled={writing}
                 onClick={() => { void runLocalWrite('stage', [file]) }}
@@ -780,7 +780,7 @@ export function ForgeChangesView({
         {writeSide === 'staged' && (
           <button
             type="button"
-            className="df-select-chip"
+            className="dsh-diff-select-chip"
             disabled={writing}
             onClick={() => { void runLocalWrite('unstage', [file]) }}
           >
@@ -790,7 +790,7 @@ export function ForgeChangesView({
 
         <button
           type="button"
-          className="df-viewed-chip"
+          className="dsh-diff-viewed-chip"
           data-checked={isViewed ? '' : undefined}
           onClick={() => { toggleViewed(file) }}
         >
@@ -798,11 +798,11 @@ export function ForgeChangesView({
           <span>{t('file.viewed')}</span>
         </button>
 
-        <span className="df-tools">
+        <span className="dsh-diff-tools">
           <Tooltip label={t('file.copyPath')} side="bottom" delayMs={400}>
             <button
               type="button"
-              className="df-icon-btn"
+              className="dsh-diff-icon-btn"
               aria-label={t('file.copyPath')}
               onClick={() => {
                 if (transport.copyPath !== undefined) {
@@ -821,7 +821,7 @@ export function ForgeChangesView({
             <Tooltip label={t('toolbar.openFile')} side="bottom" delayMs={400}>
               <button
                 type="button"
-                className="df-icon-btn"
+                className="dsh-diff-icon-btn"
                 aria-label={t('toolbar.openFile')}
                 onClick={() => { transport.openLocalFile?.(file.path, data.worktree) }}
               >
@@ -834,7 +834,7 @@ export function ForgeChangesView({
             <Tooltip label={t('file.openHost')} side="bottom" delayMs={400}>
               <button
                 type="button"
-                className="df-icon-btn"
+                className="dsh-diff-icon-btn"
                 aria-label={t('file.openHost')}
                 onClick={() => { transport.openLink(hostFileUrl) }}
               >
@@ -848,25 +848,25 @@ export function ForgeChangesView({
   }, [viewedMarks, data, writeSide, writing, toggleFileExpanded, toggleViewed, runLocalWrite, transport, showToast, t])
 
   const composerOverlay = selection !== null ? (
-    <div className="df-composer" data-diff-comment-composer="">
-      <div className="df-composer-head">
+    <div className="dsh-diff-composer" data-diff-comment-composer="">
+      <div className="dsh-diff-composer-head">
         <span>{t('comment.addTitle', { range: formatRangeLabel(selection) })}</span>
         <button
           type="button"
-          className="df-select-chip"
+          className="dsh-diff-select-chip"
           onClick={() => { setSelection(null); setCommentBody('') }}
         >
           {t('file.cancel')}
         </button>
       </div>
       <textarea
-        className="df-composer-textarea"
+        className="dsh-diff-composer-textarea"
         value={commentBody}
         placeholder={t('comment.placeholder')}
         autoFocus
         onChange={(e) => { setCommentBody(e.target.value) }}
       />
-      <div className="df-composer-actions">
+      <div className="dsh-diff-composer-actions">
         <Button size="sm" variant="outline" disabled={commentBody.trim() === '' || commentBusy} onClick={() => { void handleQuoteComment() }}>
           {t('comment.addToInput')}
         </Button>
@@ -887,8 +887,8 @@ export function ForgeChangesView({
       : t('scope.baseDefault')
 
   return (
-    <div className="df-root" data-diff-fast={dataVariant} data-forge-changes={source.kind} onKeyDown={handleRootKeyDown}>
-      <div className="df-header">
+    <div className="dsh-diff-root" data-diff-fast={dataVariant} data-forge-changes={source.kind} onKeyDown={handleRootKeyDown}>
+      <div className="dsh-diff-header">
         {source.kind === 'local' ? (
           <>
             <Menu
@@ -909,7 +909,7 @@ export function ForgeChangesView({
               anchor={(
                 <button
                   type="button"
-                  className="df-select-chip"
+                  className="dsh-diff-select-chip"
                   aria-haspopup="menu"
                   aria-expanded={scopeMenuOpen}
                   onClick={() => { setScopeMenuOpen(v => !v) }}
@@ -950,7 +950,7 @@ export function ForgeChangesView({
                 anchor={(
                   <button
                     type="button"
-                    className="df-select-chip"
+                    className="dsh-diff-select-chip"
                     aria-haspopup="menu"
                     aria-expanded={baseMenuOpen}
                     onClick={() => { setBaseMenuOpen(v => !v) }}
@@ -964,7 +964,7 @@ export function ForgeChangesView({
             )}
           </>
         ) : (
-          <span className="df-selector-btn">{t('forge.changeTitle')}</span>
+          <span className="dsh-diff-selector-btn">{t('forge.changeTitle')}</span>
         )}
 
         {(source.kind === 'change' || scopeKind === 'branch') && (
@@ -989,7 +989,7 @@ export function ForgeChangesView({
             anchor={(
               <button
                 type="button"
-                className="df-select-chip"
+                className="dsh-diff-select-chip"
                 aria-haspopup="menu"
                 aria-expanded={commitMenuOpen}
                 onClick={() => { setCommitMenuOpen(v => !v) }}
@@ -1004,7 +1004,7 @@ export function ForgeChangesView({
         {writeSide === 'unstaged' && visibleFiles.length > 0 && (
           <button
             type="button"
-            className="df-select-chip"
+            className="dsh-diff-select-chip"
             disabled={writing}
             onClick={() => { void runLocalWrite('stage', visibleFiles) }}
           >
@@ -1014,7 +1014,7 @@ export function ForgeChangesView({
         {writeSide === 'staged' && visibleFiles.length > 0 && (
           <button
             type="button"
-            className="df-select-chip"
+            className="dsh-diff-select-chip"
             disabled={writing}
             onClick={() => { void runLocalWrite('unstage', visibleFiles) }}
           >
@@ -1022,22 +1022,22 @@ export function ForgeChangesView({
           </button>
         )}
 
-        <span className="df-spacer" />
+        <span className="dsh-diff-spacer" />
 
         {visibleFiles.length > 0 && (
-          <span className="df-counts">
-            <span className="df-muted">{`${totals.viewedCount}/${visibleFiles.length}`}</span>
-            <span className="df-added">+{GROUPED.format(totals.additions)}</span>
-            <span className="df-deleted">−{GROUPED.format(totals.deletions)}</span>
+          <span className="dsh-diff-counts">
+            <span className="dsh-diff-muted">{`${totals.viewedCount}/${visibleFiles.length}`}</span>
+            <span className="dsh-diff-added">+{GROUPED.format(totals.additions)}</span>
+            <span className="dsh-diff-deleted">−{GROUPED.format(totals.deletions)}</span>
           </span>
         )}
 
-        <span className="df-tools">
+        <span className="dsh-diff-tools">
           {toolbarRefresh && (
             <Tooltip label={t('toolbar.refresh')} side="bottom" delayMs={400}>
               <button
                 type="button"
-                className="df-icon-btn"
+                className="dsh-diff-icon-btn"
                 aria-label={t('toolbar.refresh')}
                 onClick={() => { setRefreshTick(n => n + 1) }}
               >
@@ -1049,7 +1049,7 @@ export function ForgeChangesView({
           <Tooltip label={t('toolbar.search')} side="bottom" delayMs={400}>
             <button
               type="button"
-              className="df-icon-btn"
+              className="dsh-diff-icon-btn"
               aria-pressed={searchOpen}
               aria-label={t('toolbar.search')}
               onClick={() => {
@@ -1064,7 +1064,7 @@ export function ForgeChangesView({
           <Tooltip label={t(anyExpanded ? 'toolbar.collapseAll' : 'toolbar.expandAll')} side="bottom" delayMs={400}>
             <button
               type="button"
-              className="df-icon-btn"
+              className="dsh-diff-icon-btn"
               aria-label={t(anyExpanded ? 'toolbar.collapseAll' : 'toolbar.expandAll')}
               disabled={visibleFiles.length === 0}
               onClick={toggleExpandAll}
@@ -1076,19 +1076,19 @@ export function ForgeChangesView({
           <Tooltip label={t(split ? 'toolbar.unified' : 'toolbar.split')} side="bottom" delayMs={400}>
             <button
               type="button"
-              className="df-icon-btn"
+              className="dsh-diff-icon-btn"
               aria-pressed={split}
               aria-label={t('toolbar.split')}
               onClick={() => { setSplit(v => !v) }}
             >
-              <IconCompareSplitOutlineRegular className={split ? 'df-compare-rotated' : undefined} />
+              <IconCompareSplitOutlineRegular className={split ? 'dsh-diff-compare-rotated' : undefined} />
             </button>
           </Tooltip>
 
           <Tooltip label={t(wrap ? 'toolbar.nowrap' : 'toolbar.wrap')} side="bottom" delayMs={400}>
             <button
               type="button"
-              className="df-icon-btn"
+              className="dsh-diff-icon-btn"
               aria-pressed={wrap}
               aria-label={t('toolbar.wrap')}
               onClick={() => { setWrap(v => !v) }}
@@ -1100,7 +1100,7 @@ export function ForgeChangesView({
           <Tooltip label={t('toolbar.toggleTree')} side="bottom" delayMs={400}>
             <button
               type="button"
-              className="df-icon-btn"
+              className="dsh-diff-icon-btn"
               aria-pressed={treeOpen}
               aria-label={t('toolbar.toggleTree')}
               disabled={allFiles.length === 0}
@@ -1113,12 +1113,12 @@ export function ForgeChangesView({
       </div>
 
       {allFiles.length > 0 && (
-        <div className="df-subbar">
+        <div className="dsh-diff-subbar">
           {(['all', 'interface', 'implementation', 'test'] as const).map(layer => (
             <button
               key={layer}
               type="button"
-              className="df-select-chip"
+              className="dsh-diff-select-chip"
               data-active={layerFilter === layer ? '' : undefined}
               onClick={() => { setLayerFilter(layer) }}
             >
@@ -1127,7 +1127,7 @@ export function ForgeChangesView({
           ))}
           <button
             type="button"
-            className="df-select-chip"
+            className="dsh-diff-select-chip"
             data-active={hideTests ? '' : undefined}
             onClick={() => {
               setHideTests((v) => {
@@ -1139,13 +1139,13 @@ export function ForgeChangesView({
           >
             {t('layer.hideTests')}
           </button>
-          <span className="df-spacer" />
-          <span className="df-muted">{t('toolbar.filesCount', { count: String(visibleFiles.length) })}</span>
+          <span className="dsh-diff-spacer" />
+          <span className="dsh-diff-muted">{t('toolbar.filesCount', { count: String(visibleFiles.length) })}</span>
         </div>
       )}
 
       {toast !== null && (
-        <div className="df-banner df-banner-toast" role="status">
+        <div className="dsh-diff-banner dsh-diff-banner-toast" role="status">
           <span>{toast.message}</span>
           {toast.undo !== undefined && (
             <Button size="sm" variant="outline" onClick={() => { const fn = toast.undo; setToast(null); fn?.() }}>
@@ -1156,13 +1156,13 @@ export function ForgeChangesView({
       )}
 
       {data?.kind === 'local' && data.omitted > 0 && (
-        <div className="df-banner">{t('status.omitted', { count: String(data.omitted) })}</div>
+        <div className="dsh-diff-banner">{t('status.omitted', { count: String(data.omitted) })}</div>
       )}
       {data?.kind === 'change' && data.localAhead !== null && data.localAhead > 0 && (
-        <div className="df-banner">{t('status.stale', { count: String(data.localAhead) })}</div>
+        <div className="dsh-diff-banner">{t('status.stale', { count: String(data.localAhead) })}</div>
       )}
 
-      <div className="df-body">
+      <div className="dsh-diff-body">
         {treeOpen && allFiles.length > 0 && (
           <FileTree
             tree={fileTree}
@@ -1176,16 +1176,16 @@ export function ForgeChangesView({
         )}
 
         {!activated || (loading && data === null) ? (
-          <div className="df-status" role="status">{t('status.loading')}</div>
+          <div className="dsh-diff-status" role="status">{t('status.loading')}</div>
         ) : errorMsg !== null && data === null ? (
-          <div className="df-status" role="status">
+          <div className="dsh-diff-status" role="status">
             <span>{errorMsg}</span>
             <Button size="sm" variant="outline" onClick={() => { setRefreshTick(n => n + 1) }}>
               {t('status.retry')}
             </Button>
           </div>
         ) : visibleFiles.length === 0 ? (
-          <div className="df-status">{t('status.empty')}</div>
+          <div className="dsh-diff-status">{t('status.empty')}</div>
         ) : (
           <VirtualDiffView
             ref={diffRef}

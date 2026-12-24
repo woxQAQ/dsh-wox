@@ -1,0 +1,7 @@
+# Mount enhanced font settings: Host system font enumeration + independent UI font
+# + monospace-filtered code/terminal pickers, shadowing stock settings.general.item
+# `font-size` reversibly. Removing or disabling this bundle restores stock font rows.
+- insert:
+    - id: fonts
+      name: dsh-fonts
+      config: {}

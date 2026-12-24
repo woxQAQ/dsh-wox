@@ -6,10 +6,12 @@ Personal [DeepSeek Harness (`dsh`)](https://github.com/deepseek-ai/deepseek-harn
 - `plugins/dsh-llm-agy-acp/` — Local `agy acp` LLM provider plugin bundle
 - `plugins/dsh-sidebar-enhance/` — Two-level extensible left sidebar plugin (fixed L1 activity icon rail + pluggable L2 section panels)
 - `plugins/dsh-file-icons/` — Extensible custom file-type icon plugin (Nix & Justfile icons across file tree, preview tabs, deliverables, and attachments)
+- `plugins/dsh-fonts/` — System font picker, monospace-only code/terminal filtering, and independent UI font configuration in General Settings
 - `plugins/dsh-mermaid/` — Zero-dependency native Mermaid SVG renderer for Chat Markdown fences (`mermaid`/`mmd`) and standalone `.mmd`/`.mermaid` previews
 - `plugins/dsh-plugin-manager-fast/` — Async, cached drop-in replacement for `@deepseek-ai/dsh-plugin-manager` eliminating `listBundles()` event-loop stalls
 - `plugins/dsh-subprocess-fast/` — Non-blocking, cached drop-in replacement for `@deepseek-ai/dsh-subprocess-local` eliminating Linux `systemctl kill` `spawnSync` stalls and redundant `/proc/net/unix` + `process.env` scans
 - `plugins/dsh-diff-fast/` — Virtualized, non-blocking diff viewer replacing Deliverables (`changes-review`), Forge (`forge-changes` / `forge.review.detail`), and in-session tool-call & Markdown `diff`/`patch` views
+- `plugins/dsh-session-switch-fast/` — Zero-jank session switching plugin that pre-aligns right-sidebar layout tracks before React renders and suppresses 240ms `grid-template-columns` reflow transitions across session switches
 - `nix/` & `flake.nix` — Reproducible Nix packaging pulling `dsh` directly from [`numtide/llm-agents.nix`](https://github.com/numtide/llm-agents.nix) and exporting `homeManagerModules.default`
 
 ## Usage
@@ -30,10 +32,12 @@ nix build .#dsh-desktop-entry  # optional .desktop entry & `dsh-desktop` wrapper
 nix build .#dsh-llm-agy-acp    # local `agy acp` LLM provider plugin bundle
 nix build .#dsh-sidebar-enhance # two-level extensible left sidebar plugin bundle
 nix build .#dsh-file-icons      # Nix & Justfile file-type icon plugin bundle
+nix build .#dsh-fonts           # system font picker & independent UI font plugin bundle
 nix build .#dsh-mermaid         # zero-dependency native Mermaid SVG renderer plugin bundle
 nix build .#dsh-plugin-manager-fast # async, cached drop-in PluginManager bundle
 nix build .#dsh-subprocess-fast # non-blocking, cached Linux-scope LocalSubprocessRuntime bundle
 nix build .#dsh-diff-fast       # virtualized, non-blocking Deliverables + Forge diff viewer bundle
+nix build .#dsh-session-switch-fast # zero-jank rightbar pre-alignment & session-switch transition guard bundle
 nix build .#dsh                # dsh re-exported from llm-agents
 ```
 
@@ -90,10 +94,12 @@ in
         dshWox.dsh-llm-agy-acp
         dshWox.dsh-sidebar-enhance
         dshWox.dsh-file-icons
+        dshWox.dsh-fonts
         dshWox.dsh-mermaid
         dshWox.dsh-plugin-manager-fast
         dshWox.dsh-subprocess-fast
         dshWox.dsh-diff-fast
+        dshWox.dsh-session-switch-fast
       ];
     };
   };

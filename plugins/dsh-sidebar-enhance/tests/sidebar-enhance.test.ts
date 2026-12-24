@@ -32,9 +32,14 @@ interface FakeHarness {
   addSlot(name: string, entry: SlotEntryMetadata): () => void
   setMainPanelExternally(id: MainPanelId | null): void
   setDrawerMode(drawer: boolean, collapsed?: boolean): void
+  flushLayoutGeometry(): void
 }
 
-function createHarness(options?: { autoCollapseOnMainPanel?: boolean; defaultSection?: string }): FakeHarness {
+function createHarness(options?: {
+  autoCollapseOnMainPanel?: boolean
+  defaultSection?: string
+  deferredGeometrySync?: boolean
+}): FakeHarness {
   const slots = new Map<string, SlotEntryMetadata[]>()
   const panelPins = createPanelPins()
   const state = {
@@ -52,16 +57,25 @@ function createHarness(options?: { autoCollapseOnMainPanel?: boolean; defaultSec
     getSlotEntries: (slotName: string) => slots.get(slotName) ?? [],
     getActiveMainPanelId: () => state.activeMainPanel,
     selectMainPanel: (id: MainPanelId | null) => {
+      const changed = state.activeMainPanel !== id
       state.activeMainPanel = id
       if (state.drawer) {
         state.collapsed = true
-        controller.syncLayoutGeometry(state.collapsed, state.drawer)
+        if (!options?.deferredGeometrySync) {
+          controller.syncLayoutGeometry(state.collapsed, state.drawer)
+        }
+      }
+      // Mirror real `ctx.layout.selectPanel()`: notifies `panelInfo` subscribers synchronously.
+      if (changed) {
+        controller.syncMainPanel(id)
       }
     },
     toggleLayoutSidebar: () => {
       state.toggleCount += 1
       state.collapsed = !state.collapsed
-      controller.syncLayoutGeometry(state.collapsed, state.drawer)
+      if (!options?.deferredGeometrySync) {
+        controller.syncLayoutGeometry(state.collapsed, state.drawer)
+      }
     },
     getWorkspacesLabel: () => 'Workspaces',
     getUnpinnedPanelIds: () => panelPins.unpinned.getSnapshot(),
@@ -99,6 +113,9 @@ function createHarness(options?: { autoCollapseOnMainPanel?: boolean; defaultSec
     setDrawerMode(drawer, collapsed) {
       state.drawer = drawer
       if (collapsed !== undefined) state.collapsed = collapsed
+      controller.syncLayoutGeometry(state.collapsed, state.drawer)
+    },
+    flushLayoutGeometry() {
       controller.syncLayoutGeometry(state.collapsed, state.drawer)
     },
   }
@@ -218,6 +235,45 @@ describe('LeftSidebarController two-level navigation behavior', () => {
     expect(h.state.activeMainPanel).toBe('schedules' as MainPanelId)
     expect(h.state.collapsed).toBe(false)
     expect(h.controller.state.getSnapshot().activePaneSectionId).toBe('schedules')
+  })
+
+  it('does not double-toggle L2 when selectMainPanel notifies panelInfo synchronously before React commits geometry', () => {
+    const h = createHarness({ deferredGeometrySync: true })
+    h.addSlot('sidebar.panellist', { id: 'plugins', order: 10, label: 'Plugins' })
+    h.addSlot('sidebar.panellist', { id: 'schedules', order: 20, label: 'Schedules' })
+    h.addSlot('sidebar.panellist', { id: 'forge-review', order: 30, label: 'Code Review' })
+
+    // Switching from Workspaces to a main-only L1 section must toggle layout sidebar exactly once.
+    h.controller.activateSection('forge-review')
+    expect(h.state.activeMainPanel).toBe('forge-review' as MainPanelId)
+    expect(h.state.toggleCount).toBe(1)
+    expect(h.state.collapsed).toBe(true)
+    expect(h.controller.state.getSnapshot().collapsed).toBe(true)
+
+    // Switching to another main-only section even before React flushes `syncLayoutGeometry()` must stay collapsed.
+    h.controller.activateSection('schedules')
+    expect(h.state.activeMainPanel).toBe('schedules' as MainPanelId)
+    expect(h.state.toggleCount).toBe(1)
+    expect(h.state.collapsed).toBe(true)
+
+    // React commits collapsed geometry, then returning to Workspaces expands exactly once.
+    h.flushLayoutGeometry()
+    h.controller.activateSection(WORKSPACES_SECTION_ID)
+    expect(h.state.activeMainPanel).toBeNull()
+    expect(h.state.toggleCount).toBe(2)
+    expect(h.state.collapsed).toBe(false)
+
+    // `selectSection()` targeting a main-only panel also toggles exactly once without re-entrant cancellation.
+    h.controller.selectSection('plugins')
+    expect(h.state.activeMainPanel).toBe('plugins' as MainPanelId)
+    expect(h.state.toggleCount).toBe(3)
+    expect(h.state.collapsed).toBe(true)
+
+    // External return to Conversation restores L2 exactly once.
+    h.setMainPanelExternally(null)
+    expect(h.controller.activeSectionId).toBe(WORKSPACES_SECTION_ID)
+    expect(h.state.toggleCount).toBe(4)
+    expect(h.state.collapsed).toBe(false)
   })
 
   it('respects panel pin state for customizable panellist entries while keeping plugins fixed', () => {
@@ -465,14 +521,26 @@ describe('Built plugin bundle & DSH manifest verification', () => {
     emitSlot('sidebar.toggle.badge')
     expect(injected.hooks.hasToggleBadge.getSnapshot()).toBe(true)
 
-    // Geometry-only layout ticks that keep the same activePanelId must not trigger spurious sidebar toggles.
-    slotEntries.set('sidebar.panellist', [{ options: { id: 'plugins', order: 10, label: 'Plugins' } }])
+    // Switching to a main-only L1 section via `ctx.leftSidebar.activateSection()` must toggle once,
+    // not twice via re-entrant `layout.panelInfo` notification.
+    slotEntries.set('sidebar.panellist', [
+      { options: { id: 'plugins', order: 10, label: 'Plugins' } },
+      { options: { id: 'forge-review', order: 20, label: 'Code Review' } },
+    ])
     emitSlot('sidebar.panellist')
-    panelInfoStore.set({ activePanelId: 'plugins' as MainPanelId })
-    const togglesAfterSelect = layoutToggles
-    // Emit a new object with the same activePanelId (simulates layout store geometry update).
-    panelInfoStore.set({ activePanelId: 'plugins' as MainPanelId })
-    expect(layoutToggles).toBe(togglesAfterSelect)
+    const leftSidebar = providedServices.get('leftSidebar') as {
+      activateSection: (id: string) => void
+      activeSectionId: string
+    }
+    const togglesBeforeActivate = layoutToggles
+    leftSidebar.activateSection('forge-review')
+    expect(leftSidebar.activeSectionId).toBe('forge-review')
+    expect(panelInfoStore.getSnapshot().activePanelId).toBe('forge-review' as MainPanelId)
+    expect(layoutToggles).toBe(togglesBeforeActivate + 1)
+
+    // Geometry-only layout ticks that keep the same activePanelId must not trigger spurious sidebar toggles.
+    panelInfoStore.set({ activePanelId: 'forge-review' as MainPanelId })
+    expect(layoutToggles).toBe(togglesBeforeActivate + 1)
 
     // Verify clean teardown removes provided service.
     for (const dispose of cleanups) dispose()

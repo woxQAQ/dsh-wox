@@ -1,0 +1,4 @@
+{
+  "name": "Session Switch Fast",
+  "description": "Pre-aligns right-sidebar layout tracks before React renders and suppresses 240ms grid reflow animations during session switches."
+}

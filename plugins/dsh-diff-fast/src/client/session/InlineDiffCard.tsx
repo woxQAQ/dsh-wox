@@ -133,23 +133,23 @@ export function InlineDiffCard({
     (file: DiffFileSectionInput) => {
       const isCollapsed = collapsedFiles.has(file.path)
       return (
-        <div className="df-file-header">
+        <div className="dsh-diff-file-header">
           <button
             type="button"
-            className="df-file-path-btn"
+            className="dsh-diff-file-path-btn"
             aria-expanded={!isCollapsed}
             onClick={() => { toggleFile(file.path) }}
           >
             <IconChevronDownOutlineRegular
               size={13}
-              className={`df-chevron${isCollapsed ? ' df-chevron-collapsed' : ''}`}
+              className={`dsh-diff-chevron${isCollapsed ? ' dsh-diff-chevron-collapsed' : ''}`}
             />
             <FileTypeIcon path={file.path} size={14} />
-            <span className="df-file-path-text" title={file.display}>{file.display}</span>
+            <span className="dsh-diff-file-path-text" title={file.display}>{file.display}</span>
           </button>
-          <span className="df-counts">
-            {file.additions > 0 && <span className="df-added">+{GROUPED.format(file.additions)}</span>}
-            {file.deletions > 0 && <span className="df-deleted">−{GROUPED.format(file.deletions)}</span>}
+          <span className="dsh-diff-counts">
+            {file.additions > 0 && <span className="dsh-diff-added">+{GROUPED.format(file.additions)}</span>}
+            {file.deletions > 0 && <span className="dsh-diff-deleted">−{GROUPED.format(file.deletions)}</span>}
           </span>
         </div>
       )
@@ -161,12 +161,12 @@ export function InlineDiffCard({
 
   return (
     <div
-      className={className ? `df-inline-card ${className}` : 'df-inline-card'}
+      className={className ? `dsh-diff-inline-card ${className}` : 'dsh-diff-inline-card'}
       data-diff-fast={`session-${variant}`}
       data-diff=""
     >
-      <div className="df-inline-header">
-        <span className="df-inline-title">
+      <div className="dsh-diff-inline-header">
+        <span className="dsh-diff-inline-title">
           {singleFile !== undefined && singleFile.path.length > 0 ? (
             <>
               <FileTypeIcon path={singleFile.path} size={14} />
@@ -178,24 +178,24 @@ export function InlineDiffCard({
               <span>{t('toolbar.filesCount', { count: String(sections.length) })}</span>
             </>
           ) : (
-            <span className="df-inline-lang">{langLabel ?? 'diff'}</span>
+            <span className="dsh-diff-inline-lang">{langLabel ?? 'diff'}</span>
           )}
         </span>
 
         {(totals.additions > 0 || totals.deletions > 0) && (
-          <span className="df-counts">
-            {totals.additions > 0 && <span className="df-added">+{GROUPED.format(totals.additions)}</span>}
-            {totals.deletions > 0 && <span className="df-deleted">−{GROUPED.format(totals.deletions)}</span>}
+          <span className="dsh-diff-counts">
+            {totals.additions > 0 && <span className="dsh-diff-added">+{GROUPED.format(totals.additions)}</span>}
+            {totals.deletions > 0 && <span className="dsh-diff-deleted">−{GROUPED.format(totals.deletions)}</span>}
           </span>
         )}
 
-        <span className="df-spacer" />
+        <span className="dsh-diff-spacer" />
 
-        <span className="df-tools">
+        <span className="dsh-diff-tools">
           <Tooltip label={t('toolbar.search')} side="top" delayMs={400}>
             <button
               type="button"
-              className="df-icon-btn df-inline-btn"
+              className="dsh-diff-icon-btn dsh-diff-inline-btn"
               aria-pressed={searchOpen}
               aria-label={t('toolbar.search')}
               onClick={() => {
@@ -211,13 +211,13 @@ export function InlineDiffCard({
             <Tooltip label={t(split ? 'toolbar.unified' : 'toolbar.split')} side="top" delayMs={400}>
               <button
                 type="button"
-                className="df-icon-btn df-inline-btn"
+                className="dsh-diff-icon-btn dsh-diff-inline-btn"
                 aria-pressed={split}
                 aria-label={t('toolbar.split')}
                 data-inline-tool="split"
                 onClick={() => { setSplit(v => !v) }}
               >
-                <IconCompareSplitOutlineRegular className={split ? 'df-compare-rotated' : undefined} />
+                <IconCompareSplitOutlineRegular className={split ? 'dsh-diff-compare-rotated' : undefined} />
               </button>
             </Tooltip>
           )}
@@ -225,7 +225,7 @@ export function InlineDiffCard({
           <Tooltip label={t(wrap ? 'toolbar.nowrap' : 'toolbar.wrap')} side="top" delayMs={400}>
             <button
               type="button"
-              className="df-icon-btn df-inline-btn"
+              className="dsh-diff-icon-btn dsh-diff-inline-btn"
               aria-pressed={wrap}
               aria-label={t('toolbar.wrap')}
               data-inline-tool="wrap"
@@ -238,7 +238,7 @@ export function InlineDiffCard({
           <Tooltip label={t(copied ? 'toolbar.copied' : 'toolbar.copy')} side="top" delayMs={400}>
             <button
               type="button"
-              className="df-icon-btn df-inline-btn"
+              className="dsh-diff-icon-btn dsh-diff-inline-btn"
               aria-label={t(copied ? 'toolbar.copied' : 'toolbar.copy')}
               data-inline-tool="copy"
               onClick={onCopy}
@@ -251,7 +251,7 @@ export function InlineDiffCard({
             <Tooltip label={t(expanded ? 'toolbar.collapseDiff' : 'toolbar.expandDiff')} side="top" delayMs={400}>
               <button
                 type="button"
-                className="df-icon-btn df-inline-btn"
+                className="dsh-diff-icon-btn dsh-diff-inline-btn"
                 aria-expanded={expanded}
                 aria-label={t(expanded ? 'toolbar.collapseDiff' : 'toolbar.expandDiff')}
                 data-inline-tool="expand"
@@ -264,7 +264,7 @@ export function InlineDiffCard({
         </span>
       </div>
 
-      <div className="df-inline-viewport" style={{ height: `${viewportHeightPx}px` }}>
+      <div className="dsh-diff-inline-viewport" style={{ height: `${viewportHeightPx}px` }}>
         <VirtualDiffView
           ref={diffRef}
           model={model}
@@ -280,7 +280,7 @@ export function InlineDiffCard({
       {isOverflowingCompact && (
         <button
           type="button"
-          className="df-inline-footer"
+          className="dsh-diff-inline-footer"
           aria-expanded={expanded}
           onClick={() => { setExpanded(v => !v) }}
         >

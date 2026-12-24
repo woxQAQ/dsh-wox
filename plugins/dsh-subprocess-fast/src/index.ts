@@ -12,6 +12,7 @@ import { constants } from 'node:fs'
 import { access, stat } from 'node:fs/promises'
 import { userInfo } from 'node:os'
 import { delimiter, extname, isAbsolute, resolve } from 'node:path'
+import { performance } from 'node:perf_hooks'
 import type { Duplex } from 'node:stream'
 import { Context } from '@deepseek-ai/cordis'
 import type * as NodePty from 'node-pty'
@@ -27,7 +28,6 @@ import type {
 } from '@deepseek-ai/dsh-subprocess'
 import {
   bindManagedProcess,
-  childEnv,
   spawnSubprocess,
   validateSubprocessSpec,
 } from './spawn.ts'
@@ -95,6 +95,8 @@ export class LocalSubprocessRuntime extends SubprocessRuntime {
     confirmManager: () => confirmLinuxManager(),
     launcherIdentity: () => systemdRunIdentity(),
   })
+  /** Positive PATH resolution cache (short TTL, bounded size) to avoid scanning 50+ PATH dirs per command. */
+  private readonly executableCache = new Map<string, { readonly path: string; readonly expiresAt: number }>()
   /** Scope decision of the launch in progress; selectContainmentMode sets it immediately before the launch reads it. */
   private linuxScopeDecision: Extract<LinuxScopeDecision, { kind: 'scope' }> | undefined
   /** Test hook for platform process inspection; production resolves lazily on terminal spawn. */
@@ -172,14 +174,46 @@ export class LocalSubprocessRuntime extends SubprocessRuntime {
   ): Promise<string> {
     if (command.length === 0) throw new Error('subprocess-local: executable must be non-empty')
     signal?.throwIfAborted()
-    const environment = childEnv(env)
     const absolute = isAbsolute(command)
     if (!absolute && (command.includes('/') || (process.platform === 'win32' && command.includes('\\')))) {
       throw new Error(
         `subprocess-local: command ${JSON.stringify(command)} is a relative path; use an absolute path or a bare PATH name`,
       )
     }
-    const candidates = absolute ? [command] : this.executableCandidates(command, environment)
+    if (absolute) {
+      let executable = false
+      try {
+        executable = await isExecutableFile(command)
+      } catch (_unusableCandidate) {
+        // Unreadable or missing absolute path receives the stable not-found error below.
+      }
+      signal?.throwIfAborted()
+      if (executable) return command
+      throw new SubprocessExecutableNotFoundError(
+        `subprocess-local: command ${JSON.stringify(command)} is not an executable file`,
+      )
+    }
+
+    const pathValue = resolveEnvVar(env, 'PATH') ?? ''
+    const pathExtValue = process.platform === 'win32' && extname(command) === ''
+      ? (resolveEnvVar(env, 'PATHEXT') ?? '.COM;.EXE;.BAT;.CMD')
+      : ''
+    const hasRelativePathEntry = pathValue.split(delimiter).some(dir => dir === '' || !isAbsolute(dir))
+    const cacheKey = `${command}\0${pathValue}\0${pathExtValue}\0${hasRelativePathEntry ? process.cwd() : ''}`
+    const cached = this.executableCache.get(cacheKey)
+    if (cached !== undefined && performance.now() < cached.expiresAt) {
+      let stillExecutable = false
+      try {
+        stillExecutable = await isExecutableFile(cached.path)
+      } catch (_staleCacheEntry) {
+        // Evict and rescan PATH below if the cached executable disappeared or lost execute permission.
+      }
+      signal?.throwIfAborted()
+      if (stillExecutable) return cached.path
+      this.executableCache.delete(cacheKey)
+    }
+
+    const candidates = this.executableCandidates(command, pathValue, pathExtValue)
     for (const candidate of candidates) {
       signal?.throwIfAborted()
       let executable = false
@@ -190,19 +224,23 @@ export class LocalSubprocessRuntime extends SubprocessRuntime {
         // the final miss receives one stable error.
       }
       signal?.throwIfAborted()
-      if (executable) return candidate
+      if (executable) {
+        if (this.executableCache.size >= EXECUTABLE_CACHE_MAX_ENTRIES) {
+          const oldest = this.executableCache.keys().next().value
+          if (oldest !== undefined) this.executableCache.delete(oldest)
+        }
+        this.executableCache.set(cacheKey, { path: candidate, expiresAt: performance.now() + EXECUTABLE_CACHE_TTL_MS })
+        return candidate
+      }
     }
     signal?.throwIfAborted()
-    throw new SubprocessExecutableNotFoundError(absolute
-      ? `subprocess-local: command ${JSON.stringify(command)} is not an executable file`
-      : `subprocess-local: command ${JSON.stringify(command)} was not found on PATH`)
+    throw new SubprocessExecutableNotFoundError(
+      `subprocess-local: command ${JSON.stringify(command)} was not found on PATH`,
+    )
   }
 
-  private executableCandidates(command: string, env: NodeJS.ProcessEnv): string[] {
-    const path = environmentValue(env, 'PATH') ?? ''
-    const extensions = process.platform === 'win32' && extname(command) === ''
-      ? (environmentValue(env, 'PATHEXT') ?? '.COM;.EXE;.BAT;.CMD').split(';')
-      : ['']
+  private executableCandidates(command: string, path: string, pathExt: string): string[] {
+    const extensions = pathExt.length > 0 ? pathExt.split(';') : ['']
     return path.split(delimiter).flatMap(directory =>
       extensions.map(extension => resolve(process.cwd(), directory, command + extension)))
   }
@@ -220,7 +258,9 @@ export class LocalSubprocessRuntime extends SubprocessRuntime {
       const linuxScope = containmentMode === 'linux-scope' ? this.linuxScopeDecision : undefined
       const launch = linuxScope === undefined
         ? launchWindowsJob(spec, env)
-        : launchLinuxScope(spec, env, linuxScope.literalArgv)
+        : launchLinuxScope(spec, env, linuxScope.literalArgv, {
+            ...linuxScope.cgroupParentDir === undefined ? {} : { cgroupParentDir: linuxScope.cgroupParentDir },
+          })
       handle = bindManagedProcess(spec, launch, binding)
       if (linuxScope !== undefined) this.watchLinuxScopeStart(handle.done, linuxScope.generation)
     }
@@ -330,7 +370,12 @@ export class LocalSubprocessRuntime extends SubprocessRuntime {
     try {
       scope = linuxScope === undefined
         ? undefined
-        : prepareLinuxTerminalScope(launch, { ...activity?.env ?? env, PWD: spec.cwd, TERM: spec.terminalType }, linuxScope.literalArgv)
+        : prepareLinuxTerminalScope(
+            launch,
+            { ...activity?.env ?? env, PWD: spec.cwd, TERM: spec.terminalType },
+            linuxScope.literalArgv,
+            { ...linuxScope.cgroupParentDir === undefined ? {} : { cgroupParentDir: linuxScope.cgroupParentDir } },
+          )
       if (scope !== undefined) { options.cwd = scope.cwd; options.env = scope.env }
       terminal = loadNodePty().spawn(
         scope?.command ?? file,
@@ -376,6 +421,9 @@ export class LocalSubprocessRuntime extends SubprocessRuntime {
   }
 }
 
+const EXECUTABLE_CACHE_TTL_MS = 2_000
+const EXECUTABLE_CACHE_MAX_ENTRIES = 256
+
 /** Whether `path` is a regular file the current user may execute; rejects when `path` cannot be inspected. */
 async function isExecutableFile(path: string): Promise<boolean> {
   if (!(await stat(path)).isFile()) return false
@@ -383,12 +431,23 @@ async function isExecutableFile(path: string): Promise<boolean> {
   return true
 }
 
-/** Read a Windows environment key using the platform's case-insensitive semantics. */
-function environmentValue(env: NodeJS.ProcessEnv, name: 'PATH' | 'PATHEXT'): string | undefined {
-  const exact = env[name]
+/** Read a PATH/PATHEXT variable from explicit overrides or `process.env` without full env scrubbing. */
+function resolveEnvVar(
+  override: Readonly<Record<string, string>> | undefined,
+  name: 'PATH' | 'PATHEXT',
+): string | undefined {
+  if (override !== undefined) {
+    if (Object.hasOwn(override, name)) return override[name]
+    if (process.platform === 'win32') {
+      const normalized = name.toUpperCase()
+      const match = Object.entries(override).find(([key]) => key.toUpperCase() === normalized)
+      if (match !== undefined) return match[1]
+    }
+  }
+  const exact = process.env[name]
   if (exact !== undefined || process.platform !== 'win32') return exact
   const normalized = name.toUpperCase()
-  return Object.entries(env).find(([key]) => key.toUpperCase() === normalized)?.[1]
+  return Object.entries(process.env).find(([key]) => key.toUpperCase() === normalized)?.[1]
 }
 
 export default LocalSubprocessRuntime

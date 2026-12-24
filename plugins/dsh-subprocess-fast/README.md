@@ -13,7 +13,8 @@ Under Linux user-systemd scope containment, stock `dsh-subprocess-local` blocks 
 
 `dsh-subprocess-fast` preserves full systemd-scope containment and host-exit teardown invariants while:
 
-- Making `SystemdScopeOwner.signal()` and `releaseEmptyRange()` non-blocking (`execFile` via serialized `pendingSignals`), keeping only `terminateForHostExit()` synchronous.
-- Reading `XDG_RUNTIME_DIR` and `PATH` directly in manager/launcher probes and short-TTL caching `managerEnvironment()` (invalidating immediately when key env vars change).
-- Caching positive `LinuxScopeSelector` manager/launcher confirmation for 2 s (still invalidated immediately on `scopeNotStarted`).
-- Preserving proven scope-exit observations in `rangeActive()` so concurrent `terminate()` + `release()` does not spawn duplicate `systemctl show` probes.
+- Discovering the verified cgroup v2 transient-scope parent directory during `probeLinuxScope()` and observing `cgroup.events` directly in `SystemdScopeOwner`, eliminating both `systemctl --user show` and `systemctl --user kill` child-process spawns on clean exits while falling back to `systemctl` whenever survivors remain or cgroupfs is unavailable.
+- Making fallback `SystemdScopeOwner.signal()` and `releaseEmptyRange()` non-blocking (`execFile` via serialized `pendingSignals`), keeping only `terminateForHostExit()` synchronous.
+- Sharing a single short-TTL cached `scrubbedParentEnv()` snapshot across `childEnv()`, `targetEnvironment()`, `runnerEnvironment()`, and `managerEnvironment()`, invalidating immediately when key environment variables change.
+- Reading `PATH`/`PATHEXT` directly in `resolveExecutable()` with a bounded, deletion-validated positive cache to avoid repeated full-`PATH` `stat()` storms.
+- Caching positive `LinuxScopeSelector` manager/launcher confirmation for 2 s (still invalidated immediately on `scopeNotStarted`) and performing normal exit launch-file cleanup asynchronously.
