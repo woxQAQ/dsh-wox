@@ -124,6 +124,7 @@ export class CodeBrowserStore {
   private toastTimer: ReturnType<typeof setTimeout> | null = null
   private jumpToken = 1
   private highlightReqSeq = 0
+  private rootGeneration = 0
   private lspStatusTimer: ReturnType<typeof setTimeout> | null = null
 
   private state: CodeBrowserSnapshot = {
@@ -253,6 +254,7 @@ export class CodeBrowserStore {
     writeStorage(STORAGE_ROOT_KEY, trimmed)
 
     if (changed) {
+      this.rootGeneration += 1
       this.setState(s => ({
         ...s,
         root: trimmed,
@@ -368,20 +370,40 @@ export class CodeBrowserStore {
       return { ...s, dirCache: nextCache }
     })
 
+    const gen = this.rootGeneration
     try {
       const listing = await fetchDirectoryTree(root, dirPath, { showHidden: true }, this.doFetch)
-      if (this.state.root !== root) return
+      if (this.rootGeneration !== gen) return
+      const canonicalizedRoot = dirPath === root && listing.root !== root
+      if (canonicalizedRoot) {
+        writeStorage(STORAGE_ROOT_KEY, listing.root)
+      }
       this.setState((s) => {
         const nextCache = new Map(s.dirCache)
-        nextCache.set(dirPath, {
+        if (canonicalizedRoot) {
+          nextCache.delete(root)
+        }
+        nextCache.set(canonicalizedRoot ? listing.root : dirPath, {
           loading: false,
           entries: listing.entries,
           truncated: listing.truncated,
         })
-        return { ...s, dirCache: nextCache }
+        if (!canonicalizedRoot) {
+          return { ...s, dirCache: nextCache }
+        }
+        const nextExpanded = new Set<string>()
+        for (const dir of s.expandedDirs) {
+          nextExpanded.add(dir === root ? listing.root : dir)
+        }
+        return {
+          ...s,
+          root: listing.root,
+          expandedDirs: nextExpanded,
+          dirCache: nextCache,
+        }
       })
     } catch (error) {
-      if (this.state.root !== root) return
+      if (this.rootGeneration !== gen) return
       const msg = error instanceof Error ? error.message : String(error)
       this.setState((s) => {
         const nextCache = new Map(s.dirCache)
@@ -488,20 +510,43 @@ export class CodeBrowserStore {
     if (shouldLoad) {
       try {
         const doc = await fetchFileDocument(root, filePath, undefined, this.doFetch)
-        this.setState(s => ({
-          ...s,
-          tabs: s.tabs.map(tab => tab.path !== filePath ? tab : {
-            ...tab,
-            path: doc.path,
-            name: doc.name,
-            relativePath: doc.relativePath,
-            external: doc.external,
-            loading: false,
-            error: undefined,
-            doc,
-          }),
-          activeTabPath: s.activeTabPath === filePath ? doc.path : s.activeTabPath,
-        }))
+        this.setState((s) => {
+          const alreadyCanonical = doc.path !== filePath && s.tabs.some(t => t.path === doc.path)
+          const nextTabs = alreadyCanonical
+            ? s.tabs
+                .filter(t => t.path !== filePath)
+                .map(tab => tab.path !== doc.path ? tab : {
+                  ...tab,
+                  pinned: tab.pinned || (options?.pinned ?? false),
+                  name: doc.name,
+                  relativePath: doc.relativePath,
+                  external: doc.external,
+                  loading: false,
+                  error: undefined,
+                  doc,
+                })
+            : s.tabs.map(tab => tab.path !== filePath ? tab : {
+                ...tab,
+                path: doc.path,
+                name: doc.name,
+                relativePath: doc.relativePath,
+                external: doc.external,
+                loading: false,
+                error: undefined,
+                doc,
+              })
+          return {
+            ...s,
+            tabs: nextTabs,
+            activeTabPath: s.activeTabPath === filePath ? doc.path : s.activeTabPath,
+            navHistory: doc.path === filePath
+              ? s.navHistory
+              : s.navHistory.map(entry => entry.path === filePath ? { ...entry, path: doc.path } : entry),
+            jumpTarget: s.jumpTarget?.path === filePath
+              ? { ...s.jumpTarget, path: doc.path }
+              : s.jumpTarget,
+          }
+        })
         if (doc.kind === 'text') {
           void this.loadDocumentSymbols(doc.path)
         } else {
@@ -763,14 +808,17 @@ export class CodeBrowserStore {
   async refreshLspStatus(): Promise<void> {
     const root = this.state.root
     if (root === null) return
+    const gen = this.rootGeneration
     this.setState(s => ({ ...s, lspStatusLoading: true }))
     try {
       const res = await postLspAction({ action: 'status', root }, undefined, this.doFetch)
-      if (res.action === 'status' && this.state.root === root) {
+      if (res.action === 'status' && this.rootGeneration === gen) {
         this.setState(s => ({ ...s, lspServers: res.servers, lspStatusLoading: false }))
       }
     } catch {
-      this.setState(s => ({ ...s, lspStatusLoading: false }))
+      if (this.rootGeneration === gen) {
+        this.setState(s => ({ ...s, lspStatusLoading: false }))
+      }
     }
   }
 

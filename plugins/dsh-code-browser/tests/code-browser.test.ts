@@ -10,7 +10,7 @@
 
 import { afterAll, beforeAll, describe, expect, it } from 'bun:test'
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -320,7 +320,7 @@ let mockServerPath = ''
 let config: CodeBrowserConfig
 
 beforeAll(() => {
-  tempBase = mkdtempSync(join(tmpdir(), 'dsh-code-browser-test-'))
+  tempBase = realpathSync(mkdtempSync(join(tmpdir(), 'dsh-code-browser-test-')))
   workspaceDir = join(tempBase, 'workspace')
   externalDir = join(tempBase, 'external')
   mockServerPath = join(tempBase, 'mock-lsp.mjs')
@@ -722,6 +722,24 @@ describe('Client CodeBrowserStore + dsh-sidebar-enhance L1/L2 workflow', () => {
       await store.revealFileInTree(mdFile)
       expect(store.getSnapshot().expandedDirs.has(join(workspaceDir, 'src'))).toBe(true)
       expect(store.getSnapshot().expandedDirs.has(join(workspaceDir, 'src', 'utils'))).toBe(true)
+
+      // Symlinked workspace roots (such as `/tmp` -> `/private/tmp` on macOS) canonicalize cleanly
+      // across root, dirCache, activeTabPath, and navigation history.
+      const symlinkWorkspace = join(tempBase, 'workspace-link')
+      symlinkSync(workspaceDir, symlinkWorkspace, 'dir')
+      const symlinkStore = new CodeBrowserStore({ doFetch: inProcessFetch, initialRoot: null })
+      try {
+        await symlinkStore.setRoot(symlinkWorkspace)
+        expect(symlinkStore.getSnapshot().root).toBe(workspaceDir)
+        expect(symlinkStore.getSnapshot().dirCache.get(workspaceDir)?.entries.length).toBeGreaterThan(0)
+        expect(symlinkStore.getSnapshot().lspStatusLoading).toBe(false)
+
+        await symlinkStore.openFile(join(symlinkWorkspace, 'src', 'utils', 'notes.md'), { pinned: false })
+        expect(symlinkStore.getSnapshot().activeTabPath).toBe(mdFile)
+        expect(symlinkStore.getSnapshot().navHistory.at(-1)?.path).toBe(mdFile)
+      } finally {
+        symlinkStore.dispose()
+      }
 
       // Verify built `lib/client.js` declares shared DSH ui-primitives external cleanly,
       // registers L1 icon, L2 Explorer panel, Main IDE panel, and `ctx.leftSidebar`
