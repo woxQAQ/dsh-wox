@@ -1,0 +1,73 @@
+name: CI
+
+permissions:
+  contents: read
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  check:
+    name: Check (${{ matrix.system }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - system: x86_64-linux
+            os: ubuntu-latest
+          - system: aarch64-darwin
+            os: macos-15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Nix
+        uses: cachix/install-nix-action@v31
+        with:
+          extra_nix_config: |
+            auto-optimise-store = true
+            allow-import-from-derivation = false
+            access-tokens = github.com=${{ secrets.GITHUB_TOKEN }}
+            experimental-features = nix-command flakes
+            extra-substituters = https://cache.numtide.com
+            extra-trusted-public-keys = niks3.numtide.com-1:DTx8wZduET09hRmMtKdQDxNNthLQETkc/yaX7M4qK0g=
+            system = ${{ matrix.system }}
+
+      - name: Cache Nix fetchers and Bun packages
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/nix/tarball-cache*
+            ~/.cache/nix/fetcher-cache*
+            ~/.bun/install/cache
+          key: ci-cache-v1-${{ matrix.system }}-${{ hashFiles('flake.lock', 'bun.lock') }}
+          restore-keys: |
+            ci-cache-v1-${{ matrix.system }}-
+
+      - name: Evaluate flake outputs across all systems
+        if: matrix.system == 'x86_64-linux'
+        run: nix flake check --no-build --all-systems --no-update-lock-file
+
+      - name: Run Nix flake checks
+        run: nix flake check -L --no-update-lock-file
+
+      - name: Build desktop entry and devShell
+        run: |
+          nix build --no-link --no-update-lock-file \
+            .#packages.${{ matrix.system }}.dsh-desktop-entry \
+            .#devShells.${{ matrix.system }}.default
+
+      - name: Run workspace typecheck, build, and tests
+        run: |
+          nix develop --no-update-lock-file --command bash -euc '
+            bun install --frozen-lockfile
+            bun run check
+          '

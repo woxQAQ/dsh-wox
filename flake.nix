@@ -149,6 +149,7 @@
               selfPkgs.dsh
               pkgs.electron
               pkgs.bun
+              pkgs.nodejs
               pkgs.typescript
               pkgs.git
             ];
