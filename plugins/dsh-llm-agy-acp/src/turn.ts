@@ -686,6 +686,7 @@ export class AcpTurn {
           ...(enriched?.path !== undefined ? { path: enriched.path } : {}),
           ...(enriched?.line !== undefined ? { line: enriched.line } : {}),
           ...(enriched?.diff !== undefined ? { diff: enriched.diff } : {}),
+          ...(enriched?.diffs !== undefined ? { diffs: enriched.diffs } : {}),
           ...(extracted.output !== undefined ? { output: extracted.output } : {}),
           ...(extracted.exitCode !== undefined ? { exitCode: extracted.exitCode } : {}),
         }

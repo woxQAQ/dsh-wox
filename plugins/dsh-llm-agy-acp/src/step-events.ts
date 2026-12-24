@@ -46,6 +46,7 @@ export interface AgyStepDetail {
   readonly path?: string
   readonly line?: number
   readonly diff?: AgyStepDiff
+  readonly diffs?: readonly AgyStepDiff[]
 }
 
 export interface AgyStepStartPayload extends AgyStepDetail {
@@ -65,6 +66,7 @@ export interface AgyStepEndPayload {
   readonly path?: string
   readonly line?: number
   readonly diff?: AgyStepDiff
+  readonly diffs?: readonly AgyStepDiff[]
   readonly output?: string
   readonly exitCode?: number
 }

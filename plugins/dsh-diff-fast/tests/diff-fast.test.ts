@@ -619,6 +619,35 @@ describe('Built browser bundle ModuleLoader, keyed-slot shadowing & PR Review br
     expect(toolSections[1]!.status).toBe('added')
     expect(toolSections[1]!.additions).toBe(1)
 
+    // Single-file `write` creation (`oldText: null`) renders as pure additions with single-side gutter.
+    const writeDiffEl = bridgedDiffBlock({
+      diffs: [{ path: 'src/created.ts', oldText: null, newText: 'export const a = 1\nexport const b = 2\n' }],
+      maxLines: 9,
+    })
+    expect(writeDiffEl).not.toBeNull()
+    const writeSections = writeDiffEl!.props.sections as readonly DiffFileSectionInput[]
+    expect(writeSections.length).toBe(1)
+    expect(writeSections[0]!.status).toBe('added')
+    expect(writeSections[0]!.additions).toBe(2)
+    expect(writeSections[0]!.deletions).toBe(0)
+    const writeModel = buildFlatDiffModel(writeSections, false)
+    expect(writeModel.fileAnchors[0]!.singleSide).toBe('R')
+
+    // Multi-hunk same-file edits assign distinct highlight keys per segment so line-1 hunks never collide.
+    const multiHunkEl = bridgedDiffBlock({
+      diffs: [
+        { path: 'src/multi.ts', oldText: 'const x = 1\n', newText: 'const x = 2\n' },
+        { path: 'src/multi.ts', oldText: 'const y = 10\n', newText: 'const y = 20\n' },
+      ],
+    })
+    expect(multiHunkEl).not.toBeNull()
+    const multiHunkSections = multiHunkEl!.props.sections as readonly DiffFileSectionInput[]
+    const multiHunkModel = buildFlatDiffModel(multiHunkSections, false)
+    const multiAddKeys = multiHunkModel.items
+      .filter((item): item is Extract<typeof item, { type: 'unified-line' }> => item.type === 'unified-line' && item.kind === 'add')
+      .map(item => item.hlKey)
+    expect(new Set(multiAddKeys).size).toBe(2)
+
     // Identical or empty diffs render nothing (matching stock `DiffBlock` contract).
     expect(bridgedDiffBlock({ diffs: [{ path: 'same.ts', oldText: 'x\n', newText: 'x\n' }] })).toBeNull()
     expect(bridgedDiffBlock({ diffs: [] })).toBeNull()

@@ -453,7 +453,7 @@ export function buildFlatDiffModel(
             }
 
             if (row.kind === 'context') {
-              const ctxKey = `${file.key}:ctx:${row.old}:${row.new}`
+              const ctxKey = `${file.key}:s${segIdx}:ctx:${row.old}:${row.new}`
               if (lang !== undefined) {
                 oldPosByNo.set(row.old!, oldTexts.length)
                 oldTexts.push(row.text)
@@ -466,13 +466,13 @@ export function buildFlatDiffModel(
               if (lang !== undefined) {
                 oldPosByNo.set(row.old!, oldTexts.length)
                 oldTexts.push(row.text)
-                oldKeys.push(`${file.key}:del:${row.old}`)
+                oldKeys.push(`${file.key}:s${segIdx}:del:${row.old}`)
               }
             } else {
               if (lang !== undefined) {
                 newPosByNo.set(row.new!, newTexts.length)
                 newTexts.push(row.text)
-                newKeys.push(`${file.key}:add:${row.new}`)
+                newKeys.push(`${file.key}:s${segIdx}:add:${row.new}`)
               }
             }
           }
@@ -499,13 +499,13 @@ export function buildFlatDiffModel(
               const leftHlKey = left === null
                 ? null
                 : leftIsCtx
-                  ? `${file.key}:ctx:${left.no}:${right.no}`
-                  : `${file.key}:del:${left.no}`
+                  ? `${file.key}:s${segIdx}:ctx:${left.no}:${right.no}`
+                  : `${file.key}:s${segIdx}:del:${left.no}`
               const rightHlKey = right === null
                 ? null
                 : leftIsCtx
-                  ? `${file.key}:ctx:${left.no}:${right.no}`
-                  : `${file.key}:add:${right.no}`
+                  ? `${file.key}:s${segIdx}:ctx:${left.no}:${right.no}`
+                  : `${file.key}:s${segIdx}:add:${right.no}`
 
               items.push({
                 type: 'split-line',
@@ -532,10 +532,10 @@ export function buildFlatDiffModel(
               const row = seg.rows[rowIdx]!
               const isDel = row.kind === 'del'
               const hlKey = row.kind === 'context'
-                ? `${file.key}:ctx:${row.old}:${row.new}`
+                ? `${file.key}:s${segIdx}:ctx:${row.old}:${row.new}`
                 : isDel
-                  ? `${file.key}:del:${row.old}`
-                  : `${file.key}:add:${row.new}`
+                  ? `${file.key}:s${segIdx}:del:${row.old}`
+                  : `${file.key}:s${segIdx}:add:${row.new}`
               const runId = isDel ? oldRunId : newRunId
               const indexInRun = lang === undefined
                 ? -1

@@ -891,6 +891,132 @@ describe('dsh-llm-agy-acp end-to-end behavior', () => {
     expect((node1Interrupted?.data as { status: string }).status).toBe('stopped')
   })
 
+  it('agy-step node view picks up late-patched primitives.DiffBlock for write_file and multi-edit steps', () => {
+    const source = readFileSync(join(import.meta.dir, '..', 'src', 'client.js'), 'utf8')
+    let loaded: { id: string; factory: (req: (id: string) => unknown) => { apply: (ctx: unknown) => void } } | undefined
+    const prevWindow = (globalThis as Record<string, unknown>).window
+    ;(globalThis as Record<string, unknown>).window = {
+      __ModuleLoader__: {
+        load(entry: typeof loaded) {
+          loaded = entry
+        },
+      },
+    }
+    try {
+      new Function(source)()
+    } finally {
+      if (prevWindow === undefined) delete (globalThis as Record<string, unknown>).window
+      else (globalThis as Record<string, unknown>).window = prevWindow
+    }
+
+    type FakeEl = { type: unknown; props: Record<string, unknown>; children: unknown[] }
+    const makeEl = (type: unknown, props: Record<string, unknown> | null, ...children: unknown[]): FakeEl => ({
+      type,
+      props: props ?? {},
+      children,
+    })
+    const StockDiffBlock = (props: Record<string, unknown>) => makeEl('stock-diff', props)
+    const FastDiffBlock = (props: Record<string, unknown>) => makeEl('fast-diff', props)
+    const StockFileIcon = (props: Record<string, unknown>) => makeEl('stock-icon', props)
+    const LobeFileIcon = (props: Record<string, unknown>) => makeEl('lobe-icon', props)
+    const primitives: Record<string, unknown> = {
+      DisclosureRow: (props: Record<string, unknown>, ...children: unknown[]) => makeEl('disclosure', props, ...children),
+      DiffBlock: StockDiffBlock,
+      FileTypeIcon: StockFileIcon,
+      diffTotals: (diffs: Array<{ newText: string }>) => ({ added: diffs.length, removed: 0 }),
+    }
+
+    const plugin = loaded!.factory((id) => {
+      if (id === 'react') {
+        return {
+          createElement: makeEl,
+          Fragment: Symbol('Fragment'),
+          useCallback: (f: unknown) => f,
+          useMemo: (f: () => unknown) => f(),
+          useState: (v: unknown) => [v, () => undefined],
+        }
+      }
+      if (id === '@deepseek-ai/dsh-client-ui-primitives/client') return primitives
+      return {}
+    })
+
+    let StepNodeComp: ((props: Record<string, unknown>) => FakeEl | null) | undefined
+    plugin.apply({
+      effect: (fn: () => void) => fn(),
+      uiConversation: { events: { register: () => () => undefined } },
+      slots: {
+        inject: (_slot: string, fn: () => void) => fn(),
+        register: (_meta: unknown, comp: typeof StepNodeComp) => {
+          StepNodeComp = comp
+          return () => undefined
+        },
+      },
+    })
+
+    // Simulate `dsh-diff-fast` and `dsh-file-icons` installing bridges AFTER `dsh-llm-agy-acp` booted.
+    primitives.DiffBlock = FastDiffBlock
+    primitives.FileTypeIcon = LobeFileIcon
+
+    const findEl = (node: unknown, targetType: unknown): FakeEl | undefined => {
+      if (!node || typeof node !== 'object') return undefined
+      const el = node as FakeEl
+      if (el.type === targetType) return el
+      for (const child of el.children ?? []) {
+        const hit = findEl(child, targetType)
+        if (hit) return hit
+      }
+      return undefined
+    }
+
+    const writeTree = StepNodeComp!({
+      node: {
+        data: {
+          stepId: 'w1',
+          tool: 'write_file',
+          kind: 'edit',
+          status: 'completed',
+          path: 'src/new.ts',
+          diff: { path: 'src/new.ts', oldText: null, newText: 'export const x = 1\n' },
+        },
+      },
+      useDisclosure: () => ({ expanded: true, toggle: () => undefined }),
+    })
+    const fastWriteEl = findEl(writeTree, FastDiffBlock)
+    expect(fastWriteEl).toBeDefined()
+    expect(fastWriteEl!.props.diffs).toEqual([{ path: 'src/new.ts', oldText: null, newText: 'export const x = 1\n' }])
+    expect(fastWriteEl!.props.maxLines).toBe(9)
+
+    const multiEditTree = StepNodeComp!({
+      node: {
+        data: {
+          stepId: 'e1',
+          tool: 'edit_file',
+          kind: 'edit',
+          status: 'completed',
+          path: 'src/app.ts',
+          diff: { path: 'src/app.ts', oldText: 'a', newText: 'b' },
+          diffs: [
+            { path: 'src/app.ts', oldText: 'a', newText: 'b' },
+            { path: 'src/app.ts', oldText: 'c', newText: 'd' },
+          ],
+        },
+      },
+      useDisclosure: () => ({ expanded: true, toggle: () => undefined }),
+    })
+    const fastMultiEl = findEl(multiEditTree, FastDiffBlock)
+    expect(fastMultiEl).toBeDefined()
+    expect((fastMultiEl!.props.diffs as unknown[]).length).toBe(2)
+
+    const readTree = StepNodeComp!({
+      node: {
+        data: { stepId: 'r1', tool: 'read_file', kind: 'read', status: 'completed', path: 'src/app.ts' },
+      },
+      useDisclosure: () => ({ expanded: false, toggle: () => undefined }),
+    })
+    const disclosureEl = readTree?.children[0] as FakeEl
+    expect((disclosureEl?.props.icon as FakeEl)?.type).toBe(LobeFileIcon)
+  })
+
   it('guards PTC mode (run_code only): preserves full SDK contract, blocks unknown MCP tools without leaking errors, and filters internal MCP plumbing', async () => {
     const workspace = mkdtempSync(join(tmpdir(), 'agy-ptc-ws-'))
     tempDirs.push(workspace)

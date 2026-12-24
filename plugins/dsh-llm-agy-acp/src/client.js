@@ -33,16 +33,17 @@
       const {
         DisclosureRow,
         TerminalBlock,
-        DiffBlock,
         TextShimmer,
-        FileTypeIcon,
-        diffTotals,
         IconTerminalOutlineRegular,
         IconEditOutlineRegular,
         IconSearchOutlineRegular,
         IconGlobeOutlineRegular,
         IconCodeOutlineRegular,
       } = P
+      // Resolve patched primitives (`DiffBlock`, `diffTotals`, `FileTypeIcon`) on
+      // `P` at render time so bridges installed after this plugin boots (e.g.
+      // `dsh-diff-fast`, `dsh-file-icons`) take effect regardless of load order.
+      const CHAT_DIFF_MAX_LINES = 9
 
       const isZh = () => typeof navigator !== 'undefined' && /^zh/i.test(navigator.language || '')
       const t = (en, zh) => (isZh() ? zh : en)
@@ -81,8 +82,21 @@
         return typeof value === 'string' && value.length > 0 ? value : undefined
       }
 
+      function normalizeDiffList(data) {
+        if (!data || typeof data !== 'object') return undefined
+        if (Array.isArray(data.diffs)) {
+          const valid = data.diffs.filter((item) => item && typeof item === 'object' && typeof item.path === 'string' && typeof item.newText === 'string')
+          if (valid.length > 0) return valid
+        }
+        if (data.diff && typeof data.diff === 'object' && typeof data.diff.path === 'string' && typeof data.diff.newText === 'string') {
+          return [data.diff]
+        }
+        return undefined
+      }
+
       function normalizeStartState(event) {
         const data = event && event.data && typeof event.data === 'object' ? event.data : {}
+        const diffs = normalizeDiffList(data)
         return {
           stepId: asString(data.stepId) || String(event.seq),
           tool: asString(data.tool) || 'agy',
@@ -94,7 +108,8 @@
           cwd: asString(data.cwd),
           path: asString(data.path),
           line: typeof data.line === 'number' && Number.isFinite(data.line) ? data.line : undefined,
-          diff: data.diff && typeof data.diff === 'object' ? data.diff : undefined,
+          diff: diffs ? diffs[0] : undefined,
+          diffs,
           output: asString(data.output),
           exitCode: typeof data.exitCode === 'number' && Number.isFinite(data.exitCode) ? data.exitCode : undefined,
           seq: event.seq,
@@ -104,6 +119,7 @@
 
       function mergeEndState(prev, event) {
         const data = event && event.data && typeof event.data === 'object' ? event.data : {}
+        const diffs = normalizeDiffList(data) || prev.diffs
         return {
           ...prev,
           status: asString(data.status) || 'completed',
@@ -113,7 +129,8 @@
           cwd: asString(data.cwd) || prev.cwd,
           path: asString(data.path) || prev.path,
           line: typeof data.line === 'number' && Number.isFinite(data.line) ? data.line : prev.line,
-          diff: data.diff && typeof data.diff === 'object' ? data.diff : prev.diff,
+          diff: diffs ? diffs[0] : prev.diff,
+          diffs,
           output: asString(data.output) !== undefined ? asString(data.output) : prev.output,
           exitCode: typeof data.exitCode === 'number' && Number.isFinite(data.exitCode) ? data.exitCode : prev.exitCode,
           endTime: event.time,
@@ -168,6 +185,7 @@
           && left.output === right.output
           && left.exitCode === right.exitCode
           && left.diff === right.diff
+          && left.diffs === right.diffs
       }
 
       const agyStepDefinition = {
@@ -242,7 +260,8 @@
         if (kind === 'edit' && IconEditOutlineRegular) return h(IconEditOutlineRegular, { size: 14 })
         if (kind === 'search' && IconSearchOutlineRegular) return h(IconSearchOutlineRegular, { size: 14 })
         if (kind === 'fetch' && IconGlobeOutlineRegular) return h(IconGlobeOutlineRegular, { size: 14 })
-        if (kind === 'read' && data.path && FileTypeIcon) return h(FileTypeIcon, { path: data.path, size: 14 })
+        const CurrentFileTypeIcon = P.FileTypeIcon
+        if (kind === 'read' && data.path && CurrentFileTypeIcon) return h(CurrentFileTypeIcon, { path: data.path, size: 14 })
         if (IconCodeOutlineRegular) return h(IconCodeOutlineRegular, { size: 14 })
         return null
       }
@@ -272,19 +291,22 @@
         const output = typeof data.output === 'string' ? data.output : ''
         const hasOutput = isMeaningfulOutput(output, data)
 
+        const CurrentDiffBlock = P.DiffBlock
+        const CurrentDiffTotals = P.diffTotals
+        const diffList = normalizeDiffList(data)
         const isTerminal = data.kind === 'execute' && typeof data.command === 'string' && data.command.length > 0 && Boolean(TerminalBlock)
-        const isDiff = Boolean(data.diff && typeof data.diff === 'object' && DiffBlock)
+        const isDiff = Boolean(diffList && diffList.length > 0 && CurrentDiffBlock)
         const expandable = isTerminal || isDiff || hasOutput
         const open = expanded && expandable
 
         const diffStat = useMemo(() => {
-          if (!isDiff || typeof diffTotals !== 'function') return null
+          if (!isDiff || !diffList || typeof CurrentDiffTotals !== 'function') return null
           try {
-            return diffTotals([data.diff])
+            return CurrentDiffTotals(diffList)
           } catch {
             return null
           }
-        }, [isDiff, data.diff])
+        }, [isDiff, diffList, CurrentDiffTotals])
 
         const isFileStep = data.kind === 'read' || data.kind === 'edit' || data.kind === 'delete' || data.kind === 'move'
         const summaryText = isFileStep
@@ -431,13 +453,14 @@
                 labels: terminalLabels(),
               }),
             )
-          } else if (isDiff) {
+          } else if (isDiff && diffList && CurrentDiffBlock) {
             body = h(
               'div',
               { style: { margin: '4px 0 4px 4px' } },
-              h(DiffBlock, {
-                diffs: [data.diff],
+              h(CurrentDiffBlock, {
+                diffs: diffList,
                 labels: diffLabels(),
+                maxLines: CHAT_DIFF_MAX_LINES,
               }),
             )
           } else if (hasOutput) {

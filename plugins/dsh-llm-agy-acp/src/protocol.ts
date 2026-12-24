@@ -18,7 +18,7 @@ import type {
   AcpUsage,
 } from './acp-client.ts'
 import type { BridgeTool } from './mcp-bridge.ts'
-import type { AgyStepDetail, AgyStepKind } from './step-events.ts'
+import type { AgyStepDetail, AgyStepDiff, AgyStepKind } from './step-events.ts'
 
 /** Server name mounted on ACP `mcpServers`; `agy` prefixes tools as `mcp_dsh_<name>`. */
 export const MCP_SERVER_NAME = 'dsh'
@@ -1318,19 +1318,52 @@ export function describeNativeToolCall(
     : (typeof rec?.StartLine === 'number' && Number.isFinite(rec.StartLine) ? rec.StartLine : undefined)
   const query = nonEmpty(rec?.Query) ?? nonEmpty(rec?.query) ?? nonEmpty(rec?.Pattern) ?? nonEmpty(rec?.pattern)
 
-  let diff: AgyStepDetail['diff']
-  if (kind === 'edit' && displayPath !== undefined && rec !== undefined) {
-    if (typeof rec.Target === 'string' && typeof rec.Replacement === 'string') {
-      diff = { path: displayPath, oldText: rec.Target, newText: rec.Replacement }
-    } else if (Array.isArray(rec.Edits) && rec.Edits.length > 0) {
-      const first = rec.Edits[0] as Record<string, unknown> | undefined
-      if (typeof first?.Target === 'string' && typeof first?.Replacement === 'string') {
-        diff = { path: displayPath, oldText: first.Target, newText: first.Replacement }
+  let diffs: AgyStepDiff[] | undefined
+  if (kind === 'edit') {
+    const collected: AgyStepDiff[] = []
+    if (displayPath !== undefined && rec !== undefined) {
+      if (typeof rec.Target === 'string' && typeof rec.Replacement === 'string') {
+        collected.push({ path: displayPath, oldText: rec.Target, newText: rec.Replacement })
+      } else if (typeof rec.old_string === 'string' && typeof rec.new_string === 'string') {
+        collected.push({ path: displayPath, oldText: rec.old_string || null, newText: rec.new_string })
+      } else if (typeof rec.TargetContent === 'string' && typeof rec.ReplacementContent === 'string') {
+        collected.push({ path: displayPath, oldText: rec.TargetContent, newText: rec.ReplacementContent })
+      } else if (Array.isArray(rec.Edits) && rec.Edits.length > 0) {
+        for (const entry of rec.Edits) {
+          if (entry === null || typeof entry !== 'object') continue
+          const editRec = entry as Record<string, unknown>
+          if (typeof editRec.Target === 'string' && typeof editRec.Replacement === 'string') {
+            collected.push({ path: displayPath, oldText: editRec.Target, newText: editRec.Replacement })
+          }
+        }
+      } else {
+        const writeContent = typeof rec.Content === 'string'
+          ? rec.Content
+          : typeof rec.content === 'string'
+            ? rec.content
+            : typeof rec.CodeContent === 'string'
+              ? rec.CodeContent
+              : undefined
+        if (writeContent !== undefined) {
+          collected.push({ path: displayPath, oldText: null, newText: writeContent })
+        }
       }
-    } else if (typeof rec.Content === 'string') {
-      diff = { path: displayPath, oldText: null, newText: rec.Content }
     }
+    if (collected.length === 0 && Array.isArray(update.content)) {
+      for (const item of update.content) {
+        if (item === null || typeof item !== 'object') continue
+        if (item.type !== 'diff' || typeof item.newText !== 'string') continue
+        const itemPath = nonEmpty(item.path) !== undefined
+          ? relativizeDisplayPath(nonEmpty(item.path)!, sessionCwd)
+          : displayPath
+        if (itemPath === undefined) continue
+        const oldText = typeof item.oldText === 'string' ? item.oldText : null
+        collected.push({ path: itemPath, oldText, newText: item.newText })
+      }
+    }
+    if (collected.length > 0) diffs = collected
   }
+  const diff = diffs?.[0]
 
   const titleDetail = rawTitle !== undefined && rawTitle !== tool ? rawTitle : undefined
   const detail = command ?? displayPath ?? query ?? titleDetail
@@ -1349,6 +1382,7 @@ export function describeNativeToolCall(
       ...(displayPath !== undefined ? { path: displayPath } : {}),
       ...(line !== undefined ? { line } : {}),
       ...(diff !== undefined ? { diff } : {}),
+      ...(diffs !== undefined && diffs.length > 1 ? { diffs } : {}),
     },
   }
 }
