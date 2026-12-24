@@ -100,9 +100,9 @@ pkgs.runCommand "dsh-wox-hm-module-test" {
   grep -Fq '"dsh-llm-agy-acp"' "$DSH_HOME/profiles/web/.dsh-wox-managed.json"
 
   # 2b. Verify dsh composes the profile cleanly with dsh-shell overriding web-runtime.openBrowser.
-  dumped="$(dsh --profile web --dump-config)"
-  echo "$dumped" | grep -Fq "name: dsh-shell"
-  echo "$dumped" | grep -Fq "openBrowser: false"
+  dsh --profile web --dump-config > "$HOME/dumped-config.yml"
+  grep -Fq "name: dsh-shell" "$HOME/dumped-config.yml"
+  grep -Fq "openBrowser: false" "$HOME/dumped-config.yml"
 
   # 2c. Boot real dsh and verify dsh-shell activates with no Cordis errors,
   # forwards the authenticated URL over env, and exits cleanly via appExit(0).

@@ -63,10 +63,11 @@ let
       ${lib.optionalString verifyComposition ''
         export DSH_HOME="$HOME/.dsh"
         dsh plugin --profile web add "file:${selfPkgs.${plugin}}"
-        dumped="$(dsh --profile web --dump-config)"
-        echo "$dumped" | grep -Fq "name: ${plugin}"
+        dsh --profile web --dump-config > "$HOME/dumped-config.yml"
+        grep -Fq "name: ${plugin}" "$HOME/dumped-config.yml"
         ${lib.optionalString (disabledStockId != null) ''
-          echo "$dumped" | grep -A3 "id: ${disabledStockId}" | grep -Fq "disabled: true"
+          grep -A3 "id: ${disabledStockId}" "$HOME/dumped-config.yml" > "$HOME/stock-block.yml"
+          grep -Fq "disabled: true" "$HOME/stock-block.yml"
         ''}
       ''}
       ${postTest}

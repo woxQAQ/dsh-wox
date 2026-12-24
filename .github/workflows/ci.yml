@@ -27,7 +27,7 @@ jobs:
             os: macos-15
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Install Nix
         uses: cachix/install-nix-action@v31
@@ -42,7 +42,7 @@ jobs:
             system = ${{ matrix.system }}
 
       - name: Cache Nix fetchers and Bun packages
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.cache/nix/tarball-cache*
@@ -57,7 +57,7 @@ jobs:
         run: nix flake check --no-build --all-systems --no-update-lock-file
 
       - name: Run Nix flake checks
-        run: nix flake check -L --no-update-lock-file
+        run: nix flake check -L --keep-going --no-update-lock-file
 
       - name: Build desktop entry and devShell
         run: |
