@@ -545,7 +545,7 @@ describe('Built browser bundle ModuleLoader, keyed-slot shadowing & PR Review br
       },
       get: (key: string) => (key === 'remote' && hasForge ? { forgePanel: {} } : undefined),
       inject: (deps: string[], cb: (subCtx: unknown) => void) => {
-        if (hasForge && deps.includes('remote.forgePanel')) {
+        if (hasForge && deps.includes('remote:forgePanel')) {
           cb(makeCtx(true))
         }
       },

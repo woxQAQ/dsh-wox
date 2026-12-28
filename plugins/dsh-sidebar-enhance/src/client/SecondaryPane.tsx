@@ -82,8 +82,8 @@ export const SecondaryPane = memo(function SecondaryPane({
   )
 
   const workspacesOwnerProps = useMemo(
-    () => ({ wide: true, expandSidebar: onExpandWorkspaces }),
-    [onExpandWorkspaces],
+    () => ({ wide: true, collapsed, expandSidebar: onExpandWorkspaces }),
+    [collapsed, onExpandWorkspaces],
   )
 
   const workspacesRenderOpts = useMemo(

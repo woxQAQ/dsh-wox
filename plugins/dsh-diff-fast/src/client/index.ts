@@ -199,7 +199,7 @@ export function apply(ctx: ClientContext, config?: SyncedConfig<DiffFastHostConf
   )
 
   // 2. Shadow Forge changes diff tab (`forge-changes`) when Forge bundle is mounted.
-  ctx.inject(['remote.forgePanel'], (subCtx) => {
+  ctx.inject(['remote:forgePanel'], (subCtx) => {
     const remote = (subCtx.get('remote') as { forgePanel?: ForgePanelRemote } | undefined)?.forgePanel
     if (remote === undefined) return
 

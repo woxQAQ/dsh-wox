@@ -214,11 +214,9 @@ export function apply(ctx: Context, config: Config): void {
     })
     if (typeof offAgentDisposed === 'function') yield offAgentDisposed
 
-    const offSessionStop = onEvent('workspace/session-stop', (request) => {
-      const sid = (request as { sessionId?: unknown } | undefined)?.sessionId
-      if (typeof sid === 'string') {
-        void runtime.stopSession(sid, { close: true, reason: 'DSH session stopped' })
-      }
+    const offSessionStop = onEvent('workspace/session-stop', async (request) => {
+      const ids = (request as { sessionIds: readonly string[] }).sessionIds
+      await Promise.all(ids.map(sid => runtime.stopSession(sid, { close: true, reason: 'DSH session stopped' })))
     })
     if (typeof offSessionStop === 'function') yield offSessionStop
 

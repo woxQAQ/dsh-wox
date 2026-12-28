@@ -7,7 +7,7 @@
   "type": "module",
   "engines": {
     "node": ">=22.19",
-    "dsh": ">=0.3.0-rc.4 <0.4.0-0"
+    "dsh": ">=0.4.0-rc.1 <0.5.0-0"
   },
   "dshPeers": [
     "@deepseek-ai",
@@ -21,8 +21,8 @@
     "zod"
   ],
   "devDependencies": {
-    "@deepseek-ai/dsh-client-config": "0.3.0-rc.4",
-    "@deepseek-ai/dsh-client-store": "0.3.0-rc.4",
+    "@deepseek-ai/dsh-client-config": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-client-store": "0.4.0-rc.1",
     "@lobehub/assets-fileicon": "1.0.0",
     "@types/hosted-git-info": "^10.1.0",
     "@types/react": "^19.3.4",

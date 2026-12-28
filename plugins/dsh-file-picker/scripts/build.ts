@@ -18,12 +18,16 @@ const checkOnly = process.argv.includes('--check')
 ensurePeerSymlinks()
 
 if (checkOnly) {
-  const tsc = spawnSync('tsc', ['-p', join(root, 'tsconfig.json'), '--noEmit'], { stdio: 'inherit' })
-  if (tsc.error) {
-    console.error('tsc not found on PATH; run inside `nix develop` or install typescript')
-    process.exit(1)
+  // Host and Client augment Cordis Context.connection with different services.
+  for (const project of ['tsconfig.host.json', 'tsconfig.json']) {
+    const tsc = spawnSync('tsc', ['-p', join(root, project), '--noEmit'], { stdio: 'inherit' })
+    if (tsc.error) {
+      console.error('tsc not found on PATH; run inside `nix develop` or install typescript')
+      process.exit(1)
+    }
+    if (tsc.status !== 0) process.exit(tsc.status ?? 1)
   }
-  process.exit(tsc.status ?? 1)
+  process.exit(0)
 }
 
 rmSync(join(root, 'lib'), { recursive: true, force: true })
