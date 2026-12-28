@@ -7,9 +7,10 @@ test('client entry registers both composer slots and localized UI', async () => 
   let loaded
   runInNewContext(bundle, { window: { __ModuleLoader__: { load(entry) { loaded = entry } } } })
   expect(loaded.id).toBe(manifest.name)
-  expect(loaded.meta().stylesheets['src/client/composer-markdown.css'].text()).toContain('.dsh-md-preview')
+  expect(loaded.meta().stylesheets['src/client/composer-markdown.css'].text()).not.toContain('.dsh-md-preview')
+  expect(bundle).not.toContain('MarkdownText')
   const client = loaded.factory(id => {
-    expect(['react', 'react/jsx-runtime', ...manifest.dsh.client.external]).toContain(id)
+    expect(['react', 'react/jsx-runtime']).toContain(id)
     return {} // Slot registration must not depend on a mounted renderer.
   })
   const names = []

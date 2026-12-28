@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Composer Markdown",
-    "description": "Format selected text in the DSH composer and preview Markdown before sending."
+    "description": "Style Markdown as you type in the DSH composer and continue lists on Enter."
   }
 }

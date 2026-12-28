@@ -265,6 +265,7 @@ export const SidebarEnhancedRoot = memo(function SidebarEnhancedRoot({
           collapsed={collapsed}
           activeSection={activePaneSection}
           activePaneSectionId={sidebarState.activePaneSectionId}
+          sections={sidebarState.sections}
           drawer={drawer}
           canStartSession={canStartSession}
           sectionHookContext={sectionHookContext}

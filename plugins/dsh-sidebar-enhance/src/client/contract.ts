@@ -101,7 +101,7 @@ export interface LeftSidebarState {
 
 /** Options accepted by `ctx.leftSidebar.selectSection()`. */
 export interface SelectSectionOptions {
-  /** Expand L2 when targeting a section with an L2 panel (default `true`). */
+  /** Expand L2 when targeting a section with an L2 panel (default `false`). */
   readonly expand?: boolean
   /** Synchronize `ctx.layout.selectPanel()` when the section declares `mainPanelId` (default `true`). */
   readonly syncMainPanel?: boolean

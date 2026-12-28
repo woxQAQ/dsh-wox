@@ -1,16 +1,18 @@
-import { useDeferredValue, useMemo, useState, useSyncExternalStore } from 'react'
+import { useEffect, useState, useSyncExternalStore } from 'react'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type { PropsRuntime, PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
-import { MarkdownText } from '@deepseek-ai/dsh-client-ui-primitives/client'
-import { commands, edit, previewText, type Command } from './format.ts'
+import type {} from '@deepseek-ai/dsh-client-input-trigger/client'
+import { attachMarkdown } from './editor.ts'
+import { commands, edit, type Command } from './format.ts'
 import { en, zh } from './locales.ts'
 
 const locale = 'composerMarkdown'
 type ToggleProps = PropsRuntime<'conversation.input.right'> & PropsLocale<typeof locale>
 type DockProps = PropsRuntime<'conversation.input.dock'> & PropsLocale<typeof locale> & {
+  attach(actions: PropsRuntime<'conversation.input.dock'>['inputActions']): (() => void) | undefined
   canEdit(): boolean
   focus(): void
   warn(text: string): void
@@ -65,11 +67,6 @@ function selectedText(): string | undefined {
 
 function Panel({ input, inputActions, t, focus, canEdit, warn }: DockProps) {
   const { toggle } = usePanel(inputActions)
-  const [preview, setPreview] = useState(true)
-  const draft = useDeferredValue(input.draft)
-  const labels = useMemo(() => ({
-    code: { copyLabel: t('copy'), copiedLabel: t('copied') }, footnotes: t('footnotes'),
-  }), [t])
   const disabled = input.phase !== 'plain' || !canEdit()
   function applyFormat(command: Command) {
     const span = inputActions.captureInsertion()
@@ -84,18 +81,15 @@ function Panel({ input, inputActions, t, focus, canEdit, warn }: DockProps) {
           data-format={key} title={t(key)} aria-label={t(key)} disabled={disabled}
           onMouseDown={e => e.preventDefault()} onClick={() => applyFormat(key)}>{symbols[key]}</button>)}
       </div>
-      <button type="button" className="dsh-md-button" aria-pressed={preview}
-        onClick={() => setPreview(!preview)}>{t('preview')}</button>
       <button type="button" className="dsh-md-button" aria-label={t('close')} title={t('close')} onClick={() => { toggle(); focus() }}>×</button>
     </div>
-    {preview && <div className="dsh-md-preview" role="region" aria-label={t('preview')} tabIndex={0}>
-      {draft.trim() ? <MarkdownText text={previewText(draft)} omitHtml labels={labels} /> : t('empty')}
-    </div>}
   </section>
 }
 
 function Dock(props: DockProps) {
-  const { open } = usePanel(props.inputActions)
+  const { attach, inputActions } = props
+  useEffect(() => attach(inputActions), [attach, inputActions])
+  const { open } = usePanel(inputActions)
   return open ? <Panel key={props.sessionId} {...props} /> : null
 }
 
@@ -111,6 +105,8 @@ export function apply(ctx: Context) {
       const scope = ctx.sessions.scope(sessionId)!
       const input = ctx.conversation.input.for(scope)
       return {
+        attach: (actions: DockProps['inputActions']) => attachMarkdown(input, actions, () =>
+          ctx.get('inputTriggers')?.sessionOf(scope).menu.getSnapshot().open ?? false),
         canEdit: () => input.canInsertReferences(),
         focus: () => input.focus(),
         warn: (text: string) => input.notify('info', text),

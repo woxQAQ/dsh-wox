@@ -53,7 +53,7 @@ stdenvNoCC.mkDerivation {
   '';
 
   meta = {
-    description = "Composer Markdown preview for DeepSeek Harness (dsh)";
+    description = "Inline Markdown editing for DeepSeek Harness (dsh)";
     license = lib.licenses.asl20;
     platforms = [
       "x86_64-linux"

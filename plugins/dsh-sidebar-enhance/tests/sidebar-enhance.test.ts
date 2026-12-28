@@ -1,6 +1,6 @@
 /**
  * Behavioral tests for `dsh-sidebar-enhance`:
- * 1. Two-level L1/L2 navigation & main-only auto-collapse/restore lifecycle
+ * 1. Two-level L1/L2 navigation and menu retention across sections
  * 2. Dual-track extensibility (pure slots + Cordis service) & HMR disposal
  * 3. Built browser artifact (`lib/client.js`) & Host bundle (`lib/index.js`) contract verification
  */
@@ -129,6 +129,30 @@ function createHarness(options?: {
 }
 
 describe('LeftSidebarController two-level navigation behavior', () => {
+  it('keeps the last extension menu through main-only navigation and respects manual collapse', () => {
+    const h = createHarness()
+    for (const id of ['files', 'review', 'plugins']) h.addSlot('sidebar.panellist', { id })
+    h.addSlot('sidebar.section.panel', { key: 'files' })
+    const removeReview = h.addSlot('sidebar.section.panel', { key: 'review' })
+    const snapshot = () => h.controller.state.getSnapshot()
+
+    h.controller.activateSection('files')
+    h.controller.activateSection('review')
+    h.controller.activateSection('plugins')
+    expect(snapshot()).toMatchObject({ activePaneSectionId: 'review', collapsed: false })
+    h.setMainPanelExternally(null)
+    expect(snapshot().activeSectionId).toBe('review')
+
+    h.controller.collapse()
+    h.controller.activateSection('files')
+    expect(snapshot()).toMatchObject({ activePaneSectionId: 'files', collapsed: true })
+    h.setMainPanelExternally('review' as MainPanelId)
+    expect(snapshot()).toMatchObject({ activePaneSectionId: 'review', collapsed: true })
+    removeReview()
+    expect(snapshot()).toMatchObject({ activePaneSectionId: WORKSPACES_SECTION_ID, collapsed: true })
+    expect(h.state.toggleCount).toBe(1)
+  })
+
   it('promotes stock sidebar.panellist entries to L1 and preserves L2 collapse state across main-only panels', () => {
     const h = createHarness()
     h.addSlot('sidebar.panellist', { id: 'plugins', order: 10, label: 'Plugins' })

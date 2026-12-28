@@ -1,7 +1,7 @@
 {
   "name": "dsh-composer-markdown",
   "version": "0.1.0",
-  "description": "Format selected text in the DSH composer and preview Markdown before sending.",
+  "description": "Style Markdown as you type in the DSH composer and continue lists on Enter.",
   "keywords": [
     "dsh",
     "dsh-plugin",
@@ -30,14 +30,11 @@
     "client": {
       "platform": "web",
       "inject": [
-        "@deepseek-ai/dsh-client-ui-primitives",
+        "@deepseek-ai/dsh-client-input-trigger",
         "@deepseek-ai/dsh-client-ui-renderer",
         "@deepseek-ai/dsh-client-locale",
         "@deepseek-ai/dsh-api-session-controller",
         "@deepseek-ai/dsh-client-ui-conversation"
-      ],
-      "external": [
-        "@deepseek-ai/dsh-client-ui-primitives/client"
       ]
     }
   },

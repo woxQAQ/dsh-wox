@@ -19,10 +19,5 @@ button.dsh-md-button {
 .dsh-md-button[data-format=italic] { font-style: italic; }
 .dsh-md-button[data-format=strike] { text-decoration: line-through; }
 .dsh-md-button:disabled { opacity: .5; cursor: default; }
-.dsh-md-button:focus-visible, .dsh-md-preview:focus-visible { outline: 2px solid var(--dsw-alias-state-business-primary); outline-offset: -2px; }
-.dsh-md-preview {
-  max-height: min(30dvh, 320px); overflow: auto; overscroll-behavior: contain;
-  padding: 10px 6px; border-top: 1px solid var(--dsw-alias-border-l3);
-  font-size: 14px; overflow-wrap: anywhere; user-select: text;
-}
+.dsh-md-button:focus-visible { outline: 2px solid var(--dsw-alias-state-business-primary); outline-offset: -2px; }
 `

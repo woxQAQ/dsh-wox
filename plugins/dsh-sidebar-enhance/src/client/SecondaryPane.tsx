@@ -9,7 +9,7 @@
  *   and the keyed `sidebar.section.panel` body.
  */
 
-import { memo, useMemo } from 'react'
+import { Activity, memo, useMemo, useState, type ReactNode } from 'react'
 import type { PropsLocale, PropsRenderSlots } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { SidebarSectionHookContext } from '@deepseek-ai/dsh-client-ui-sidebar/client'
 import {
@@ -37,6 +37,7 @@ export interface SecondaryPaneProps
   readonly collapsed: boolean
   readonly activeSection: ResolvedSidebarSection | undefined
   readonly activePaneSectionId: SidebarSectionId
+  readonly sections: readonly ResolvedSidebarSection[]
   readonly drawer: boolean
   readonly canStartSession: boolean
   readonly sectionHookContext: SidebarSectionHookContext
@@ -52,11 +53,21 @@ export interface SecondaryPaneProps
   readonly onExpandWorkspaces: () => void
 }
 
+// Mount on first visit. Activity keeps local state and DOM scroll offsets while
+// disconnecting effects (including global keyboard handlers) in inactive panels.
+function ExtensionPane({ active, render }: { active: boolean; render: () => ReactNode }) {
+  const [visited, setVisited] = useState(active)
+  if (!visited && !active) return null
+  if (!visited) setVisited(true)
+  return <Activity mode={active ? 'visible' : 'hidden'}>{render()}</Activity>
+}
+
 export const SecondaryPane = memo(function SecondaryPane({
   hidden,
   collapsed,
   activeSection,
   activePaneSectionId,
+  sections,
   drawer,
   canStartSession,
   sectionHookContext,
@@ -173,25 +184,29 @@ export const SecondaryPane = memo(function SecondaryPane({
         </div>
       </div>
 
-      {/* Extensible L2 view for any non-workspaces section */}
-      {!isWorkspaces && (
-        <div className="dse-pane-extension" data-sidebar-extension-pane={activePaneSectionId}>
-          {renderSlot('sidebar.section.panel', {
-            sectionId: activePaneSectionId,
-            wide: true,
-            expandSidebar: onExpandSidebar,
-            collapseSidebar: onCollapseSidebar,
-            selectSection: onSelectSection,
-          }, {
-            entryKey: activePaneSectionId,
-            fallback: (
-              <div className="dse-pane-empty">
-                <p>{t('section.empty')}</p>
-              </div>
-            ),
-          })}
-        </div>
-      )}
+      {sections.map(({ id, hasPanel }) => {
+        if (!hasPanel || id === WORKSPACES_SECTION_ID) return null
+        return (
+          <ExtensionPane key={id} active={id === activePaneSectionId} render={() => (
+            <div className="dse-pane-extension" data-sidebar-extension-pane={id}>
+              {renderSlot('sidebar.section.panel', {
+                sectionId: id,
+                wide: true,
+                expandSidebar: onExpandSidebar,
+                collapseSidebar: onCollapseSidebar,
+                selectSection: onSelectSection,
+              }, {
+                entryKey: id,
+                fallback: (
+                  <div className="dse-pane-empty">
+                    <p>{t('section.empty')}</p>
+                  </div>
+                ),
+              })}
+            </div>
+          )} />
+        )
+      })}
     </section>
   )
 })
