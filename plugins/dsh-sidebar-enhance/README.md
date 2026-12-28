@@ -30,14 +30,14 @@ flowchart LR
   WS -->|hasPanel=true| WSPane
   WS -->|mainPanelId=null| Conv
   Ext1 -->|hasPanel=true| ExtPane
-  PL -->|hasPanel=false, keep L2| GlobalPanel
+  PL -->|hasPanel=false, collapse L2| GlobalPanel
 ```
 
 ### Core Navigation Rules
 
 - **Workspaces (`workspaces`)** is the default zone. Its session list stays mounted across section changes.
-- **Extension menus** mount on first visit. Switching away preserves local state and scroll position until the panel is unregistered or the sidebar unmounts.
-- **Plugins, Schedules and other main-only sections** keep the last L2 menu and its expanded or collapsed state on desktop. Narrow drawers still close when navigating to a main panel.
+- **Extension menus** open when their section is selected and unmount when you switch away.
+- **Plugins, Schedules and other main-only sections** collapse the sidebar to the icon rail. Returning to Conversation opens Workspaces. Narrow drawers follow the host layout.
 - **Clicking an already-active L2 zone** toggles L2 collapse/expand cleanly against `AppFrame`'s native 56px rail width.
 
 ## Extending the Left Sidebar

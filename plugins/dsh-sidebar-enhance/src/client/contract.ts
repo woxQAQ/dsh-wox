@@ -89,7 +89,7 @@ export interface ResolvedSidebarSection {
 export interface LeftSidebarState {
   /** Currently active L1 section id. */
   readonly activeSectionId: SidebarSectionId
-  /** Most recent L1 section id that owns an L2 panel (rendered when L2 expands). */
+  /** Current menu, or Workspaces for a manual reopen on a main-only section. */
   readonly activePaneSectionId: SidebarSectionId
   /** Whether the L2 panel is currently collapsed (only L1 rail visible). */
   readonly collapsed: boolean
@@ -101,7 +101,7 @@ export interface LeftSidebarState {
 
 /** Options accepted by `ctx.leftSidebar.selectSection()`. */
 export interface SelectSectionOptions {
-  /** Expand L2 when targeting a section with an L2 panel (default `false`). */
+  /** Expand L2 when targeting a section with an L2 panel (default `true`). */
   readonly expand?: boolean
   /** Synchronize `ctx.layout.selectPanel()` when the section declares `mainPanelId` (default `true`). */
   readonly syncMainPanel?: boolean

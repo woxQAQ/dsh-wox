@@ -1,6 +1,6 @@
 /**
  * Behavioral tests for `dsh-sidebar-enhance`:
- * 1. Two-level L1/L2 navigation and menu retention across sections
+ * 1. Two-level L1/L2 navigation and menu replacement across sections
  * 2. Dual-track extensibility (pure slots + Cordis service) & HMR disposal
  * 3. Built browser artifact (`lib/client.js`) & Host bundle (`lib/index.js`) contract verification
  */
@@ -129,75 +129,54 @@ function createHarness(options?: {
 }
 
 describe('LeftSidebarController two-level navigation behavior', () => {
-  it('keeps the last extension menu through main-only navigation and respects manual collapse', () => {
+  it('replaces extension menus and clears them on main-only navigation or removal', () => {
     const h = createHarness()
     for (const id of ['files', 'review', 'plugins']) h.addSlot('sidebar.panellist', { id })
     h.addSlot('sidebar.section.panel', { key: 'files' })
     const removeReview = h.addSlot('sidebar.section.panel', { key: 'review' })
     const snapshot = () => h.controller.state.getSnapshot()
-
     h.controller.activateSection('files')
     h.controller.activateSection('review')
-    h.controller.activateSection('plugins')
     expect(snapshot()).toMatchObject({ activePaneSectionId: 'review', collapsed: false })
+    h.controller.activateSection('plugins')
+    expect(snapshot()).toMatchObject({ activePaneSectionId: WORKSPACES_SECTION_ID, collapsed: true })
+    expect(h.state.analytics.at(-1)).toEqual({ menu_name: 'plugin', position: 'sidebar' })
     h.setMainPanelExternally(null)
-    expect(snapshot().activeSectionId).toBe('review')
-
-    h.controller.collapse()
-    h.controller.activateSection('files')
-    expect(snapshot()).toMatchObject({ activePaneSectionId: 'files', collapsed: true })
+    expect(snapshot()).toMatchObject({ activeSectionId: WORKSPACES_SECTION_ID, collapsed: false })
     h.setMainPanelExternally('review' as MainPanelId)
-    expect(snapshot()).toMatchObject({ activePaneSectionId: 'review', collapsed: true })
     removeReview()
     expect(snapshot()).toMatchObject({ activePaneSectionId: WORKSPACES_SECTION_ID, collapsed: true })
-    expect(h.state.toggleCount).toBe(1)
   })
 
-  it('promotes stock sidebar.panellist entries to L1 and preserves L2 collapse state across main-only panels', () => {
+  it('opens the destination menu and preserves explicit opt-out and same-section toggles', () => {
     const h = createHarness()
-    h.addSlot('sidebar.panellist', { id: 'plugins', order: 10, label: 'Plugins' })
-    h.addSlot('sidebar.panellist', { id: 'schedules', order: 20, label: 'Schedules' })
-
-    const initial = h.controller.state.getSnapshot()
-    expect(initial.sections.map((s) => s.id)).toEqual(['workspaces', 'plugins', 'schedules'])
-    expect(initial.activeSectionId).toBe(WORKSPACES_SECTION_ID)
-    expect(initial.activePaneSectionId).toBe(WORKSPACES_SECTION_ID)
-    expect(initial.collapsed).toBe(false)
-
-    // Clicking Plugins (main-only, no L2) switches main panel without collapsing L2.
+    h.addSlot('sidebar.panellist', { id: 'plugins' })
+    h.controller.activateSection(WORKSPACES_SECTION_ID)
+    expect(h.state.collapsed).toBe(true)
     h.controller.activateSection('plugins')
-    expect(h.state.activeMainPanel).toBe('plugins' as MainPanelId)
-    expect(h.state.collapsed).toBe(false)
-    expect(h.state.toggleCount).toBe(0)
-    expect(h.controller.activeSectionId).toBe('plugins')
-    expect(h.controller.state.getSnapshot().activePaneSectionId).toBe(WORKSPACES_SECTION_ID)
-    expect(h.state.analytics).toEqual([{ menu_name: 'plugin', position: 'sidebar' }])
-
-    // External navigation returning to Conversation keeps L2 state unchanged.
-    h.setMainPanelExternally(null)
-    expect(h.controller.activeSectionId).toBe(WORKSPACES_SECTION_ID)
-    expect(h.state.collapsed).toBe(false)
-    expect(h.state.toggleCount).toBe(0)
-
-    // Clicking active Workspaces toggles L2 collapse/expand manually.
-    h.controller.activateSection(WORKSPACES_SECTION_ID)
-    expect(h.state.collapsed).toBe(true)
     expect(h.state.toggleCount).toBe(1)
-
-    // Entering and leaving main-only panels while collapsed never auto-expands L2.
-    h.controller.activateSection('schedules')
-    expect(h.state.activeMainPanel).toBe('schedules' as MainPanelId)
+    h.controller.selectSection(WORKSPACES_SECTION_ID, { expand: false })
     expect(h.state.collapsed).toBe(true)
-    expect(h.state.toggleCount).toBe(1)
-
+    h.controller.activateSection('plugins')
     h.controller.activateSection(WORKSPACES_SECTION_ID)
+    expect(h.state.collapsed).toBe(false)
     expect(h.state.activeMainPanel).toBeNull()
-    expect(h.state.collapsed).toBe(true)
-    expect(h.state.toggleCount).toBe(1)
+  })
 
-    // Clicking the already-active Workspaces section again expands L2 manually.
-    h.controller.activateSection(WORKSPACES_SECTION_ID)
+  it('closes for More entries and leaves drawer dismissal to the host', () => {
+    const h = createHarness()
+    h.addSlot('sidebar.panellist', { id: 'schedules' })
+    h.panelPins.setPinned('schedules', false)
+    h.setMainPanelExternally('schedules' as MainPanelId)
+    expect(h.state.collapsed).toBe(true)
+    h.controller.refresh()
+    expect(h.controller.activeSectionId).toBe('schedules')
+    h.setMainPanelExternally(null)
     expect(h.state.collapsed).toBe(false)
+    h.setDrawerMode(true, false)
+    h.addSlot('sidebar.panellist', { id: 'plugins' })
+    h.controller.activateSection('plugins')
+    expect(h.state.collapsed).toBe(true)
     expect(h.state.toggleCount).toBe(2)
   })
 
@@ -266,7 +245,7 @@ describe('LeftSidebarController two-level navigation behavior', () => {
     expect(h.controller.state.getSnapshot().activePaneSectionId).toBe('schedules')
   })
 
-  it('never toggles L2 on main-only panel switches even when layout geometry sync is deferred', () => {
+  it('avoids double toggles on main-only panel switches even when layout geometry sync is deferred', () => {
     const h = createHarness({ deferredGeometrySync: true })
     h.addSlot('sidebar.panellist', { id: 'plugins', order: 10, label: 'Plugins' })
     h.addSlot('sidebar.panellist', { id: 'schedules', order: 20, label: 'Schedules' })
@@ -274,28 +253,28 @@ describe('LeftSidebarController two-level navigation behavior', () => {
 
     h.controller.activateSection('forge-review')
     expect(h.state.activeMainPanel).toBe('forge-review' as MainPanelId)
-    expect(h.state.toggleCount).toBe(0)
-    expect(h.state.collapsed).toBe(false)
+    expect(h.state.toggleCount).toBe(1)
+    expect(h.state.collapsed).toBe(true)
 
     h.controller.activateSection('schedules')
     expect(h.state.activeMainPanel).toBe('schedules' as MainPanelId)
-    expect(h.state.toggleCount).toBe(0)
-    expect(h.state.collapsed).toBe(false)
+    expect(h.state.toggleCount).toBe(1)
+    expect(h.state.collapsed).toBe(true)
 
     h.flushLayoutGeometry()
     h.controller.activateSection(WORKSPACES_SECTION_ID)
     expect(h.state.activeMainPanel).toBeNull()
-    expect(h.state.toggleCount).toBe(0)
+    expect(h.state.toggleCount).toBe(2)
     expect(h.state.collapsed).toBe(false)
 
     h.controller.selectSection('plugins')
     expect(h.state.activeMainPanel).toBe('plugins' as MainPanelId)
-    expect(h.state.toggleCount).toBe(0)
-    expect(h.state.collapsed).toBe(false)
+    expect(h.state.toggleCount).toBe(3)
+    expect(h.state.collapsed).toBe(true)
 
     h.setMainPanelExternally(null)
     expect(h.controller.activeSectionId).toBe(WORKSPACES_SECTION_ID)
-    expect(h.state.toggleCount).toBe(0)
+    expect(h.state.toggleCount).toBe(4)
     expect(h.state.collapsed).toBe(false)
   })
 
@@ -560,7 +539,7 @@ describe('Built plugin bundle & DSH manifest verification', () => {
     emitSlot('sidebar.toggle.badge')
     expect(injected.hooks.hasToggleBadge.getSnapshot()).toBe(true)
 
-    // Switching to a main-only L1 section via `ctx.leftSidebar.activateSection()` must not toggle L2.
+    // Switching to a main-only L1 section via `ctx.leftSidebar.activateSection()` must close L2.
     slotEntries.set('sidebar.panellist', [
       { options: { id: 'plugins', order: 10, label: 'Plugins' } },
       { options: { id: 'forge-review', order: 20, label: 'Code Review' } },
@@ -574,11 +553,11 @@ describe('Built plugin bundle & DSH manifest verification', () => {
     leftSidebar.activateSection('forge-review')
     expect(leftSidebar.activeSectionId).toBe('forge-review')
     expect(panelInfoStore.getSnapshot().activePanelId).toBe('forge-review' as MainPanelId)
-    expect(layoutToggles).toBe(togglesBeforeActivate)
+    expect(layoutToggles).toBe(togglesBeforeActivate + 1)
 
     // Geometry-only layout ticks that keep the same activePanelId must not trigger spurious sidebar toggles.
     panelInfoStore.set({ activePanelId: 'forge-review' as MainPanelId })
-    expect(layoutToggles).toBe(togglesBeforeActivate)
+    expect(layoutToggles).toBe(togglesBeforeActivate + 1)
 
     // Verify clean teardown removes provided service.
     for (const dispose of cleanups) dispose()

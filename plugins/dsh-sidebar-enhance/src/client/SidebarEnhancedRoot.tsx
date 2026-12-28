@@ -91,7 +91,9 @@ export const SidebarEnhancedRoot = memo(function SidebarEnhancedRoot({
 
   const windowsTitlebar = typeof document !== 'undefined' && document.documentElement.hasAttribute('data-windows-titlebar')
   const darwinDesktop = typeof document !== 'undefined' && document.documentElement.dataset.platform === 'darwin'
-  const showPane = drawer || (windowsTitlebar ? !collapsed : !collapsed || !settled)
+  // Never flash the Workspaces fallback during a main-only navigation fade.
+  const closingWithoutMenu = sidebarState.collapsed && sidebarState.activeSectionId !== sidebarState.activePaneSectionId
+  const showPane = drawer || (!closingWithoutMenu && (!collapsed || (!windowsTitlebar && !settled)))
   const fadingOut = !drawer && collapsed && showPane
 
   const lastWideWidth = useRef(width)
@@ -265,7 +267,6 @@ export const SidebarEnhancedRoot = memo(function SidebarEnhancedRoot({
           collapsed={collapsed}
           activeSection={activePaneSection}
           activePaneSectionId={sidebarState.activePaneSectionId}
-          sections={sidebarState.sections}
           drawer={drawer}
           canStartSession={canStartSession}
           sectionHookContext={sectionHookContext}

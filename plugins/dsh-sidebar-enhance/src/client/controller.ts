@@ -7,10 +7,7 @@
  *    (`sidebar.sections` + `sidebar.section.panel`)
  * 3. Bridged stock `sidebar.panellist` entries (e.g. Plugins, Schedules)
  *
- * Preserves the user's L2 open/collapsed geometry across all L1 switches:
- * - Switching to or from a main-only section (no L2 panel) never auto-collapses
- *   or auto-expands the secondary pane.
- * - Clicking the already-active L2-backed section toggles L2 collapse/expand manually.
+ * Only the selected section supplies a menu. Main-only destinations close L2.
  */
 
 import type { MainPanelId } from '@deepseek-ai/dsh-client-ui-layout/client'
@@ -97,7 +94,6 @@ export class LeftSidebarController implements ILeftSidebarService {
   private readonly serviceSections = new Map<SidebarSectionId, RegisteredServiceSection>()
   private nextSeq = 1
   private activeId: SidebarSectionId
-  private lastPanelId: SidebarSectionId = WORKSPACES_SECTION_ID
   private collapsed = false
   private drawer = false
   private selectingMainPanel = false
@@ -159,6 +155,10 @@ export class LeftSidebarController implements ILeftSidebarService {
       this.sectionsStore.set(effectiveSections)
     }
     this.reconcileActiveSection(effectiveSections)
+    const active = effectiveSections.find((s) => s.id === this.activeId)
+    if (!this.drawer && !active?.hasPanel && prevSections.some((s) => s.id === this.activeId && s.hasPanel)) {
+      this.collapse()
+    }
     this.publishState(effectiveSections)
   }
 
@@ -177,22 +177,20 @@ export class LeftSidebarController implements ILeftSidebarService {
     const sections = this.sectionsStore.getSnapshot()
     if (panelId !== null) {
       const target = sections.find((s) => s.id === panelId || s.mainPanelId === panelId)
-      if (target !== undefined) {
-        this.activeId = target.id
-        if (target.hasPanel) {
-          this.lastPanelId = target.id
-        }
+      if (target) {
+        this.selectSection(target.id, { syncMainPanel: false })
+      } else if (this.bridge.getSlotEntries('sidebar.panellist').some((entry) => entry.id === panelId)) {
+        // Unpinned entries opened from More have no rail section.
+        this.activeId = panelId
+        if (!this.drawer) this.collapse()
         this.publishState(sections)
       }
       return
     }
 
-    // Main area returned to Conversation (`panelId === null`).
     const current = sections.find((s) => s.id === this.activeId)
-    if (current !== undefined && !current.hasPanel) {
-      this.activeId = this.resolveFallbackPanelSectionId(sections)
-      this.lastPanelId = this.activeId
-      this.publishState(sections)
+    if (!current?.hasPanel || current.mainPanelId != null) {
+      this.selectSection(WORKSPACES_SECTION_ID, { syncMainPanel: false })
     }
   }
 
@@ -213,30 +211,13 @@ export class LeftSidebarController implements ILeftSidebarService {
 
     const currentMain = this.bridge.getActiveMainPanelId()
 
-    if (section.hasPanel) {
-      const mainAlreadyMatches = section.mainPanelId === undefined || currentMain === section.mainPanelId
-      if (this.activeId === section.id && mainAlreadyMatches) {
-        // Clicking the already-active L2 section toggles L2 collapse/expand.
-        this.requestToggleSidebar()
-        this.publishState(sections)
-        return
-      }
-
-      this.activeId = section.id
-      this.lastPanelId = section.id
-      if (section.mainPanelId !== undefined && currentMain !== section.mainPanelId) {
-        this.safeSelectMainPanel(section.mainPanelId)
-      }
+    const mainAlreadyMatches = section.mainPanelId === undefined || currentMain === section.mainPanelId
+    if (section.hasPanel && this.activeId === id && mainAlreadyMatches) {
+      this.requestToggleSidebar()
       this.publishState(sections)
       return
     }
-
-    // Main-only section (no L2 panel): switch main panel without altering L2 open/collapsed geometry.
-    this.activeId = section.id
-    if (section.mainPanelId !== undefined && currentMain !== section.mainPanelId) {
-      this.safeSelectMainPanel(section.mainPanelId)
-    }
-    this.publishState(sections)
+    this.selectSection(id)
   }
 
   selectSection(id: SidebarSectionId, options?: SelectSectionOptions): void {
@@ -245,19 +226,17 @@ export class LeftSidebarController implements ILeftSidebarService {
     if (section === undefined) return
 
     const syncMain = options?.syncMainPanel ?? true
-    const shouldExpand = options?.expand ?? false
+    const shouldExpand = options?.expand ?? true
     const currentMain = this.bridge.getActiveMainPanelId()
 
     this.activeId = section.id
-    if (section.hasPanel) {
-      this.lastPanelId = section.id
-    }
 
     if (syncMain && section.mainPanelId !== undefined && currentMain !== section.mainPanelId) {
       this.safeSelectMainPanel(section.mainPanelId)
     }
 
-    if (section.hasPanel && shouldExpand && this.collapsed) {
+    // The host closes a narrow drawer itself when the main panel changes.
+    if (!this.drawer && (section.hasPanel ? shouldExpand && this.collapsed : !this.collapsed)) {
       this.requestToggleSidebar()
     }
 
@@ -415,27 +394,17 @@ export class LeftSidebarController implements ILeftSidebarService {
       .map(({ _rank: _ignored, ...section }) => section)
   }
 
-  private resolveFallbackPanelSectionId(sections: readonly ResolvedSidebarSection[]): SidebarSectionId {
-    const existingLast = sections.find((s) => s.id === this.lastPanelId && s.hasPanel)
-    if (existingLast !== undefined) return existingLast.id
-    const firstWithPanel = sections.find((s) => s.hasPanel)
-    return firstWithPanel?.id ?? WORKSPACES_SECTION_ID
-  }
-
   private reconcileActiveSection(sections: readonly ResolvedSidebarSection[]): void {
-    const activeExists = sections.some((s) => s.id === this.activeId)
-    if (!activeExists) {
-      this.activeId = this.resolveFallbackPanelSectionId(sections)
-    }
-    const lastExists = sections.some((s) => s.id === this.lastPanelId && s.hasPanel)
-    if (!lastExists) {
-      this.lastPanelId = this.resolveFallbackPanelSectionId(sections)
-    }
+    if (sections.some((s) => s.id === this.activeId)) return
+    // More entries stay active across unrelated slot and locale refreshes.
+    if (this.bridge.getActiveMainPanelId() === this.activeId &&
+      this.bridge.getSlotEntries('sidebar.panellist').some((entry) => entry.id === this.activeId)) return
+    this.activeId = WORKSPACES_SECTION_ID
   }
 
   private buildState(sections: readonly ResolvedSidebarSection[]): LeftSidebarState {
     const active = sections.find((s) => s.id === this.activeId)
-    const activePaneSectionId = active?.hasPanel ? active.id : this.resolveFallbackPanelSectionId(sections)
+    const activePaneSectionId = active?.hasPanel ? active.id : WORKSPACES_SECTION_ID
     return {
       activeSectionId: this.activeId,
       activePaneSectionId,
