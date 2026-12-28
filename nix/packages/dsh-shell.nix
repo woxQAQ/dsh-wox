@@ -16,6 +16,7 @@ let
       ../../plugins/dsh-shell/cordis.patch.yml
       ../../plugins/dsh-shell/tsconfig.json
       ../../plugins/dsh-shell/icon.svg
+      ../../plugins/dsh-shell/app/assets/LICENSE
       ../../plugins/dsh-shell/README.md
       ../../plugins/dsh-shell/locale
       ../../plugins/dsh-shell/scripts
@@ -48,6 +49,7 @@ stdenvNoCC.mkDerivation {
     runHook preInstall
 
     mkdir -p "$out/lib"
+    install -Dm644 plugins/dsh-shell/app/assets/LICENSE "$out/app/assets/LICENSE"
     cp -a plugins/dsh-shell/package.json plugins/dsh-shell/cordis.patch.yml plugins/dsh-shell/icon.svg plugins/dsh-shell/README.md plugins/dsh-shell/locale "$out/"
     cp -a plugins/dsh-shell/lib/index.js plugins/dsh-shell/lib/index.js.map plugins/dsh-shell/lib/runtime.json "$out/lib/"
 

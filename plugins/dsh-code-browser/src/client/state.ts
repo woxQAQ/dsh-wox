@@ -123,6 +123,7 @@ export class CodeBrowserStore {
   private readonly doFetch: FetchLike | undefined
   private toastTimer: ReturnType<typeof setTimeout> | null = null
   private jumpToken = 1
+  private lastSourceJumpToken = 0
   private highlightReqSeq = 0
   private rootGeneration = 0
   private lspStatusTimer: ReturnType<typeof setTimeout> | null = null
@@ -643,6 +644,15 @@ export class CodeBrowserStore {
     if (requestHighlights) {
       void this.refreshDocumentHighlights(filePath, position)
     }
+  }
+
+  // The Markdown preview may still need this target when its headings finish loading.
+  // Consume it only for the source viewport, including across tab remounts.
+  takeSourceJump(filePath: string): number | null {
+    const { activeTabPath, jumpTarget } = this.state
+    if (activeTabPath !== filePath || jumpTarget?.path !== filePath || jumpTarget.token === this.lastSourceJumpToken) return null
+    this.lastSourceJumpToken = jumpTarget.token
+    return jumpTarget.range.start.line
   }
 
   jumpToRange(filePath: string, range: LspRange): void {

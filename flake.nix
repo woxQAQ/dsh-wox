@@ -61,6 +61,9 @@
           dsh-file-icons = pkgs.callPackage ./nix/packages/dsh-file-icons.nix {
             inherit dsh;
           };
+          dsh-composer-markdown = pkgs.callPackage ./nix/packages/dsh-composer-markdown.nix {
+            inherit dsh;
+          };
           dsh-file-picker = pkgs.callPackage ./nix/packages/dsh-file-picker.nix {
             inherit dsh;
           };
@@ -99,6 +102,7 @@
             dsh-mermaid
             dsh-file-icons
             dsh-file-picker
+            dsh-composer-markdown
             dsh-fonts
             dsh-plugin-manager-fast
             dsh-subprocess-fast

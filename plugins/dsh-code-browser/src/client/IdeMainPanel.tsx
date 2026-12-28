@@ -19,6 +19,7 @@ import {
   useEffect,
   useMemo,
   useRef,
+  useState,
   useSyncExternalStore,
   type ReactNode,
 } from 'react'
@@ -30,6 +31,7 @@ import {
   type LspRange,
 } from '../shared.ts'
 import { BottomDrawer } from './BottomDrawer.tsx'
+import { insertLineComment, rangeLabel, selectCommentLine, type CommentRange, type ResolveInput } from './comments.ts'
 import { CodeViewport, extractWordAt, type CodeViewportHandle } from './CodeViewport.tsx'
 import {
   ArrowLeftIcon,
@@ -56,6 +58,7 @@ import type { CodeBrowserStore, OpenEditorTab } from './state.ts'
 export interface IdeMainPanelProps {
   readonly store: CodeBrowserStore
   readonly workspacePaths: readonly string[]
+  readonly resolveInput: ResolveInput
   readonly t: CodeBrowserTranslate
 }
 
@@ -81,11 +84,15 @@ function formatBytes(bytes: number): string {
 export const IdeMainPanel = memo(function IdeMainPanel({
   store,
   workspacePaths,
+  resolveInput,
   t,
 }: IdeMainPanelProps): ReactNode {
   const snap = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot)
   const viewportRef = useRef<CodeViewportHandle | null>(null)
   const rootRef = useRef<HTMLDivElement | null>(null)
+  const [commentMode, setCommentMode] = useState(false)
+  const [selection, setSelection] = useState<{ path: string; range: CommentRange; body: string } | null>(null)
+  const commentRef = useRef<HTMLTextAreaElement>(null)
 
   useEffect(() => {
     if (workspacePaths.length > 0) {
@@ -99,6 +106,30 @@ export const IdeMainPanel = memo(function IdeMainPanel({
   )
 
   const isMarkdownTab = activeTab !== null && activeTab.doc?.kind === 'text' && isMarkdownDocument(activeTab.doc.languageId, activeTab.path)
+
+  // Wait for the source viewport to mount before claiming a navigation request.
+  const loadedPath = activeTab?.loading ? null : activeTab?.path ?? null
+  useEffect(() => {
+    const viewport = viewportRef.current
+    if (viewport === null || loadedPath === null) return
+    const line = store.takeSourceJump(loadedPath)
+    if (line !== null) viewport.scrollToLine(line)
+  }, [store, loadedPath, snap.jumpTarget, snap.markdownViewMode])
+
+  const source = activeTab?.doc?.kind === 'text' && !activeTab.loading && !activeTab.error &&
+    (!isMarkdownTab || snap.markdownViewMode !== 'preview') ? activeTab : null
+  const range = selection && selection.path === source?.path ? selection.range : null
+  const comment = commentMode && source ? {
+    range,
+    select(line: number, extend: boolean) {
+      setSelection({
+        path: source.path,
+        range: selectCommentLine(range, line, extend),
+        body: selection?.path === source.path ? selection.body : '',
+      })
+      commentRef.current?.focus()
+    },
+  } : undefined
 
   const symbolChain = useMemo(() => {
     if (activeTab === null || activeTab.symbols.length === 0) return []
@@ -364,6 +395,20 @@ export const IdeMainPanel = memo(function IdeMainPanel({
         </div>
 
         <div className="dcb-tabbar-actions">
+          {source && (
+            <button
+              type="button"
+              className={`dcb-icon-btn${commentMode ? ' active' : ''}`}
+              title={t('comment.mode')}
+              aria-label={t('comment.mode')}
+              aria-pressed={commentMode}
+              onClick={() => setCommentMode(!commentMode)}
+            >
+              <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeLinejoin="round" aria-hidden="true">
+                <path d="M2 2.5h12v9H7l-4 3v-3H2zM5 6h6M5 8.5h4" />
+              </svg>
+            </button>
+          )}
           {isMarkdownTab && (
             <div className="dcb-md-mode-group" role="group" aria-label={t('md.preview')}>
               <button
@@ -552,7 +597,7 @@ export const IdeMainPanel = memo(function IdeMainPanel({
                 cursor={activeTab.cursor}
                 wordWrap={snap.wordWrap}
                 hoverDisabled={snap.pickerMode !== null}
-                jumpTarget={snap.jumpTarget}
+                comment={comment}
                 docHighlights={snap.docHighlights}
                 t={t}
                 onScrollTopChange={(top) => { store.updateTabScroll(activeTab.path, top) }}
@@ -586,7 +631,7 @@ export const IdeMainPanel = memo(function IdeMainPanel({
             cursor={activeTab.cursor}
             wordWrap={snap.wordWrap}
             hoverDisabled={snap.pickerMode !== null}
-            jumpTarget={snap.jumpTarget}
+            comment={comment}
             docHighlights={snap.docHighlights}
             t={t}
             onScrollTopChange={(top) => { store.updateTabScroll(activeTab.path, top) }}
@@ -597,6 +642,52 @@ export const IdeMainPanel = memo(function IdeMainPanel({
           />
         )}
       </main>
+
+      {comment && source && (
+        <div className="dcb-comment-bar">
+          {range ? (
+            <form
+              key={source.path}
+              onSubmit={event => {
+                event.preventDefault()
+                const body = commentRef.current?.value.trim() ?? ''
+                if (!body) return
+                if (!insertLineComment(resolveInput, source.path, range, source.doc?.text ?? '', body)) {
+                  store.showToast(t('comment.failed'))
+                  return
+                }
+                setSelection(null)
+                store.showToast(t('comment.added'))
+              }}
+            >
+              <span title={t('comment.hint')}>{rangeLabel(range)}</span>
+              <textarea
+                ref={commentRef}
+                autoFocus
+                required
+                value={selection?.body ?? ''}
+                onChange={event => {
+                  if (selection) setSelection({ ...selection, body: event.currentTarget.value })
+                }}
+                className="dcb-input"
+                placeholder={t('comment.body')}
+                aria-label={t('comment.body')}
+                onKeyDown={event => {
+                  event.stopPropagation()
+                  if (event.nativeEvent.isComposing) return
+                  if (event.key === 'Escape') setSelection(null)
+                  if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
+                    event.preventDefault()
+                    event.currentTarget.form?.requestSubmit()
+                  }
+                }}
+              />
+              <button className="dcb-secondary-btn" type="button" onClick={() => setSelection(null)}>{t('comment.cancel')}</button>
+              <button className="dcb-primary-btn" type="submit">{t('comment.add')}</button>
+            </form>
+          ) : t('comment.hint')}
+        </div>
+      )}
 
       {/* Collapsible Bottom Drawer */}
       <BottomDrawer

@@ -5,8 +5,9 @@ Personal [DeepSeek Harness (`dsh`)](https://github.com/deepseek-ai/deepseek-harn
 - `plugins/dsh-shell/` — Electron desktop shell plugin for **Linux** (native Wayland / X11) and **macOS**
 - `plugins/dsh-llm-agy-acp/` — Local `agy acp` LLM provider plugin bundle
 - `plugins/dsh-sidebar-enhance/` — Two-level extensible left sidebar plugin (fixed L1 activity icon rail + pluggable L2 section panels)
-- `plugins/dsh-code-browser/` — VS Code-style read-only IDE file browser mounted as an L1 section in `dsh-sidebar-enhance` with pooled stdio LSP hover, definition/reference jumps, document/workspace symbol indexing, and native `ctx.lsp` bridging
-- `plugins/dsh-file-icons/` — Extensible custom file-type icon plugin (Nix & Justfile icons across file tree, preview tabs, deliverables, and attachments)
+- `plugins/dsh-code-browser/` — VS Code-style read-only IDE file browser mounted as an L1 section in `dsh-sidebar-enhance` with pooled stdio LSP hover, definition/reference jumps, line and range comments for chat drafts, document/workspace symbol indexing, and native `ctx.lsp` bridging
+- `plugins/dsh-file-icons/` — File and folder icons for `@` suggestions, file trees, preview tabs, deliverables, and attachments
+- `plugins/dsh-composer-markdown/` — Format selected text and preview Markdown in the composer before sending
 - `plugins/dsh-file-picker/` — In-app Miller-column composer file picker replacing the OS system file chooser with image attachment uploads and `@path` file/folder reference chips
 - `plugins/dsh-fonts/` — System font picker, monospace-only code/terminal filtering, and independent UI font configuration in General Settings
 - `plugins/dsh-mermaid/` — Zero-dependency native Mermaid SVG renderer for Chat Markdown fences (`mermaid`/`mmd`) and standalone `.mmd`/`.mermaid` previews
@@ -34,7 +35,8 @@ nix build .#dsh-desktop-entry  # optional .desktop entry & `dsh-desktop` wrapper
 nix build .#dsh-llm-agy-acp    # local `agy acp` LLM provider plugin bundle
 nix build .#dsh-sidebar-enhance # two-level extensible left sidebar plugin bundle
 nix build .#dsh-code-browser    # VS Code-style read-only IDE file browser & LSP bundle
-nix build .#dsh-file-icons      # Nix & Justfile file-type icon plugin bundle
+nix build .#dsh-file-icons      # file and folder icons
+nix build .#dsh-composer-markdown # Markdown preview in the composer
 nix build .#dsh-file-picker     # in-app Miller-column composer file picker bundle
 nix build .#dsh-fonts           # system font picker & independent UI font plugin bundle
 nix build .#dsh-mermaid         # zero-dependency native Mermaid SVG renderer plugin bundle
@@ -101,6 +103,7 @@ in
         dshWox.dsh-code-browser
         dshWox.dsh-file-icons
         dshWox.dsh-file-picker
+        dshWox.dsh-composer-markdown
         dshWox.dsh-fonts
         dshWox.dsh-mermaid
         dshWox.dsh-plugin-manager-fast

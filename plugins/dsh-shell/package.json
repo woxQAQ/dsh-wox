@@ -33,6 +33,7 @@
     "cordis.patch.yml",
     "locale/*.json",
     "icon.svg",
+    "app/assets/LICENSE",
     "README.md"
   ],
   "scripts": {

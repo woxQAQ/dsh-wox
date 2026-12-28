@@ -86,6 +86,7 @@ interface BuiltHarness {
 }
 
 function bootBuiltClientPlugin(options?: {
+  readonly inputTriggers?: unknown
   readonly config?: Partial<FileIconsConfig>
   readonly colorScheme?: ColorScheme
 }): BuiltHarness {
@@ -175,6 +176,9 @@ function bootBuiltClientPlugin(options?: {
       },
     },
     inject(deps: readonly string[], callback: (sub: unknown) => void) {
+      if (deps.includes('inputTriggers') && options?.inputTriggers) {
+        callback({ inputTriggers: options.inputTriggers, effect: fakeCtx.effect })
+      }
       if (deps.includes('theme')) {
         callback({
           get: (key: string) => (key === 'theme' ? fakeTheme : undefined),
@@ -223,6 +227,50 @@ function bootBuiltClientPlugin(options?: {
     },
   }
 }
+
+describe('composer @ references', () => {
+  it('orders only native file candidates and restores early and late sources', async () => {
+    const session = { name: 'task', icon: 'session', value: 'session-id' }
+    const rows = [
+      { name: 'z.ts', icon: 'file', value: 'ts' },
+      { name: 'src/', icon: 'folder', drill: true, value: 'src', section: 'Files' },
+      { name: 'a.md', icon: 'file', value: 'md' },
+      { name: 'docs/', icon: 'folder', drill: true, value: 'docs' },
+      session,
+    ]
+    const candidates = async () => rows
+    const source = { trigger: '@', name: 'reference', candidates }
+    const unrelated = { ...source, trigger: '/' }
+    const triggers = {
+      live: { sources: [source, unrelated] },
+      registerSource(entry: typeof source) {
+        this.live.sources.push(entry)
+        return () => { this.live.sources.splice(this.live.sources.indexOf(entry), 1) }
+      },
+    }
+    const original = triggers.registerSource
+    const h = bootBuiltClientPlugin({ inputTriggers: triggers })
+    const request = { signal: new AbortController().signal }
+    const fetchRows = (entry: typeof source) => Reflect.apply(entry.candidates, entry, [{}, request])
+    const result = await fetchRows(source)
+    expect(result.map((row: { value: string }) => row.value)).toEqual(['src', 'docs', 'ts', 'md', 'session-id'])
+    expect(result[0]).toMatchObject({ name: 'src/', drill: true, section: 'Files' })
+    expect(result[4]).toBe(session)
+    expect(renderElement(result[0].icon({ size: 14 })).props.src).toContain('/folder-src.svg')
+    expect(renderElement(result[2].icon({ size: 14 })).props.src).toContain('/typescript.svg')
+    expect(unrelated.candidates).toBe(candidates)
+    expect(rows[0]?.icon).toBe('file')
+    triggers.live.sources.splice(0, 1)
+    const late = { ...source, candidates }
+    const remove = triggers.registerSource(late)
+    expect((await fetchRows(late))[0].value).toBe('src')
+    remove()
+    expect(late.candidates).toBe(candidates)
+    h.disposeAll()
+    expect(source.candidates).toBe(candidates)
+    expect(triggers.registerSource).toBe(original)
+  })
+})
 
 describe('dsh-file-icons bundle, manifest & @lobehub/assets-fileicon package integrity', () => {
   it('publishes valid exports, Host volatile config, and every referenced SVG under lib/assets/<rev>/', async () => {

@@ -39,6 +39,7 @@ import type {
   LspRange,
 } from '../shared.ts'
 import { postLspAction } from './api.ts'
+import type { CommentRange } from './comments.ts'
 import { DocumentHighlightController } from './highlight.ts'
 import {
   HoverController,
@@ -68,7 +69,7 @@ export interface CodeViewportProps {
   readonly cursor: LspPosition
   readonly wordWrap: boolean
   readonly hoverDisabled?: boolean
-  readonly jumpTarget: { readonly path: string; readonly range: LspRange; readonly token: number } | null
+  readonly comment?: { range: CommentRange | null; select: (line: number, extend: boolean) => void } | undefined
   readonly docHighlights: readonly BrowserDocumentHighlight[]
   readonly t: CodeBrowserTranslate
   readonly onScrollTopChange: (scrollTop: number) => void
@@ -293,7 +294,7 @@ export const CodeViewport = memo(forwardRef<CodeViewportHandle, CodeViewportProp
     cursor,
     wordWrap,
     hoverDisabled = false,
-    jumpTarget,
+    comment,
     docHighlights,
     t,
     onScrollTopChange,
@@ -493,17 +494,12 @@ export const CodeViewport = memo(forwardRef<CodeViewportHandle, CodeViewportProp
       } else {
         const targetTop = Math.max(0, clamped * CODE_ROW_HEIGHT - Math.floor(el.clientHeight / 3))
         el.scrollTop = targetTop
-        setScrollTop(targetTop)
-        onScrollTopChange(targetTop)
+        // The browser clamps the requested offset near the end of the file.
+        setScrollTop(el.scrollTop)
+        onScrollTopChange(el.scrollTop)
       }
     }
   }, [lines.length, wordWrap, onScrollTopChange])
-
-  // React to incoming jump targets (Go to Definition, Outline click, References click).
-  useEffect(() => {
-    if (jumpTarget === null || jumpTarget.path !== filePath) return
-    scrollToLine(jumpTarget.range.start.line)
-  }, [jumpTarget, filePath, scrollToLine])
 
   useImperativeHandle(ref, () => ({
     openFind: () => {
@@ -786,21 +782,35 @@ export const CodeViewport = memo(forwardRef<CodeViewportHandle, CodeViewportProp
     const spans = hlController.getLineSpans(i)
     const overlays = overlaysByLine.get(i) ?? []
     const isActive = cursor.line === i
+    const selected = comment?.range && i + 1 >= comment.range.start && i + 1 <= comment.range.end
 
     renderedRows.push(
       <div
         key={i}
         data-line={i}
-        className={`dcb-code-row${isActive ? ' dcb-code-row-active' : ''}`}
+        className={`dcb-code-row${isActive ? ' dcb-code-row-active' : ''}${selected ? ' dcb-comment-selected' : ''}`}
         style={wordWrap ? undefined : { height: CODE_ROW_HEIGHT }}
       >
-        <span
-          className="dcb-gutter"
-          style={{ width: gutterWidthPx, minWidth: gutterWidthPx }}
-          aria-hidden="true"
-        >
-          {i + 1}
-        </span>
+        {comment ? (
+          <button
+            type="button"
+            className="dcb-gutter dcb-comment-line"
+            style={{ width: gutterWidthPx, minWidth: gutterWidthPx }}
+            title={t('comment.hint')}
+            aria-label={`${t('comment.mode')} L${i + 1}`}
+            aria-pressed={!!selected}
+            onClick={event => {
+              event.stopPropagation()
+              comment.select(i + 1, event.shiftKey)
+            }}
+          >
+            {i + 1}
+          </button>
+        ) : (
+          <span className="dcb-gutter" style={{ width: gutterWidthPx, minWidth: gutterWidthPx }} aria-hidden="true">
+            {i + 1}
+          </span>
+        )}
         <span className="dcb-code-text">
           {renderLineWithOverlays(lineText, spans, overlays)}
         </span>

@@ -1244,6 +1244,42 @@ export const CODE_BROWSER_CSS = /* css */ `
   background: color-mix(in srgb, var(--dsw-alias-label-primary) 4.5%, var(--dsw-alias-bg-base));
 }
 
+.dcb-comment-line {
+  border: 0;
+  font: inherit;
+  cursor: pointer;
+  opacity: 1;
+  color: var(--dsw-alias-brand-primary);
+}
+
+.dcb-comment-line:hover,
+.dcb-comment-selected,
+.dcb-comment-selected .dcb-gutter {
+  background: color-mix(in srgb, var(--dsw-alias-brand-primary) 14%, var(--dsw-alias-bg-base));
+}
+
+.dcb-comment-bar {
+  flex: none;
+  padding: 8px 12px;
+  font-size: 12px;
+  border-top: 1px solid var(--dsw-alias-border-l1);
+}
+
+.dcb-comment-bar form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.dcb-comment-bar textarea {
+  flex: 1 1 160px;
+  height: 56px;
+  max-height: 25vh;
+  padding: 6px 8px;
+  resize: vertical;
+}
+
 .dcb-code-text {
   flex: 1 1 auto;
   min-width: 0;

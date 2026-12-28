@@ -1,0 +1,4 @@
+- insert:
+    - id: composer-markdown
+      name: dsh-composer-markdown
+      config: {}

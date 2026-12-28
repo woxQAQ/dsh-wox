@@ -42,6 +42,7 @@ flowchart LR
 ## Capabilities
 
 - **Strictly Read-Only IDE Experience**: Multi-tab viewing (preview vs pinned tabs), breadcrumbs with active enclosing symbol chain, virtualized line rendering with non-blocking Shiki syntax highlighting, image preview, and external file indicator for definitions outside the workspace.
+- **Comment mode**: In a text or Markdown source view, toggle the speech bubble and click a line number. Shift-click another line number to extend the range. Write a comment and choose **Add to composer** or press `Cmd/Ctrl + Enter`. This adds a quote to the current session draft without sending it. The quote includes the absolute file path, line range and selected code when it fits within 2,000 characters. `Esc` cancels the comment.
 - **Pooled Stdio LSP Manager**:
   - Auto-discovers installed language servers on `PATH`: `typescript-language-server` / `vtsls`, `rust-analyzer`, `gopls`, `basedpyright-langserver` / `pyright-langserver` / `pylsp`, `nixd` / `nil`, `lua-language-server`, `clangd`, `zls`, `bash-language-server`.
   - Supports **Hover**, **Go to Definition**, **Go to Type Definition**, **Go to Implementation**, **Go to Declaration**, **Find All References**, **Document Highlight**, **Document Symbols (Outline)**, and **Workspace Symbols**.

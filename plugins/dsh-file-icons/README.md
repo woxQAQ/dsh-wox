@@ -9,6 +9,7 @@ Replaces all stock DSH file icons (the 11 traditional folded-sheet icons and 48 
 All SVGs are served on demand through DSH's native immutable package asset route (`plugins/dsh-file-icons/assets/<rev>/<name>.svg`), keeping `lib/client.js` small and avoiding inline SVG DOM bloat:
 
 - Right sidebar workspace file tree (`dsh-client-ui-sidebar-files`) — both files and semantic closed/open folders (`src`, `tests`, `docs`, `scripts`, `plugins`, `nix`, `node_modules`, `.git`, etc.)
+- Composer `@` references (`dsh-client-ui-reference`) — folders first, preserving search order within folders and files, session groups, and Tab navigation
 - Document preview tab titles & empty states (`dsh-client-ui-sidebar-documentpreview`)
 - Deliverables & changed-file cards (`dsh-client-ui-deliverables`)
 - Chat & composer file attachments (`dsh-client-ui-attachment`, `dsh-client-ui-chat`, `dsh-client-ui-conversation`)
@@ -18,7 +19,7 @@ All SVGs are served on demand through DSH's native immutable package asset route
 
 All fields are volatile and update live without restarting `dsh`:
 
-- `folderIcons` (`boolean`, default `true`): Replace workspace file-tree directory icons with semantic closed/open `@lobehub/assets-fileicon` folder icons.
+- `folderIcons` (`boolean`, default `true`): Use semantic folder icons in the workspace tree and `@` menu. Turning this off keeps folders first.
 - `themeAware` (`boolean`, default `true`): Automatically switch icons that ship `*_light.svg` variants (such as `bun`, `deno`, `pnpm`, `next`, `vercel`, `turborepo`) when DSH is in light mode.
 
 ## Extensibility (`ctx.fileIcons`)

@@ -34,6 +34,7 @@ EOF
         "$out/share/icons/hicolor/scalable/apps"
 
       cp "${iconSvg}" "$out/share/icons/hicolor/scalable/apps/${appId}.svg"
+      install -Dm644 ${../../plugins/dsh-shell/app/assets/LICENSE} "$out/share/licenses/dsh-desktop-entry/LICENSE-icons"
 
       cat > "$out/share/applications/${appId}.desktop" <<EOF
 [Desktop Entry]
@@ -44,7 +45,7 @@ Exec=$out/bin/dsh-desktop
 Icon=${appId}
 Terminal=false
 Categories=Development;Utility;
-StartupWMClass=dev.woxqaq.dsh-shell
+StartupWMClass=${appId}
 EOF
     ''}
 

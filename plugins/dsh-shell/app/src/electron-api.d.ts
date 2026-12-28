@@ -100,6 +100,7 @@ declare module 'electron' {
     minWidth?: number
     minHeight?: number
     title?: string
+    icon?: string
     show?: boolean
     backgroundColor?: string
     autoHideMenuBar?: boolean
@@ -208,6 +209,7 @@ declare module 'electron' {
   }
 
   export const app: {
+    readonly dock?: { setIcon(image: string): void }
     setName(name: string): void
     setPath(name: 'userData', path: string): void
     getPath(name: 'appData' | 'userData'): string

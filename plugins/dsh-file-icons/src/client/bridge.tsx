@@ -51,7 +51,7 @@ function CustomSvgArtworkIcon({
   )
 }
 
-function LobeFileIconView({
+export function LobeFileIconView({
   visual,
   size = 28,
   className,

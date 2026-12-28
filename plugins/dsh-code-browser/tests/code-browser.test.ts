@@ -707,9 +707,22 @@ describe('Client CodeBrowserStore + dsh-sidebar-enhance L1/L2 workflow', () => {
       // Definition jump records origin line so Back returns to the exact call site.
       await store.runLocationNavigation('definition', appFile, { line: 4, character: 21 }, 'greet', 'Not found')
       expect(store.getSnapshot().tabs.find(t => t.path === appFile)?.cursor.line).toBe(0)
+      expect(store.takeSourceJump(mdFile)).toBeNull()
+      expect(store.takeSourceJump(appFile)).toBe(0)
+      store.updateTabScroll(appFile, 80)
+      expect(store.takeSourceJump(appFile)).toBeNull()
+      store.selectTab(mdFile)
+      store.selectTab(appFile)
+      expect(store.takeSourceJump(appFile)).toBeNull()
+      expect(store.getSnapshot().tabs.find(t => t.path === appFile)?.scrollTop).toBe(80)
       store.navigateBack()
+      expect(store.takeSourceJump(appFile)).toBe(4)
       expect(store.getSnapshot().tabs.find(t => t.path === appFile)?.cursor.line).toBe(4)
       store.navigateForward()
+      expect(store.takeSourceJump(appFile)).toBe(0)
+      store.jumpToRange(appFile, store.getSnapshot().jumpTarget!.range)
+      expect(store.takeSourceJump(appFile)).toBe(0)
+      expect(store.takeSourceJump(appFile)).toBeNull()
       expect(store.getSnapshot().tabs.find(t => t.path === appFile)?.cursor.line).toBe(0)
 
       // Find references populates the bottom drawer cleanly.

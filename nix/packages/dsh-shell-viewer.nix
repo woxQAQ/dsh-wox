@@ -56,7 +56,7 @@ stdenvNoCC.mkDerivation {
 #!/usr/bin/env bash
 set -euo pipefail
 unset ELECTRON_RUN_AS_NODE
-flags=("--class=dev.woxqaq.dsh-shell")
+flags=("--class=dev.woxqaq.dsh")
 if [[ -n "''${WAYLAND_DISPLAY:-}" && "''${DSH_SHELL_FORCE_X11:-0}" != "1" ]]; then
   flags+=(
     "--ozone-platform-hint=auto"

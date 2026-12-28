@@ -24,6 +24,7 @@ import {
   type ColorScheme,
 } from './catalog.ts'
 import { installFolderTreeIcons } from './folder-tree.ts'
+import { installMentionIcons } from './mentions.tsx'
 import {
   classifyLobeFileIcon,
   classifyLobeLinkKind,
@@ -161,6 +162,9 @@ export function apply(ctx: ClientContext, config?: SyncedConfig<FileIconsHostCon
     inject?: (deps: readonly string[], callback: (sub: ClientContext) => void) => void
   }).inject
   if (typeof maybeInject === 'function') {
+    maybeInject.call(ctx, ['inputTriggers'], (subCtx) => {
+      subCtx.effect(() => installMentionIcons(subCtx.inputTriggers, registry), 'dsh-file-icons: @ reference menu')
+    })
     maybeInject.call(ctx, ['theme'], (subCtx) => {
       const theme = (subCtx.get('theme') as ThemeServiceLike | undefined)
       const active = theme?.getTheme?.()?.active?.colorScheme

@@ -24,7 +24,7 @@ export const DSH_SHELL_URL_ENV = 'DSH_SHELL_URL'
 export const DSH_SHELL_PROFILE_ENV = 'DSH_SHELL_PROFILE'
 
 /** Window class / Wayland app_id matching the desktop entry's `StartupWMClass`. */
-export const DSH_SHELL_WM_CLASS = 'dev.woxqaq.dsh-shell'
+export const DSH_SHELL_WM_CLASS = 'dev.woxqaq.dsh'
 
 /** Grace period before escalating a closing viewer from SIGTERM to SIGKILL. */
 export const VIEWER_CLOSE_TIMEOUT_MS = 2_000

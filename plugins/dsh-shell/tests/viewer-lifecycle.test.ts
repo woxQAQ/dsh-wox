@@ -46,6 +46,7 @@ afterEach(() => {
 
 interface HarnessReport {
   readonly appName: string | null
+  readonly dockIcon: string | null
   readonly userDataPath: string | null
   readonly createdOptions: Record<string, unknown> | null
   readonly loadedUrls: string[]
@@ -62,6 +63,7 @@ interface HarnessReport {
 }
 
 function runViewerHarness(options: {
+  readonly platform?: 'darwin' | 'linux'
   readonly env: Record<string, string | undefined>
   readonly appDataDir: string
   readonly scenario: 'workspace' | 'missing-url'
@@ -77,6 +79,7 @@ const { EventEmitter } = require('node:events');
 const fs = require('node:fs');
 const path = require('node:path');
 
+Object.defineProperty(process, 'platform', { value: ${JSON.stringify(options.platform ?? process.platform)} });
 const appDataDir = ${JSON.stringify(options.appDataDir)};
 const scenario = ${JSON.stringify(options.scenario)};
 const mainBundle = ${JSON.stringify(mainBundle)};
@@ -84,6 +87,7 @@ const preloadBundle = ${JSON.stringify(preloadBundle)};
 
 const state = {
   appName: null,
+  dockIcon: null,
   userDataPath: null,
   createdOptions: null,
   loadedUrls: [],
@@ -164,6 +168,7 @@ class FakeBrowserWindow extends EventEmitter {
 const fakeElectron = {
   app: {
     setName(name) { state.appName = name; },
+    dock: process.platform === 'darwin' ? { setIcon(image) { state.dockIcon = image; } } : undefined,
     setPath(key, val) { if (key === 'userData') state.userDataPath = val; },
     getPath(key) {
       if (key === 'appData') return appDataDir;
@@ -395,6 +400,17 @@ describe('compiled Electron viewer lifecycle', () => {
     }
     expect(persisted).toMatchObject({ x: 200, y: 120, width: 1440, height: 900 })
   })
+
+  for (const platform of ['linux', 'darwin'] as const) {
+    test(`uses the bundled desktop icon on ${platform}`, () => {
+      const report = runViewerHarness({ platform, appDataDir: makeTempDir(), scenario: 'missing-url', env: { DSH_SHELL_URL: undefined } })
+      const isMac = platform === 'darwin'
+      const icon = join(appDir, 'assets', isMac ? 'icon-macos.png' : 'icon.png')
+      expect(report.createdOptions?.icon).toBe(icon)
+      expect(report.dockIcon).toBe(isMac ? icon : null)
+      expect(readFileSync(icon).subarray(0, 8).toString('hex')).toBe('89504e470d0a1a0a')
+    })
+  }
 
   test('renders missing-target guidance and denies permissions when launched without DSH_SHELL_URL', () => {
     const appDataDir = makeTempDir()

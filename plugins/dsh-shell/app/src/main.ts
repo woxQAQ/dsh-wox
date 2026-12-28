@@ -45,6 +45,7 @@ const targetUrl = parseShellTargetUrl(process.env.DSH_SHELL_URL)
 const targetOrigin = targetUrl !== null ? new URL(targetUrl).origin : null
 const profile = process.env.DSH_SHELL_PROFILE?.trim()
 const windowTitle = windowTitleForProfile(profile)
+const iconPath = join(__dirname, '..', 'assets', process.platform === 'darwin' ? 'icon-macos.png' : 'icon.png')
 
 app.setName('DeepSeek Harness')
 app.setPath(
@@ -123,6 +124,7 @@ function createMainWindow(): BrowserWindow {
     minWidth: MIN_WINDOW_SIZE.width,
     minHeight: MIN_WINDOW_SIZE.height,
     title: windowTitle,
+    icon: iconPath,
     show: false,
     backgroundColor: nativeTheme.shouldUseDarkColors ? '#0b1120' : '#ffffff',
     autoHideMenuBar: process.platform !== 'darwin',
@@ -334,6 +336,7 @@ app.on('activate', () => {
 })
 
 void app.whenReady().then(() => {
+  app.dock?.setIcon(iconPath)
   configurePermissions()
   mainWindow = createMainWindow()
 })

@@ -89,6 +89,17 @@ in
       test -x "${selfPkgs.dsh-shell-viewer}/bin/dsh-shell-viewer"
       test -f "${selfPkgs.dsh-shell-viewer}/share/dsh-shell-viewer/dist/main.cjs"
       test -f "${selfPkgs.dsh-shell-viewer}/share/dsh-shell-viewer/dist/preload.cjs"
+      for asset in icon.png icon-macos.png LICENSE; do
+        cmp "app/assets/$asset" "${selfPkgs.dsh-shell-viewer}/share/dsh-shell-viewer/assets/$asset"
+      done
+      ${lib.optionalString pkgs.stdenv.hostPlatform.isLinux ''
+        entry="${selfPkgs.dsh-desktop-entry}/share"
+        id=dev.woxqaq.dsh
+        cmp icon.svg "$entry/icons/hicolor/scalable/apps/$id.svg"
+        grep -Fxq "Icon=$id" "$entry/applications/$id.desktop"
+        grep -Fxq "StartupWMClass=$id" "$entry/applications/$id.desktop"
+        grep -Fq -- "--class=$id\"" "${selfPkgs.dsh-shell-viewer}/bin/dsh-shell-viewer"
+      ''}
     '';
   };
 
@@ -119,6 +130,11 @@ in
       mkdir -p ./workspace/node_modules/@lobehub
       ln -s "${lobeFileiconAssets}" ./workspace/node_modules/@lobehub/assets-fileicon
     '';
+    verifyComposition = true;
+  };
+
+  composer-markdown-test = mkPluginCheck {
+    plugin = "dsh-composer-markdown";
     verifyComposition = true;
   };
 

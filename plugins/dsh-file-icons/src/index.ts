@@ -17,7 +17,7 @@ export const Config = Schema.object({
   folderIcons: Schema.boolean()
     .default(DEFAULT_FILE_ICONS_CONFIG.folderIcons)
     .volatile()
-    .description('Replace workspace file-tree directory icons with semantic @lobehub/assets-fileicon folder icons.'),
+    .description('Use semantic @lobehub/assets-fileicon folder icons in the workspace tree and @ menu.'),
   themeAware: Schema.boolean()
     .default(DEFAULT_FILE_ICONS_CONFIG.themeAware)
     .volatile()

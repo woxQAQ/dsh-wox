@@ -12,6 +12,9 @@ import { createElement } from 'react'
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-api-workspace-controller/client'
 import type {} from '@deepseek-ai/dsh-client-ui-workspace/client'
+import type {} from '@deepseek-ai/dsh-client-ui-session/client'
+import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
+import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type {} from '@deepseek-ai/dsh-client-ui-layout/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
@@ -61,7 +64,7 @@ interface FilePickerServiceLike {
   }) => Promise<string | null>
 }
 
-export const inject = ['slots', 'locale']
+export const inject = ['slots', 'locale', 'uiSession', 'sessions', 'conversation']
 
 export function apply(ctx: ClientContext): void {
   ctx.effect(
@@ -108,12 +111,19 @@ export function apply(ctx: ClientContext): void {
   }
 
   // Main Panel VS Code-like Read-Only IDE (`main`, key `'code-browser'`)
+  const resolveInput = () => {
+    const key = ctx.uiSession.adapter.current.getSnapshot().key
+    const binding = key && ctx.sessions.binding(key as SessionId)
+    return binding ? ctx.conversation.input.for(binding.ctx) : undefined
+  }
+
   function MainIdeHost(props: PropsRuntime<'main'>) {
     const workspaces = props.useWorkspaces(snapshot => snapshot.items)
     const paths = workspaces.map(ws => ws.path)
     return createElement(IdeMainPanel, {
       store,
       workspacePaths: paths,
+      resolveInput,
       t: translate,
     })
   }
