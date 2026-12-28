@@ -14,7 +14,14 @@ export const CODE_LINE_HEIGHT = 22
 export const HUNK_HEADER_HEIGHT = 26
 export const GAP_ROW_HEIGHT = 28
 export const FILE_HEADER_HEIGHT = 38
+export const FILE_CARD_GAP = 10
 export const NOTICE_ROW_HEIGHT = 30
+
+/** Extra space after a code row. Keep it separate from measured wrap heights. */
+export interface InlineSpace {
+  readonly index: number
+  readonly height: number
+}
 
 export interface WindowRange {
   readonly start: number
@@ -27,10 +34,11 @@ export function estimateItemHeight(
   item: VirtualItem,
   wrap: boolean,
   charsPerColumn: number,
+  fileCards = false,
 ): number {
   switch (item.type) {
     case 'file-header':
-      return FILE_HEADER_HEIGHT
+      return FILE_HEADER_HEIGHT + (fileCards ? FILE_CARD_GAP : 0)
     case 'hunk-header':
       return HUNK_HEADER_HEIGHT
     case 'gap':
@@ -59,14 +67,14 @@ export class HeightIndex {
   private dirtyFrom: number
   private count: number
 
-  constructor(items: readonly VirtualItem[], wrap: boolean, charsPerColumn: number) {
+  constructor(items: readonly VirtualItem[], wrap: boolean, charsPerColumn: number, private readonly fileCards = false) {
     this.count = items.length
     this.heights = new Float64Array(this.count)
     this.offsets = new Float64Array(this.count + 1)
     this.measured = new Uint8Array(this.count)
     let acc = 0
     for (let i = 0; i < this.count; i += 1) {
-      const h = estimateItemHeight(items[i]!, wrap, charsPerColumn)
+      const h = estimateItemHeight(items[i]!, wrap, charsPerColumn, this.fileCards)
       this.heights[i] = h
       this.offsets[i] = acc
       acc += h
@@ -84,11 +92,11 @@ export class HeightIndex {
     return this.offsets[this.count] ?? 0
   }
 
-  offsetOf(index: number): number {
+  offsetOf(index: number, space?: InlineSpace): number {
     if (this.count === 0) return 0
     this.flush()
     const clamped = Math.max(0, Math.min(index, this.count))
-    return this.offsets[clamped] ?? 0
+    return this.offsets[clamped]! + (space && clamped > space.index ? space.height : 0)
   }
 
   heightOf(index: number): number {
@@ -116,7 +124,7 @@ export class HeightIndex {
   reestimateUnmeasured(items: readonly VirtualItem[], wrap: boolean, charsPerColumn: number): void {
     for (let i = 0; i < this.count; i += 1) {
       if (this.measured[i] === 1) continue
-      const next = estimateItemHeight(items[i]!, wrap, charsPerColumn)
+      const next = estimateItemHeight(items[i]!, wrap, charsPerColumn, this.fileCards)
       if (this.heights[i] !== next) {
         this.heights[i] = next
         if (i < this.dirtyFrom) this.dirtyFrom = i
@@ -127,10 +135,18 @@ export class HeightIndex {
   /**
    * Binary search the first item whose bottom edge exceeds `offset`.
    */
-  findIndexAtOffset(offset: number): number {
+  findIndexAtOffset(offset: number, space?: InlineSpace): number {
     if (this.count === 0) return 0
     this.flush()
     if (offset <= 0) return 0
+    // Inside the composer, keep its anchor mounted even with zero overscan.
+    if (space) {
+      const top = this.offsets[space.index + 1]!
+      if (offset >= top) {
+        if (offset < top + space.height) return space.index
+        offset -= space.height
+      }
+    }
     const total = this.offsets[this.count]!
     if (offset >= total) return this.count - 1
 
@@ -150,21 +166,21 @@ export class HeightIndex {
   /**
    * Compute the visible slice `[start, end)` plus overscan rows and top offset.
    */
-  computeWindow(scrollTop: number, viewportHeight: number, overscan: number): WindowRange {
+  computeWindow(scrollTop: number, viewportHeight: number, overscan: number, space?: InlineSpace): WindowRange {
     if (this.count === 0) {
       return { start: 0, end: 0, topOffset: 0, totalHeight: 0 }
     }
     this.flush()
     const clampedTop = Math.max(0, scrollTop)
-    const firstVisible = this.findIndexAtOffset(clampedTop)
-    const lastVisible = this.findIndexAtOffset(clampedTop + Math.max(viewportHeight, CODE_LINE_HEIGHT))
+    const firstVisible = this.findIndexAtOffset(clampedTop, space)
+    const lastVisible = this.findIndexAtOffset(clampedTop + Math.max(viewportHeight, CODE_LINE_HEIGHT), space)
     const start = Math.max(0, firstVisible - overscan)
     const end = Math.min(this.count, lastVisible + overscan + 1)
     return {
       start,
       end,
-      topOffset: this.offsets[start]!,
-      totalHeight: this.offsets[this.count]!,
+      topOffset: this.offsetOf(start, space),
+      totalHeight: this.offsetOf(this.count, space),
     }
   }
 

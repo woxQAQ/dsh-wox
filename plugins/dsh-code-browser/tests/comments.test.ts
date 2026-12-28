@@ -1,7 +1,29 @@
 import { describe, expect, it, mock } from 'bun:test'
-import { insertLineComment, rangeLabel, selectCommentLine } from '../src/client/comments.ts'
+import { commentLayout, insertLineComment, rangeLabel, selectCommentLine } from '../src/client/comments.ts'
 
 describe('line comments', () => {
+  it('keeps one measured editor between the selected row and the next jump target', () => {
+    for (const height of [0, 214, 378]) {
+      const layout = commentLayout(471, height, 21)
+      expect(layout.lineTop(470)).toBe(470 * 21)
+      expect(layout.lineTop(471)).toBe(471 * 21 + height)
+      expect(layout.codeOffset(471 * 21 + height / 2)).toBe(471 * 21)
+      expect(layout.codeOffset(layout.lineTop(800))).toBe(800 * 21)
+    }
+  })
+
+  it('splits spacers around the editor above, inside and below the rendered window', () => {
+    const layout = commentLayout(471, 214, 21)
+    for (const start of [0, 390, 450, 471, 800]) {
+      const left = layout.segment(0, 471, start, start + 60)
+      const right = layout.segment(471, 1000, start, start + 60)
+      expect(left.before + left.count * 21 + left.after).toBe(471 * 21)
+      expect(right.before + right.count * 21 + right.after).toBe(529 * 21)
+      expect(left.count + right.count).toBe(60)
+      if (right.count) expect(right.start).toBe(left.count)
+    }
+  })
+
   it('retains the original Shift anchor in either direction and resets it on plain click', () => {
     const first = selectCommentLine(null, 7, true)
     expect(rangeLabel(first)).toBe('L7')

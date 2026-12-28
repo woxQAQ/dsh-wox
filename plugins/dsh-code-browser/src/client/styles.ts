@@ -1192,6 +1192,7 @@ export const CODE_BROWSER_CSS = /* css */ `
 }
 
 .dcb-code-scroll {
+  container-type: inline-size;
   flex: 1 1 auto;
   min-height: 0;
   overflow: auto;
@@ -1258,27 +1259,75 @@ export const CODE_BROWSER_CSS = /* css */ `
   background: color-mix(in srgb, var(--dsw-alias-brand-primary) 14%, var(--dsw-alias-bg-base));
 }
 
-.dcb-comment-bar {
+.dcb-comment-hint {
   flex: none;
   padding: 8px 12px;
   font-size: 12px;
   border-top: 1px solid var(--dsw-alias-border-l1);
 }
 
-.dcb-comment-bar form {
+.dcb-inline-comment {
+  position: sticky;
+  left: 0;
+  width: 100cqi;
+  box-sizing: border-box;
+  padding: 10px;
+  font: var(--dsw-font-xs-13);
+  font-family: Inter, var(--dsw-font-family);
+  white-space: normal;
+}
+
+.dcb-inline-comment form {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 12px;
+  border: .5px solid var(--dsw-alias-border-l3);
+  border-radius: var(--dsw-radius-lg);
+  background: var(--dsw-alias-bg-layer-2);
+}
+
+.dcb-comment-title {
+  color: var(--dsw-alias-label-secondary);
+  margin-bottom: 12px;
+  overflow-wrap: anywhere;
+}
+
+.dcb-inline-comment textarea {
+  box-sizing: border-box;
+  width: 100%;
+  height: 88px;
+  min-height: 88px;
+  max-height: 48vh;
+  resize: vertical;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  outline: none;
+}
+
+.dcb-inline-comment textarea::placeholder {
+  color: var(--dsw-alias-label-dimmed);
+}
+
+.dcb-inline-comment form:focus-within {
+  border-color: var(--dsw-alias-border-l4);
+}
+
+.dcb-comment-actions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
+  justify-content: flex-end;
   gap: 8px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: .5px solid var(--dsw-alias-border-l2);
 }
 
-.dcb-comment-bar textarea {
-  flex: 1 1 160px;
-  height: 56px;
-  max-height: 25vh;
-  padding: 6px 8px;
-  resize: vertical;
-}
+.dcb-comment-actions button:first-child { margin-inline-end: auto; }
 
 .dcb-code-text {
   flex: 1 1 auto;

@@ -12,6 +12,7 @@ import { readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import {
   buildFlatDiffModel,
+  commentAnchor,
   findFileAnchorAtItem,
   revealGap,
   searchFlatDiffModel,
@@ -26,7 +27,7 @@ import {
   filterFileTree,
   type FileTreeEntry,
 } from '../src/client/engine/file-tree.ts'
-import { CODE_LINE_HEIGHT, HeightIndex } from '../src/client/engine/virtualizer.ts'
+import { CODE_LINE_HEIGHT, FILE_CARD_GAP, FILE_HEADER_HEIGHT, HeightIndex } from '../src/client/engine/virtualizer.ts'
 import { AsyncHighlightController } from '../src/client/engine/highlighter.ts'
 import {
   DELIVERABLES_TAB_KEY,
@@ -143,6 +144,67 @@ describe('Large multi-file diff virtualization & navigation workflow', () => {
     expect(mixed.fileAnchors[0]!.gutterDigits).toBe(3)
     expect(mixed.fileAnchors[1]!.singleSide).toBeNull()
     expect(mixed.fileAnchors[1]!.gutterDigits).toBe(5)
+  })
+
+  test('comment anchors use the end line on the requested side and file, across layout changes', () => {
+    const sections = makeLargeMultiFileDiff(2, 50)
+    const selection = { filePath: sections[1]!.path, side: 'R' as const, startLine: 1, endLine: 7 }
+    for (const split of [false, true]) {
+      const model = buildFlatDiffModel(sections, split)
+      const right = commentAnchor(model, selection)
+      const left = commentAnchor(model, { ...selection, side: 'L' })
+      expect(right).toBeGreaterThan(model.fileAnchors[1]!.startItemIndex)
+      expect(right).toBe(searchFlatDiffModel(model, 'needle_1_8')[0]!)
+      expect(left).toBe(split ? right : right - 1)
+      expect(commentAnchor(model, { ...selection, endLine: 1000 })).toBe(-1)
+      expect(commentAnchor(model, { ...selection, filePath: 'missing' })).toBe(-1)
+      const folded = buildFlatDiffModel(sections.map(f => ({ ...f, expanded: false })), split)
+      expect(commentAnchor(folded, selection)).toBe(-1)
+    }
+  })
+
+  test('a full-width comment survives virtual eviction and resizing without changing measured code heights', () => {
+    const sections = makeLargeMultiFileDiff(2, 220)
+    for (const wrap of [false, true]) {
+      const model = buildFlatDiffModel(sections, true)
+      const heights = new HeightIndex(model.items, wrap, 80, true)
+      const index = model.fileAnchors[0]!.endItemIndex
+      if (wrap) heights.setMeasuredHeight(index, CODE_LINE_HEIGHT * 3)
+      const boundary = heights.offsetOf(index + 1)
+      const total = heights.totalHeight
+      for (const height of [214, 398, 120]) {
+        const space = { index, height }
+        expect(heights.findIndexAtOffset(boundary, space)).toBe(index)
+        expect(heights.findIndexAtOffset(boundary + height - 1, space)).toBe(index)
+        expect(heights.findIndexAtOffset(boundary + height, space)).toBe(index + 1)
+        const below = heights.computeWindow(boundary + height, 100, 0, space)
+        expect(below.start).toBe(index + 1)
+        expect(below.topOffset).toBe(boundary + height)
+        expect(below.totalHeight).toBe(total + height)
+        expect(heights.computeWindow(boundary + 5, 50, 0, space).start).toBe(index)
+        expect(heights.heightOf(index)).toBe(wrap ? 3 * CODE_LINE_HEIGHT : CODE_LINE_HEIGHT)
+      }
+      const last = { index: model.items.length - 1, height: 214 }
+      expect(heights.computeWindow(total + 120, 90, 0, last).start).toBe(last.index)
+      expect(heights.offsetOf(index + 1)).toBe(boundary)
+      expect(heights.totalHeight).toBe(total)
+    }
+  })
+
+  test('file card gaps survive folding and wrap width changes without shifting later anchors', () => {
+    const sections = makeLargeMultiFileDiff(3, 50).map((file, i) => ({ ...file, expanded: i !== 0 }))
+    const model = buildFlatDiffModel(sections, true)
+    const plain = new HeightIndex(model.items, true, 80)
+    const cards = new HeightIndex(model.items, true, 80, true)
+    expect(cards.offsetOf(model.fileAnchors[1]!.startItemIndex)).toBe(FILE_HEADER_HEIGHT + FILE_CARD_GAP)
+    for (const width of [30, 100]) {
+      plain.reestimateUnmeasured(model.items, true, width)
+      cards.reestimateUnmeasured(model.items, true, width)
+      for (const { startItemIndex, fileIndex } of model.fileAnchors) {
+        expect(cards.offsetOf(startItemIndex) - plain.offsetOf(startItemIndex)).toBe(fileIndex * FILE_CARD_GAP)
+      }
+      expect(cards.totalHeight - plain.totalHeight).toBe(sections.length * FILE_CARD_GAP)
+    }
   })
 
   test('wrap-mode dynamic height measurement updates prefix sums accurately without drifting downstream offsets', () => {

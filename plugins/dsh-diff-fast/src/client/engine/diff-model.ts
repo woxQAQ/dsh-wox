@@ -593,6 +593,26 @@ export function buildFlatDiffModel(
   }
 }
 
+export interface LineRangeSelection {
+  readonly filePath: string
+  readonly side: 'L' | 'R'
+  readonly startLine: number
+  readonly endLine: number
+}
+
+/** Resolve the last selected line in the current layout, including expanded gaps. */
+export function commentAnchor(model: FlatDiffModel, selection: LineRangeSelection): number {
+  const file = model.fileAnchors.find(a => a.path === selection.filePath)
+  if (!file) return -1
+  const left = selection.side === 'L'
+  for (let i = file.startItemIndex; i <= file.endItemIndex; i++) {
+    const item = model.items[i]
+    if (item?.type === 'unified-line' && (left ? item.oldNo : item.newNo) === selection.endLine) return i
+    if (item?.type === 'split-line' && (left ? item.left : item.right)?.no === selection.endLine) return i
+  }
+  return -1
+}
+
 /**
  * Find the file anchor containing `itemIndex` in O(log F).
  */

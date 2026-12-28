@@ -108,8 +108,7 @@ function isRestorable(file: ForgeDiffFile): boolean {
 }
 
 function formatRangeLabel(sel: LineRangeSelection): string {
-  const lines = sel.startLine === sel.endLine ? `${sel.side}${sel.startLine}` : `${sel.side}${sel.startLine}-${sel.endLine}`
-  return `${sel.filePath}:${lines}`
+  return sel.startLine === sel.endLine ? `${sel.side}${sel.startLine}` : `${sel.side}${sel.startLine}-${sel.endLine}`
 }
 
 export interface ForgeQuoteContext {
@@ -613,6 +612,7 @@ export function ForgeChangesView({
   }, [writing, transport, showToast, t])
 
   const handleSelectLine = useCallback((filePath: string, side: 'L' | 'R', lineNo: number, extend: boolean) => {
+    if (commentBusy) return
     setSelection((prev) => {
       if (extend && prev !== null && prev.filePath === filePath && prev.side === side) {
         return {
@@ -624,7 +624,7 @@ export function ForgeChangesView({
       }
       return { filePath, side, startLine: lineNo, endLine: lineNo }
     })
-  }, [])
+  }, [commentBusy])
 
   const handleQuoteComment = useCallback(async () => {
     if (selection === null || commentBody.trim() === '') return
@@ -730,6 +730,7 @@ export function ForgeChangesView({
           type="button"
           className="dsh-diff-file-path-btn"
           title={file.previousPath ? `${file.previousPath} → ${file.path}` : file.path}
+          aria-expanded={section.expanded}
           onClick={() => { toggleFileExpanded(file) }}
         >
           <IconChevronDownOutlineRegular
@@ -847,34 +848,45 @@ export function ForgeChangesView({
     )
   }, [viewedMarks, data, writeSide, writing, toggleFileExpanded, toggleViewed, runLocalWrite, transport, showToast, t])
 
-  const composerOverlay = selection !== null ? (
+  const commentDisabled = commentBody.trim() === '' || commentBusy
+  const cancelComment = () => {
+    setSelection(null)
+    setCommentBody('')
+  }
+  const inlineComment = selection !== null ? (
     <div className="dsh-diff-composer" data-diff-comment-composer="">
-      <div className="dsh-diff-composer-head">
-        <span>{t('comment.addTitle', { range: formatRangeLabel(selection) })}</span>
-        <button
-          type="button"
-          className="dsh-diff-select-chip"
-          onClick={() => { setSelection(null); setCommentBody('') }}
-        >
-          {t('file.cancel')}
-        </button>
+      <div className="dsh-diff-composer-head" title={selection.filePath}>
+        {t('comment.addTitle', { range: formatRangeLabel(selection) })}
       </div>
       <textarea
         className="dsh-diff-composer-textarea"
         value={commentBody}
         placeholder={t('comment.placeholder')}
-        autoFocus
-        onChange={(e) => { setCommentBody(e.target.value) }}
+        aria-label={t('comment.addTitle', { range: formatRangeLabel(selection) })}
+        disabled={commentBusy}
+        onChange={e => setCommentBody(e.target.value)}
+        onKeyDown={e => {
+          e.stopPropagation()
+          if (e.nativeEvent.isComposing) return
+          if (e.key === 'Escape') cancelComment()
+          if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !commentDisabled) {
+            e.preventDefault()
+            void handleQuoteComment()
+          }
+        }}
       />
       <div className="dsh-diff-composer-actions">
-        <Button size="sm" variant="outline" disabled={commentBody.trim() === '' || commentBusy} onClick={() => { void handleQuoteComment() }}>
-          {t('comment.addToInput')}
+        <Button size="sm" className="dsh-diff-comment-cancel" disabled={commentBusy} onClick={cancelComment}>
+          {t('file.cancel')}
         </Button>
         {data?.kind === 'change' && (
-          <Button size="sm" variant="primary" disabled={commentBody.trim() === '' || commentBusy} onClick={() => { void handlePublishComment() }}>
+          <Button size="sm" variant="outline" className="dsh-diff-comment-publish" disabled={commentDisabled} onClick={() => { void handlePublishComment() }}>
             {t('comment.publish')}
           </Button>
         )}
+        <Button size="sm" variant="primary" className="dsh-diff-comment-add" disabled={commentDisabled} onClick={() => { void handleQuoteComment() }}>
+          {t('comment.addToInput')}
+        </Button>
       </div>
     </div>
   ) : null
@@ -1193,6 +1205,7 @@ export function ForgeChangesView({
             wrap={wrap}
             config={config}
             t={t}
+            fileCards
             renderFileHeader={renderFileHeader}
             onExpandGap={handleExpandGap}
             selection={selection}
@@ -1200,7 +1213,7 @@ export function ForgeChangesView({
             onActiveFileChange={setActiveFilePath}
             searchOpen={searchOpen}
             onSearchOpenChange={setSearchOpen}
-            topOverlay={composerOverlay}
+            inlineComment={inlineComment}
           />
         )}
       </div>

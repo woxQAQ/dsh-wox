@@ -96,8 +96,8 @@ export const en = {
   'gap.expandAll': 'Expand all',
 
   'comment.addTitle': 'Comment on {range}',
-  'comment.placeholder': 'Write a review comment…',
-  'comment.addToInput': 'Add to chat input',
+  'comment.placeholder': 'Leave a comment…',
+  'comment.addToInput': 'Add to input',
   'comment.publish': 'Post comment',
   'comment.quoted': 'Added comment to chat input',
   'comment.published': 'Comment posted',
@@ -200,8 +200,8 @@ export const zh: Record<DiffFastLocaleKey, string> = {
   'gap.expandAll': '全部展开',
 
   'comment.addTitle': '评论 {range}',
-  'comment.placeholder': '输入评审意见…',
-  'comment.addToInput': '引用到对话输入框',
+  'comment.placeholder': '留下评论…',
+  'comment.addToInput': '添加到输入框',
   'comment.publish': '发布评论',
   'comment.quoted': '已引用到对话输入框',
   'comment.published': '评论已发布',

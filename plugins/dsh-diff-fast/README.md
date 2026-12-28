@@ -7,6 +7,8 @@ High-performance virtualized diff viewer bundle for DeepSeek Harness (`dsh`), re
 - **In-session tool-call diffs** (`edit`, `write`, `apply_patch`, `str_replace_editor`) via reversible `DiffBlock` bridge on `@deepseek-ai/dsh-client-ui-primitives/client`
 - **In-session Markdown `diff`/`patch` fences** via `hoc` slot priority shadowing on `conversation.chat.markdown.fence` (`priority: -10`)
 
+Click a line number in Forge to comment below that row. Shift-click to extend the range. The editor follows the last selected line in unified and split views. `Ctrl/Cmd + Enter` adds the comment to the chat draft. `Esc` cancels it.
+
 Removing or disabling this bundle immediately restores every stock diff viewer with zero host-side state loss.
 
 ## What it fixes

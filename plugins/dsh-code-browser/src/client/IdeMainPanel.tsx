@@ -23,6 +23,7 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from 'react'
+import { Button } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import {
   basenameOfPath,
   extensionOfPath,
@@ -127,8 +128,48 @@ export const IdeMainPanel = memo(function IdeMainPanel({
         range: selectCommentLine(range, line, extend),
         body: selection?.path === source.path ? selection.body : '',
       })
-      commentRef.current?.focus()
     },
+    editor: range && (
+      <form
+        key={source.path}
+        onSubmit={event => {
+          event.preventDefault()
+          const body = commentRef.current?.value.trim() ?? ''
+          if (!body) return
+          if (!insertLineComment(resolveInput, source.path, range, source.doc?.text ?? '', body)) {
+            store.showToast(t('comment.failed'))
+            return
+          }
+          setSelection(null)
+          store.showToast(t('comment.added'))
+        }}
+      >
+        <span className="dcb-comment-title" title={t('comment.hint')}>{t('comment.title')} {rangeLabel(range)}</span>
+        <textarea
+          ref={commentRef}
+          required
+          value={selection?.body ?? ''}
+          onChange={event => {
+            if (selection) setSelection({ ...selection, body: event.currentTarget.value })
+          }}
+          placeholder={t('comment.body')}
+          aria-label={t('comment.body')}
+          onKeyDown={event => {
+            event.stopPropagation()
+            if (event.nativeEvent.isComposing) return
+            if (event.key === 'Escape') setSelection(null)
+            if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
+              event.preventDefault()
+              event.currentTarget.form?.requestSubmit()
+            }
+          }}
+        />
+        <div className="dcb-comment-actions">
+          <Button size="sm" type="button" onClick={() => setSelection(null)}>{t('comment.cancel')}</Button>
+          <Button size="sm" variant="primary" type="submit" disabled={!selection?.body.trim()}>{t('comment.add')}</Button>
+        </div>
+      </form>
+    ),
   } : undefined
 
   const symbolChain = useMemo(() => {
@@ -643,51 +684,7 @@ export const IdeMainPanel = memo(function IdeMainPanel({
         )}
       </main>
 
-      {comment && source && (
-        <div className="dcb-comment-bar">
-          {range ? (
-            <form
-              key={source.path}
-              onSubmit={event => {
-                event.preventDefault()
-                const body = commentRef.current?.value.trim() ?? ''
-                if (!body) return
-                if (!insertLineComment(resolveInput, source.path, range, source.doc?.text ?? '', body)) {
-                  store.showToast(t('comment.failed'))
-                  return
-                }
-                setSelection(null)
-                store.showToast(t('comment.added'))
-              }}
-            >
-              <span title={t('comment.hint')}>{rangeLabel(range)}</span>
-              <textarea
-                ref={commentRef}
-                autoFocus
-                required
-                value={selection?.body ?? ''}
-                onChange={event => {
-                  if (selection) setSelection({ ...selection, body: event.currentTarget.value })
-                }}
-                className="dcb-input"
-                placeholder={t('comment.body')}
-                aria-label={t('comment.body')}
-                onKeyDown={event => {
-                  event.stopPropagation()
-                  if (event.nativeEvent.isComposing) return
-                  if (event.key === 'Escape') setSelection(null)
-                  if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
-                    event.preventDefault()
-                    event.currentTarget.form?.requestSubmit()
-                  }
-                }}
-              />
-              <button className="dcb-secondary-btn" type="button" onClick={() => setSelection(null)}>{t('comment.cancel')}</button>
-              <button className="dcb-primary-btn" type="submit">{t('comment.add')}</button>
-            </form>
-          ) : t('comment.hint')}
-        </div>
-      )}
+      {comment && !range && <div className="dcb-comment-hint">{t('comment.hint')}</div>}
 
       {/* Collapsible Bottom Drawer */}
       <BottomDrawer

@@ -43,29 +43,26 @@ import {
 import type { DiffFastConfig } from '../../types.ts'
 import {
   EXPAND_STEP,
+  commentAnchor,
   findFileAnchorAtItem,
   searchFlatDiffModel,
   type DiffFileSectionInput,
   type FlatDiffModel,
   type GapExpansion,
   type GapItem,
+  type LineRangeSelection,
   type SplitCell,
   type SplitLineItem,
   type UnifiedLineItem,
   type VirtualItem,
 } from './diff-model.ts'
 import { AsyncHighlightController } from './highlighter.ts'
-import { CODE_LINE_HEIGHT, HeightIndex } from './virtualizer.ts'
+import { CODE_LINE_HEIGHT, FILE_CARD_GAP, FILE_HEADER_HEIGHT, HeightIndex } from './virtualizer.ts'
 import type { DiffFastLocaleKey } from '../locales.ts'
 
 export type DiffTranslate = (key: DiffFastLocaleKey, params?: Record<string, unknown>) => string
 
-export interface LineRangeSelection {
-  readonly filePath: string
-  readonly side: 'L' | 'R'
-  readonly startLine: number
-  readonly endLine: number
-}
+export type { LineRangeSelection } from './diff-model.ts'
 
 export interface VirtualDiffHandle {
   scrollToFile: (path: string) => void
@@ -76,6 +73,7 @@ export interface VirtualDiffHandle {
 
 export interface VirtualDiffViewProps {
   readonly model: FlatDiffModel
+  readonly fileCards?: boolean
   readonly wrap: boolean
   readonly config: DiffFastConfig
   readonly t: DiffTranslate
@@ -91,8 +89,8 @@ export interface VirtualDiffViewProps {
   /** Optional external search trigger toggle. */
   readonly searchOpen?: boolean | undefined
   readonly onSearchOpenChange?: (open: boolean) => void
-  /** Extra top banner inside the root (e.g. inline comment composer). */
-  readonly topOverlay?: ReactNode
+  /** Rendered immediately after the selected row, spanning both columns. */
+  readonly inlineComment?: ReactNode
 }
 
 /** Subscribe one Shiki language lazily and report its latest `CodeHighlighter` up. */
@@ -435,6 +433,7 @@ export const VirtualDiffView = forwardRef<VirtualDiffHandle, VirtualDiffViewProp
     wrap,
     config,
     t,
+    fileCards: cards = false,
     renderFileHeader,
     onExpandGap,
     selection,
@@ -442,7 +441,7 @@ export const VirtualDiffView = forwardRef<VirtualDiffHandle, VirtualDiffViewProp
     onActiveFileChange,
     searchOpen: controlledSearchOpen,
     onSearchOpenChange,
-    topOverlay,
+    inlineComment,
   },
   ref,
 ) {
@@ -450,9 +449,20 @@ export const VirtualDiffView = forwardRef<VirtualDiffHandle, VirtualDiffViewProp
   const searchInputRef = useRef<HTMLInputElement>(null)
   const [scrollTop, setScrollTop] = useState(0)
   const [viewportHeight, setViewportHeight] = useState(600)
-  const [viewportWidth, setViewportWidth] = useState(800)
+  const [scrollerWidth, setScrollerWidth] = useState(800)
+  const cardInset = cards ? 12 : 0
+  const viewportWidth = scrollerWidth - 2 * cardInset
   const [splitScrollX, setSplitScrollX] = useState(0)
   const [measureVersion, setMeasureVersion] = useState(0)
+  const commentRef = useRef<HTMLDivElement>(null)
+  const resizedHeight = useRef('')
+  const revealed = useRef<LineRangeSelection | null>(null)
+  const [commentHeight, setCommentHeight] = useState(214)
+  const hasComment = inlineComment != null
+  const commentIndex = useMemo(() => selection && hasComment ? commentAnchor(model, selection) : -1,
+    [model, selection, hasComment])
+  const space = useMemo(() => commentIndex < 0 ? undefined : { index: commentIndex, height: commentHeight },
+    [commentIndex, commentHeight])
 
   const [internalSearchOpen, setInternalSearchOpen] = useState(false)
   const searchOpen = controlledSearchOpen ?? internalSearchOpen
@@ -480,9 +490,9 @@ export const VirtualDiffView = forwardRef<VirtualDiffHandle, VirtualDiffViewProp
 
   // Build prefix-sum height index whenever the model or wrap mode changes.
   const heightIndex = useMemo(
-    () => new HeightIndex(model.items, wrap, charsPerColumn),
+    () => new HeightIndex(model.items, wrap, charsPerColumn, cards),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- width updates use `reestimateUnmeasured` below.
-    [model, wrap],
+    [model, wrap, cards],
   )
 
   useEffect(() => {
@@ -497,7 +507,7 @@ export const VirtualDiffView = forwardRef<VirtualDiffHandle, VirtualDiffViewProp
     if (el === null) return
     const sync = () => {
       setViewportHeight(el.clientHeight || 600)
-      setViewportWidth(el.clientWidth || 800)
+      setScrollerWidth(el.clientWidth || 800)
     }
     sync()
     if (typeof ResizeObserver === 'undefined') return
@@ -527,7 +537,7 @@ export const VirtualDiffView = forwardRef<VirtualDiffHandle, VirtualDiffViewProp
         const index = mountedEls.current.get(entry.target)
         if (index === undefined) continue
         const rectHeight = entry.contentRect.height
-        const offsetBefore = heightIndex.offsetOf(index)
+        const offsetBefore = heightIndex.offsetOf(index, space)
         const delta = heightIndex.setMeasuredHeight(index, rectHeight)
         if (delta !== 0) {
           changed = true
@@ -545,12 +555,12 @@ export const VirtualDiffView = forwardRef<VirtualDiffHandle, VirtualDiffViewProp
       }
     })
     rowObserverRef.current = observer
+    for (const el of mountedEls.current.keys()) observer.observe(el)
     return () => {
       observer.disconnect()
       rowObserverRef.current = null
-      mountedEls.current.clear()
     }
-  }, [wrap, heightIndex])
+  }, [wrap, heightIndex, space])
 
   const handleRowElement = useCallback((index: number, el: HTMLDivElement | null) => {
     const observer = rowObserverRef.current
@@ -571,10 +581,51 @@ export const VirtualDiffView = forwardRef<VirtualDiffHandle, VirtualDiffViewProp
   const windowRange = useMemo(
     () => {
       void measureVersion
-      return heightIndex.computeWindow(scrollTop, viewportHeight, config.overscanRows)
+      return heightIndex.computeWindow(scrollTop, viewportHeight, config.overscanRows, space)
     },
-    [heightIndex, scrollTop, viewportHeight, config.overscanRows, measureVersion],
+    [heightIndex, scrollTop, viewportHeight, config.overscanRows, measureVersion, space],
   )
+
+  // Observe just the composer in both modes. Its last height survives virtualization.
+  const mountedComment = commentIndex >= windowRange.start && commentIndex < windowRange.end
+  useLayoutEffect(() => {
+    if (!hasComment) resizedHeight.current = ''
+    const el = commentRef.current
+    if (!el) return
+    // The browser stores a manual resize on the textarea, which is evicted with the row.
+    const input = el.querySelector('textarea')
+    if (input && resizedHeight.current) input.style.height = resizedHeight.current
+    const measure = () => setCommentHeight(Math.ceil(el.getBoundingClientRect().height) || 214)
+    measure()
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure)
+    observer?.observe(el)
+    return () => {
+      resizedHeight.current = input?.style.height ?? ''
+      observer?.disconnect()
+    }
+  }, [hasComment, mountedComment, commentIndex, model, cards])
+
+  // A backwards Shift-click may put the end of the range outside the window.
+  // Reveal once per user selection, never on ordinary scroll-back or typing.
+  useLayoutEffect(() => {
+    const scroller = scrollerRef.current
+    if (!scroller || !selection || !space || revealed.current === selection) return
+    const el = commentRef.current
+    if (el && Math.ceil(el.getBoundingClientRect().height) !== space.height) return
+    // Wrap estimates can still be settling when we first reveal a selection.
+    const top = el
+      ? scroller.scrollTop + el.getBoundingClientRect().top - scroller.getBoundingClientRect().top
+      : heightIndex.offsetOf(space.index + 1)
+    const bottom = top + space.height
+    if (top < scroller.scrollTop || bottom > scroller.scrollTop + scroller.clientHeight) {
+      scroller.scrollTop = Math.min(top, Math.max(0, bottom - scroller.clientHeight))
+      setScrollTop(scroller.scrollTop)
+    }
+    if (el) {
+      revealed.current = selection
+      el.querySelector('textarea')?.focus({ preventScroll: true })
+    }
+  }, [selection, space, heightIndex, mountedComment])
 
   // Highlight controller (persists LRU cache across file switches within the tab).
   const hlController = useMemo(
@@ -624,9 +675,9 @@ export const VirtualDiffView = forwardRef<VirtualDiffHandle, VirtualDiffViewProp
   const firstVisibleIndex = useMemo(
     () => {
       void measureVersion
-      return heightIndex.findIndexAtOffset(scrollTop + 1)
+      return heightIndex.findIndexAtOffset(scrollTop + 1, space)
     },
-    [heightIndex, scrollTop, measureVersion],
+    [heightIndex, scrollTop, measureVersion, space],
   )
   const activeAnchor = useMemo(
     () => findFileAnchorAtItem(model.fileAnchors, firstVisibleIndex),
@@ -638,10 +689,10 @@ export const VirtualDiffView = forwardRef<VirtualDiffHandle, VirtualDiffViewProp
     return headerItem?.type === 'file-header' ? headerItem.file : undefined
   }, [activeAnchor, model.items])
 
-  const showPinnedHeader = renderFileHeader !== undefined
+  const showPinnedHeader = !cards && renderFileHeader !== undefined
     && activeFile !== undefined
     && activeAnchor !== undefined
-    && scrollTop > heightIndex.offsetOf(activeAnchor.startItemIndex) + 2
+    && scrollTop > heightIndex.offsetOf(activeAnchor.startItemIndex, space) + 2
 
   useEffect(() => {
     onActiveFileChange?.(activeAnchor?.path)
@@ -662,11 +713,11 @@ export const VirtualDiffView = forwardRef<VirtualDiffHandle, VirtualDiffViewProp
     (index: number) => {
       const el = scrollerRef.current
       if (el === null) return
-      const target = Math.max(0, heightIndex.offsetOf(index) - (renderFileHeader ? 40 : 12))
+      const target = Math.max(0, heightIndex.offsetOf(index, space) - (renderFileHeader ? 40 : 12))
       el.scrollTop = target
       setScrollTop(target)
     },
-    [heightIndex, renderFileHeader],
+    [heightIndex, renderFileHeader, space],
   )
 
   const scrollToFile = useCallback(
@@ -675,11 +726,11 @@ export const VirtualDiffView = forwardRef<VirtualDiffHandle, VirtualDiffViewProp
       if (anchor === undefined) return
       const el = scrollerRef.current
       if (el === null) return
-      const target = heightIndex.offsetOf(anchor.startItemIndex)
+      const target = heightIndex.offsetOf(anchor.startItemIndex, space)
       el.scrollTop = target
       setScrollTop(target)
     },
-    [model.fileAnchors, heightIndex],
+    [model.fileAnchors, heightIndex, space],
   )
 
   const jumpMatch = useCallback(
@@ -754,8 +805,12 @@ export const VirtualDiffView = forwardRef<VirtualDiffHandle, VirtualDiffViewProp
       '--dsh-diff-gutter-w': `calc(${model.gutterDigits}ch + 20px)`,
       '--dsh-diff-line-h': `${CODE_LINE_HEIGHT}px`,
       '--dsh-diff-scroll-x': `${splitScrollX}px`,
+      '--dsh-diff-card-inset': `${cardInset}px`,
+      '--dsh-diff-comment-width': `${viewportWidth}px`,
+      '--dsh-diff-card-gap': `${FILE_CARD_GAP}px`,
+      '--dsh-diff-header-height': `${FILE_HEADER_HEIGHT}px`,
     }) as CSSProperties,
-    [model.gutterDigits, splitScrollX],
+    [model.gutterDigits, splitScrollX, cardInset, viewportWidth],
   )
 
   const trackStyle = useMemo((): CSSProperties => {
@@ -763,10 +818,10 @@ export const VirtualDiffView = forwardRef<VirtualDiffHandle, VirtualDiffViewProp
       height: `${windowRange.totalHeight}px`,
     }
     if (!model.split && !wrap) {
-      base.minWidth = `calc(${model.maxLineChars}ch + ${model.gutterDigits * 2 + 10}ch)`
+      base.minWidth = `calc(${model.maxLineChars}ch + ${model.gutterDigits * 2 + 10}ch + ${2 * cardInset}px)`
     }
     return base
-  }, [windowRange.totalHeight, model.split, wrap, model.maxLineChars, model.gutterDigits])
+  }, [windowRange.totalHeight, model.split, wrap, model.maxLineChars, model.gutterDigits, cardInset])
 
   const sliceStyle = useMemo(
     (): CSSProperties => ({
@@ -779,20 +834,22 @@ export const VirtualDiffView = forwardRef<VirtualDiffHandle, VirtualDiffViewProp
 
   // Render visible items slice. `hlVersion` is read to subscribe to async highlight frames.
   void hlVersion
+  const fileHeader = (file: DiffFileSectionInput, pinned: boolean) => (
+    <div className="dsh-diff-file-header-wrap" data-diff-file={file.path}>
+      {renderFileHeader ? renderFileHeader(file, pinned) : (
+        <div className="dsh-diff-default-file-header">{file.display}</div>
+      )}
+    </div>
+  )
   const renderedRows: ReactNode[] = []
+  let fileRows: ReactNode[] = []
   for (let i = windowRange.start; i < windowRange.end; i += 1) {
     const item = model.items[i]!
     const isCurrent = currentMatchItemIndex === i
     let node: ReactNode
     switch (item.type) {
       case 'file-header':
-        node = (
-          <div className="dsh-diff-file-header-wrap" data-diff-file={item.file.path}>
-            {renderFileHeader ? renderFileHeader(item.file, false) : (
-              <div className="dsh-diff-default-file-header">{item.file.display}</div>
-            )}
-          </div>
-        )
+        node = cards ? null : fileHeader(item.file, false)
         break
       case 'notice':
         node = (
@@ -854,11 +911,35 @@ export const VirtualDiffView = forwardRef<VirtualDiffHandle, VirtualDiffViewProp
       }
     }
 
-    renderedRows.push(
+    // Keep partial files open at the edges of the virtual window.
+    const row = (
       <MeasuredSlot key={item.key} index={i} wrap={wrap} onElement={handleRowElement}>
         {node}
-      </MeasuredSlot>,
+      </MeasuredSlot>
     )
+    const rows = cards ? fileRows : renderedRows
+    if (!cards || item.type !== 'file-header') rows.push(row)
+    if (i === commentIndex) {
+      rows.push(
+        <div key="inline-comment" ref={commentRef} className="dsh-diff-inline-comment">
+          {inlineComment}
+        </div>,
+      )
+    }
+    if (!cards) continue
+    const anchor = model.fileAnchors[item.fileIndex]!
+    const end = i === anchor.endItemIndex
+    if (end || i === windowRange.end - 1) {
+      const start = anchor.startItemIndex >= windowRange.start
+      const header = model.items[anchor.startItemIndex]
+      renderedRows.push(
+        <div key={anchor.fileIndex} className="dsh-diff-file-card" data-start={start || undefined} data-end={end || undefined}>
+          {header?.type === 'file-header' && fileHeader(header.file, !start)}
+          {fileRows}
+        </div>,
+      )
+      fileRows = []
+    }
   }
 
   return (
@@ -925,8 +1006,6 @@ export const VirtualDiffView = forwardRef<VirtualDiffHandle, VirtualDiffViewProp
           </button>
         </div>
       )}
-
-      {topOverlay}
 
       {showPinnedHeader && activeFile !== undefined && renderFileHeader !== undefined && (
         <div className="dsh-diff-pinned-header" data-diff-pinned-file={activeFile.path}>

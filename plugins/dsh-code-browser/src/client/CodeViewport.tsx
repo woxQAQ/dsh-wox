@@ -39,7 +39,7 @@ import type {
   LspRange,
 } from '../shared.ts'
 import { postLspAction } from './api.ts'
-import type { CommentRange } from './comments.ts'
+import { commentLayout, type CommentRange } from './comments.ts'
 import { DocumentHighlightController } from './highlight.ts'
 import {
   HoverController,
@@ -69,7 +69,11 @@ export interface CodeViewportProps {
   readonly cursor: LspPosition
   readonly wordWrap: boolean
   readonly hoverDisabled?: boolean
-  readonly comment?: { range: CommentRange | null; select: (line: number, extend: boolean) => void } | undefined
+  readonly comment?: {
+    range: CommentRange | null
+    select: (line: number, extend: boolean) => void
+    editor: ReactNode
+  } | undefined
   readonly docHighlights: readonly BrowserDocumentHighlight[]
   readonly t: CodeBrowserTranslate
   readonly onScrollTopChange: (scrollTop: number) => void
@@ -484,6 +488,33 @@ export const CodeViewport = memo(forwardRef<CodeViewportHandle, CodeViewportProp
     }
   }, [contextMenu])
 
+  const editorRef = useRef<HTMLDivElement>(null)
+  const range = comment?.range
+  const split = Math.min(range?.end ?? lines.length, lines.length)
+  const [editorHeight, setEditorHeight] = useState(0)
+  const layout = useMemo(() => commentLayout(split, range ? editorHeight : 0, CODE_ROW_HEIGHT),
+    [split, range, editorHeight])
+
+  useLayoutEffect(() => {
+    const editor = editorRef.current
+    const scroller = scrollRef.current
+    if (!editor || !scroller || !range) return
+    const measure = () => setEditorHeight(editor.offsetHeight)
+    measure()
+    // Reveal only on a new selection, never on each keystroke or scroll.
+    editor.querySelector('textarea')?.focus({ preventScroll: true })
+    const bounds = editor.getBoundingClientRect()
+    const offset = bounds.top - scroller.getBoundingClientRect().top
+    const overflow = offset + bounds.height - scroller.clientHeight
+    if (offset < CODE_ROW_HEIGHT || overflow > 0) {
+      scroller.scrollTop += Math.min(offset - CODE_ROW_HEIGHT, Math.max(0, overflow))
+    }
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(measure)
+    observer.observe(editor)
+    return () => observer.disconnect()
+  }, [range])
+
   const scrollToLine = useCallback((zeroBasedLine: number) => {
     const clamped = Math.max(0, Math.min(lines.length - 1, zeroBasedLine))
     const el = scrollRef.current
@@ -492,14 +523,14 @@ export const CodeViewport = memo(forwardRef<CodeViewportHandle, CodeViewportProp
         const row = el.querySelector<HTMLElement>(`[data-line="${clamped}"]`)
         row?.scrollIntoView({ block: 'center' })
       } else {
-        const targetTop = Math.max(0, clamped * CODE_ROW_HEIGHT - Math.floor(el.clientHeight / 3))
+        const targetTop = Math.max(0, layout.lineTop(clamped) - Math.floor(el.clientHeight / 3))
         el.scrollTop = targetTop
         // The browser clamps the requested offset near the end of the file.
         setScrollTop(el.scrollTop)
         onScrollTopChange(el.scrollTop)
       }
     }
-  }, [lines.length, wordWrap, onScrollTopChange])
+  }, [lines.length, wordWrap, onScrollTopChange, layout])
 
   useImperativeHandle(ref, () => ({
     openFind: () => {
@@ -602,7 +633,7 @@ export const CodeViewport = memo(forwardRef<CodeViewportHandle, CodeViewportProp
   }, [docHighlights, findMatches, safeFindIndex, cmdHeld, linkToken])
 
   // Virtualized window computation (nowrap mode) vs full slice (wrap mode).
-  const startLine = wordWrap ? 0 : Math.max(0, Math.floor(scrollTop / CODE_ROW_HEIGHT) - OVERSCAN_ROWS)
+  const startLine = wordWrap ? 0 : Math.max(0, Math.floor(layout.codeOffset(scrollTop) / CODE_ROW_HEIGHT) - OVERSCAN_ROWS)
   const visibleCount = wordWrap ? lines.length : Math.ceil(viewportHeight / CODE_ROW_HEIGHT) + OVERSCAN_ROWS * 2
   const endLine = Math.min(lines.length, startLine + visibleCount)
 
@@ -773,9 +804,6 @@ export const CodeViewport = memo(forwardRef<CodeViewportHandle, CodeViewportProp
     hoverController.dismiss(false)
   }, [onScrollTopChange, hoverController])
 
-  const topSpacerHeight = wordWrap ? 0 : startLine * CODE_ROW_HEIGHT
-  const bottomSpacerHeight = wordWrap ? 0 : Math.max(0, (lines.length - endLine) * CODE_ROW_HEIGHT)
-
   const renderedRows: ReactNode[] = []
   for (let i = startLine; i < endLine; i += 1) {
     const lineText = lines[i]!
@@ -815,6 +843,17 @@ export const CodeViewport = memo(forwardRef<CodeViewportHandle, CodeViewportProp
           {renderLineWithOverlays(lineText, spans, overlays)}
         </span>
       </div>,
+    )
+  }
+
+  const renderSegment = (from: number, to: number) => {
+    const part = layout.segment(from, to, startLine, endLine)
+    return (
+      <>
+        {part.before > 0 && <div style={{ height: part.before }} aria-hidden="true" />}
+        {renderedRows.slice(part.start, part.start + part.count)}
+        {part.after > 0 && <div style={{ height: part.after }} aria-hidden="true" />}
+      </>
     )
   }
 
@@ -907,9 +946,13 @@ export const CodeViewport = memo(forwardRef<CodeViewportHandle, CodeViewportProp
         onContextMenu={handleContextMenu}
       >
         <div className="dcb-code-canvas">
-          {topSpacerHeight > 0 && <div style={{ height: topSpacerHeight }} aria-hidden="true" />}
-          {renderedRows}
-          {bottomSpacerHeight > 0 && <div style={{ height: bottomSpacerHeight }} aria-hidden="true" />}
+          {renderSegment(0, split)}
+          {range && (
+            <div ref={editorRef} className="dcb-inline-comment">
+              {comment?.editor}
+            </div>
+          )}
+          {range && renderSegment(split, lines.length)}
         </div>
       </div>
 

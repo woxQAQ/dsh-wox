@@ -1,5 +1,29 @@
 import type { SessionInput } from '@deepseek-ai/dsh-client-ui-conversation/client'
 
+// The editor occupies real space between rows. Keep its DOM node mounted
+// even when the anchor line is outside the virtual window.
+export function commentLayout(afterLine: number, height: number, rowHeight: number) {
+  const top = afterLine * rowHeight
+  return {
+    codeOffset(scrollTop: number) {
+      return scrollTop - Math.min(height, Math.max(0, scrollTop - top))
+    },
+    lineTop(index: number) {
+      return index * rowHeight + (index >= afterLine ? height : 0)
+    },
+    segment(from: number, to: number, start: number, end: number) {
+      const first = Math.max(from, Math.min(start, to))
+      const last = Math.max(from, Math.min(end, to))
+      return {
+        before: (first - from) * rowHeight,
+        after: (to - last) * rowHeight,
+        start: Math.max(0, first - start),
+        count: last - first,
+      }
+    },
+  }
+}
+
 export interface CommentRange {
   readonly anchor: number
   readonly start: number

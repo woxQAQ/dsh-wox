@@ -449,6 +449,56 @@ export const DIFF_FAST_CSS = /* css */ `
   background: linear-gradient(var(--dsw-alias-interactive-bg-hover), var(--dsw-alias-interactive-bg-hover)), var(--dsh-diff-bg);
 }
 
+/* Only round real file boundaries, even when a window starts mid-file. */
+.dsh-diff-file-card {
+  position: relative;
+  margin-inline: var(--dsh-diff-card-inset);
+  overflow: clip;
+}
+
+.dsh-diff-file-card[data-start] {
+  margin-top: var(--dsh-diff-card-gap);
+  border-radius: 12px 12px 0 0;
+}
+
+.dsh-diff-file-card[data-end] {
+  border-bottom-left-radius: 12px;
+  border-bottom-right-radius: 12px;
+}
+
+/* Overlay the outline so it never adds height to measured rows. */
+.dsh-diff-file-card::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-block-width: 0;
+  border-radius: inherit;
+}
+
+.dsh-diff-file-card[data-start]::after {
+  border-top-width: 1px;
+}
+
+.dsh-diff-file-card[data-end]::after {
+  border-bottom-width: 1px;
+}
+
+/* A partial first card still needs its sticky title without shifting the rows. */
+.dsh-diff-file-card:not([data-start]) {
+  margin-top: calc(-1 * var(--dsh-diff-header-height));
+}
+
+.dsh-diff-file-card > .dsh-diff-file-header-wrap {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  height: var(--dsh-diff-header-height);
+  border-top: 0;
+}
+
 .dsh-diff-file-header {
   display: flex;
   align-items: center;
@@ -776,49 +826,69 @@ export const DIFF_FAST_CSS = /* css */ `
   cursor: ew-resize;
 }
 
-/* Comment / Quote composer overlay */
+/* Inline review comment */
+.dsh-diff-inline-comment {
+  position: sticky;
+  left: var(--dsh-diff-card-inset, 0px);
+  width: var(--dsh-diff-comment-width, 100%);
+  box-sizing: border-box;
+  padding: 10px;
+  font: var(--dsw-font-xs-13);
+  font-family: Inter, var(--dsw-font-family);
+  white-space: normal;
+}
+
 .dsh-diff-composer {
   display: flex;
-  flex: none;
   flex-direction: column;
-  gap: 6px;
-  padding: 8px 12px;
-  border-bottom: 0.5px solid var(--dsw-alias-border-l3);
-  background: var(--dsh-diff-surface);
+  margin: 0;
+  padding: 12px;
+  border: .5px solid var(--dsw-alias-border-l3);
+  border-radius: var(--dsw-radius-lg);
+  background: var(--dsw-alias-bg-layer-2);
 }
 
 .dsh-diff-composer-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  font-size: 12px;
-  font-weight: 500;
+  color: var(--dsw-alias-label-secondary);
+  margin-bottom: 12px;
+  overflow-wrap: anywhere;
 }
 
 .dsh-diff-composer-textarea {
-  width: 100%;
   box-sizing: border-box;
-  min-height: 54px;
-  padding: 6px 8px;
-  border: 0.5px solid var(--dsw-alias-border-l2);
-  border-radius: var(--dsw-radius-sm);
-  background: var(--dsh-diff-bg);
+  width: 100%;
+  height: 88px;
+  min-height: 88px;
+  max-height: 48vh;
+  resize: vertical;
+  padding: 0;
+  border: 0;
+  background: transparent;
   color: var(--dsw-alias-label-primary);
   font: inherit;
-  resize: vertical;
   outline: none;
 }
 
-.dsh-diff-composer-textarea:focus {
-  border-color: var(--dsw-alias-state-business-primary);
+.dsh-diff-composer-textarea::placeholder {
+  color: var(--dsw-alias-label-dimmed);
+}
+
+.dsh-diff-composer:focus-within {
+  border-color: var(--dsw-alias-border-l4);
 }
 
 .dsh-diff-composer-actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: flex-end;
-  gap: 6px;
+  gap: 8px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: .5px solid var(--dsw-alias-border-l2);
 }
+
+.dsh-diff-composer-actions button:first-child { margin-inline-end: auto; }
 
 /* In-session inline diff cards (tool-call DiffBlock + Markdown diff/patch fences) */
 .dsh-diff-inline-card {
