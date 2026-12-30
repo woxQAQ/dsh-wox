@@ -431,6 +431,8 @@ export function parseUnifiedDiffText(
   const files: ParsedFileAcc[] = [];
   let currentFile: ParsedFileAcc | null = null;
   let currentHunk: ParsedFileAcc["hunks"][number] | null = null;
+  let expectedOld = 0;
+  let expectedNew = 0;
 
   const ensureFile = (): ParsedFileAcc => {
     if (currentFile === null) {
@@ -463,7 +465,11 @@ export function parseUnifiedDiffText(
       continue;
     }
 
-    if (line.startsWith("--- ")) {
+    // A deleted SQL comment can look exactly like a file header.
+    const inRange =
+      currentHunk !== null &&
+      (currentHunk.oldLines < expectedOld || currentHunk.newLines < expectedNew);
+    if (!inRange && line.startsWith("--- ")) {
       const parsedOld = cleanDiffPath(line.slice(4));
       // Start a new file block if we already saw hunks on the current file.
       if (currentFile === null || currentFile.hunks.length > 0) {
@@ -483,7 +489,7 @@ export function parseUnifiedDiffText(
       continue;
     }
 
-    if (line.startsWith("+++ ")) {
+    if (!inRange && line.startsWith("+++ ")) {
       const file = ensureFile();
       const parsedNew = cleanDiffPath(line.slice(4));
       if (parsedNew === "/dev/null") {
@@ -535,11 +541,13 @@ export function parseUnifiedDiffText(
     const hunkMatch = HUNK_HEADER_RE.exec(line);
     if (hunkMatch !== null) {
       const file = ensureFile();
+      expectedOld = Number(hunkMatch[2] ?? 1);
+      expectedNew = Number(hunkMatch[4] ?? 1);
       currentHunk = {
         oldStart: Number(hunkMatch[1]),
-        oldLines: hunkMatch[2] === undefined ? 1 : Number(hunkMatch[2]),
+        oldLines: 0,
         newStart: Number(hunkMatch[3]),
-        newLines: hunkMatch[4] === undefined ? 1 : Number(hunkMatch[4]),
+        newLines: 0,
         lines: [],
       };
       file.hunks.push(currentHunk);
@@ -547,12 +555,11 @@ export function parseUnifiedDiffText(
     }
 
     if (currentHunk !== null) {
-      const ch = line.charAt(0);
-      if (ch === "+" || ch === "-" || ch === " " || ch === "\\") {
-        currentHunk.lines.push(line);
-      } else if (line.length === 0) {
-        currentHunk.lines.push(" ");
-      }
+      const ch = line.charAt(0) || " ";
+      if (ch !== "+" && ch !== "-" && ch !== " " && ch !== "\\") continue;
+      currentHunk.lines.push(line || " ");
+      if (ch === "-" || ch === " ") currentHunk.oldLines++;
+      if (ch === "+" || ch === " ") currentHunk.newLines++;
     }
   }
 
@@ -563,28 +570,7 @@ export function parseUnifiedDiffText(
     const multiFile = validFiles.length > 1;
     return validFiles.map((file, idx) => {
       const resolvedPath = file.newPath ?? file.oldPath ?? "";
-      const hunks: DiffHunkInput[] = file.hunks
-        .filter((h) => h.lines.length > 0)
-        .map((h) => {
-          let oldCount = 0;
-          let newCount = 0;
-          for (const l of h.lines) {
-            const c = l.charAt(0);
-            if (c === "-") oldCount += 1;
-            else if (c === "+") newCount += 1;
-            else if (c !== "\\") {
-              oldCount += 1;
-              newCount += 1;
-            }
-          }
-          return {
-            oldStart: h.oldStart,
-            oldLines: oldCount,
-            newStart: h.newStart,
-            newLines: newCount,
-            lines: h.lines,
-          };
-        });
+      const hunks = file.hunks.filter((h) => h.lines.length > 0);
       const { additions, deletions } = countHunkChanges(hunks);
       return {
         key: `fence:${idx}:${resolvedPath || "snippet"}:${additions}:${deletions}:${hunks.length}`,
