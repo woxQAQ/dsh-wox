@@ -131,6 +131,28 @@ function createHarness(options?: {
 }
 
 describe("LeftSidebarController two-level navigation behavior", () => {
+  for (const deferredGeometrySync of [false, true]) {
+    it(`publishes direct collapse and expand once each (deferred=${deferredGeometrySync})`, () => {
+      const h = createHarness({ deferredGeometrySync });
+      const { state } = h.controller;
+      const changes: boolean[] = [];
+      state.subscribe(() => changes.push(state.getSnapshot().collapsed));
+
+      h.controller.collapse();
+      expect(state.getSnapshot().collapsed).toBe(true);
+      h.controller.collapse();
+      h.flushLayoutGeometry();
+      expect(changes).toEqual([true]);
+
+      h.controller.expand();
+      expect(state.getSnapshot().collapsed).toBe(false);
+      h.controller.expand();
+      h.flushLayoutGeometry();
+      expect(changes).toEqual([true, false]);
+      expect(h.state.toggleCount).toBe(2);
+    });
+  }
+
   it("replaces extension menus and clears them on main-only navigation or removal", () => {
     const h = createHarness();
     for (const id of ["files", "review", "plugins"]) h.addSlot("sidebar.panellist", { id });
@@ -926,7 +948,7 @@ function createResizeScenario(options: {
           stopped = true;
         },
       };
-      for (const listener of [...(windowListeners.get(type) ?? [])]) {
+      for (const listener of windowListeners.get(type) ?? []) {
         listener(event);
       }
       if (stopped) return;

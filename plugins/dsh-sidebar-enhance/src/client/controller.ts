@@ -163,10 +163,12 @@ export class LeftSidebarController implements ILeftSidebarService {
     const active = effectiveSections.find((s) => s.id === this.activeId);
     if (
       !this.drawer &&
+      !this.collapsed &&
       !active?.hasPanel &&
       prevSections.some((s) => s.id === this.activeId && s.hasPanel)
     ) {
-      this.collapse();
+      this.requestToggleSidebar();
+      return;
     }
     this.publishState(effectiveSections);
   }
@@ -193,7 +195,10 @@ export class LeftSidebarController implements ILeftSidebarService {
       ) {
         // Unpinned entries opened from More have no rail section.
         this.activeId = panelId;
-        if (!this.drawer) this.collapse();
+        if (!this.drawer && !this.collapsed) {
+          this.requestToggleSidebar();
+          return;
+        }
         this.publishState(sections);
       }
       return;
@@ -226,7 +231,6 @@ export class LeftSidebarController implements ILeftSidebarService {
       section.mainPanelId === undefined || currentMain === section.mainPanelId;
     if (section.hasPanel && this.activeId === id && mainAlreadyMatches) {
       this.requestToggleSidebar();
-      this.publishState(sections);
       return;
     }
     this.selectSection(id);
@@ -250,6 +254,7 @@ export class LeftSidebarController implements ILeftSidebarService {
     // The host closes a narrow drawer itself when the main panel changes.
     if (!this.drawer && (section.hasPanel ? shouldExpand && this.collapsed : !this.collapsed)) {
       this.requestToggleSidebar();
+      return;
     }
 
     this.publishState(sections);
@@ -274,6 +279,8 @@ export class LeftSidebarController implements ILeftSidebarService {
     // follow-up checks in the same tick never read a stale `collapsed` flag and double-toggle.
     this.collapsed = !this.collapsed;
     this.bridge.toggleLayoutSidebar();
+    // Matching geometry acknowledgements are no-ops, so publish the toggle here.
+    this.publishState(this.sectionsStore.getSnapshot());
   }
 
   private safeSelectMainPanel(panelId: MainPanelId | null): void {
