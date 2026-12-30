@@ -142,7 +142,8 @@ async function resolveGitIgnoredNames(
   names: readonly string[],
   signal?: AbortSignal,
 ): Promise<ReadonlySet<string>> {
-  if (names.length === 0 || signal?.aborted) return new Set<string>();
+  signal?.throwIfAborted();
+  if (names.length === 0) return new Set<string>();
   if (isInsideGitMetadataDir(dirPath)) return new Set<string>(names);
 
   const ignored = new Set<string>();
@@ -217,6 +218,7 @@ async function resolveGitIgnoredNames(
     }
   });
 
+  signal?.throwIfAborted();
   for (const item of matched) {
     ignored.add(item.replace(/\/+$/, ""));
   }
@@ -234,12 +236,15 @@ export interface ListDirectoryOptions {
 export async function listBrowserDirectory(
   options: ListDirectoryOptions,
 ): Promise<BrowserTreeListing> {
+  options.signal?.throwIfAborted();
   const canonicalRoot = await canonicalizeDirectory(options.root);
+  options.signal?.throwIfAborted();
   const targetInput =
     options.path === undefined || options.path === ""
       ? canonicalRoot
       : resolveFilePath(canonicalRoot, options.path);
   const canonicalTarget = await canonicalizeDirectory(targetInput);
+  options.signal?.throwIfAborted();
   const rel = toRelativePath(canonicalRoot, canonicalTarget);
   if (rel.external) {
     throw new CodeBrowserFsError(
@@ -261,7 +266,7 @@ export async function listBrowserDirectory(
 
   const entries: BrowserTreeEntry[] = [];
   for (const dirent of dirents) {
-    if (options.signal?.aborted) break;
+    options.signal?.throwIfAborted();
     const name = dirent.name;
     const hidden = name.startsWith(".");
     if (!showHidden && hidden) continue;
@@ -304,6 +309,7 @@ export async function listBrowserDirectory(
     });
   }
 
+  options.signal?.throwIfAborted();
   entries.sort((left, right) => {
     const leftDir = left.kind === "directory" ? 0 : 1;
     const rightDir = right.kind === "directory" ? 0 : 1;
@@ -318,6 +324,7 @@ export async function listBrowserDirectory(
     sliced.map((entry) => entry.name),
     options.signal,
   );
+  options.signal?.throwIfAborted();
   const finalEntries =
     ignoredNames.size === 0
       ? sliced
@@ -337,12 +344,15 @@ export interface ReadBrowserFileOptions {
   readonly path: string;
   readonly maxBytes?: number | undefined;
   readonly rawRoutePrefix?: string | undefined;
+  readonly signal?: AbortSignal | undefined;
 }
 
 export async function readBrowserFile(
   options: ReadBrowserFileOptions,
 ): Promise<BrowserFileDocument> {
+  options.signal?.throwIfAborted();
   const canonicalRoot = await canonicalizeDirectory(options.root);
+  options.signal?.throwIfAborted();
   const targetInput = resolveFilePath(canonicalRoot, options.path);
 
   let canonicalFile: string;
@@ -354,6 +364,7 @@ export async function readBrowserFile(
     throw mapFsError(error, targetInput);
   }
 
+  options.signal?.throwIfAborted();
   if (!info.isFile()) {
     throw new CodeBrowserFsError("not-file", 400, `Not a regular file: ${canonicalFile}`);
   }
@@ -395,10 +406,12 @@ export async function readBrowserFile(
 
   let bytes: Buffer;
   try {
-    bytes = await readFile(canonicalFile);
+    bytes = await readFile(canonicalFile, { signal: options.signal });
   } catch (error) {
+    options.signal?.throwIfAborted();
     throw mapFsError(error, canonicalFile);
   }
+  options.signal?.throwIfAborted();
 
   if (isLikelyBinaryBuffer(bytes)) {
     return {
@@ -435,7 +448,9 @@ export async function readBrowserFile(
 export async function readBrowserRawFile(
   rawPath: string,
   maxBytes: number = DEFAULT_MAX_FILE_BYTES * 4,
+  signal?: AbortSignal,
 ): Promise<{ readonly bytes: Uint8Array; readonly mediaType: string; readonly size: number }> {
+  signal?.throwIfAborted();
   const normalized = normalizePathInput(rawPath);
   if (!isAbsolute(normalized)) {
     throw new CodeBrowserFsError("invalid-path", 400, `Raw file path must be absolute: ${rawPath}`);
@@ -448,6 +463,7 @@ export async function readBrowserRawFile(
   } catch (error) {
     throw mapFsError(error, normalized);
   }
+  signal?.throwIfAborted();
   if (!info.isFile()) {
     throw new CodeBrowserFsError("not-file", 400, `Not a regular file: ${canonicalFile}`);
   }
@@ -458,7 +474,8 @@ export async function readBrowserRawFile(
       `File exceeds raw preview cap (${info.size} bytes)`,
     );
   }
-  const bytes = await readFile(canonicalFile);
+  const bytes = await readFile(canonicalFile, { signal });
+  signal?.throwIfAborted();
   const mediaType = detectImageMediaType(canonicalFile) ?? "application/octet-stream";
   return { bytes, mediaType, size: bytes.byteLength };
 }
@@ -493,6 +510,7 @@ function runSubprocessCapture(
   signal?: AbortSignal,
   maxStdoutBytes: number = 4 * 1024 * 1024,
 ): Promise<{ readonly exitCode: number | null; readonly stdout: string } | null> {
+  signal?.throwIfAborted();
   return new Promise((resolvePromise) => {
     let child;
     try {
@@ -521,7 +539,7 @@ function runSubprocessCapture(
       } catch {
         /* ignore */
       }
-      finish({ exitCode: null, stdout: Buffer.concat(chunks).toString("utf8") });
+      finish(null);
     };
 
     if (signal?.aborted) {
@@ -559,7 +577,7 @@ async function walkFilesFallback(
   const results: string[] = [];
   const queue: string[] = [root];
   while (queue.length > 0 && results.length < maxFiles) {
-    if (signal?.aborted) break;
+    signal?.throwIfAborted();
     const current = queue.shift()!;
     let dirents;
     try {
@@ -567,6 +585,7 @@ async function walkFilesFallback(
     } catch {
       continue;
     }
+    signal?.throwIfAborted();
     for (const dirent of dirents) {
       if (results.length >= maxFiles) break;
       const name = dirent.name;
@@ -593,7 +612,9 @@ export interface SearchFilesOptions {
 export async function searchWorkspaceFiles(
   options: SearchFilesOptions,
 ): Promise<BrowserFileSearchResponse> {
+  options.signal?.throwIfAborted();
   const canonicalRoot = await canonicalizeDirectory(options.root);
+  options.signal?.throwIfAborted();
   const limit = Math.max(1, options.limit ?? DEFAULT_MAX_SEARCH_RESULTS);
   const rgArgs = ["--files", "--color=never"];
   if (options.includeHidden) {
@@ -602,6 +623,7 @@ export async function searchWorkspaceFiles(
 
   let relativePaths: string[];
   const rgRes = await runSubprocessCapture("rg", rgArgs, canonicalRoot, options.signal);
+  options.signal?.throwIfAborted();
   if (rgRes !== null && (rgRes.exitCode === 0 || rgRes.exitCode === 1 || rgRes.stdout.length > 0)) {
     relativePaths = rgRes.stdout
       .split(/\r?\n/)
@@ -609,6 +631,7 @@ export async function searchWorkspaceFiles(
       .filter((line) => line.length > 0);
   } else {
     relativePaths = await walkFilesFallback(canonicalRoot, 10_000, options.signal);
+    options.signal?.throwIfAborted();
   }
 
   const scored: BrowserFileSearchMatch[] = [];
@@ -661,7 +684,9 @@ interface RgJsonMatch {
 export async function searchWorkspaceText(
   options: SearchTextOptions,
 ): Promise<BrowserTextSearchResponse> {
+  options.signal?.throwIfAborted();
   const canonicalRoot = await canonicalizeDirectory(options.root);
+  options.signal?.throwIfAborted();
   const query = options.query;
   const limit = Math.max(1, options.limit ?? DEFAULT_MAX_SEARCH_RESULTS);
   if (query.trim().length === 0) {
@@ -674,6 +699,7 @@ export async function searchWorkspaceText(
   rgArgs.push("--", query, ".");
 
   const rgRes = await runSubprocessCapture("rg", rgArgs, canonicalRoot, options.signal);
+  options.signal?.throwIfAborted();
   if (rgRes !== null) {
     const hits: BrowserTextSearchHit[] = [];
     let truncated = false;
@@ -720,6 +746,7 @@ export async function searchWorkspaceText(
 
   // Fallback when `rg` is absent: bounded JS scan over workspace files.
   const files = await walkFilesFallback(canonicalRoot, 500, options.signal);
+  options.signal?.throwIfAborted();
   const hits: BrowserTextSearchHit[] = [];
   let truncated = false;
   let regex: RegExp | null = null;
@@ -733,8 +760,9 @@ export async function searchWorkspaceText(
   const needle = options.caseSensitive ? query : query.toLowerCase();
 
   for (const relativePath of files) {
-    if (options.signal?.aborted || hits.length >= limit) {
-      truncated = hits.length >= limit;
+    options.signal?.throwIfAborted();
+    if (hits.length >= limit) {
+      truncated = true;
       break;
     }
     const fullPath = join(canonicalRoot, relativePath);
@@ -742,10 +770,12 @@ export async function searchWorkspaceText(
     try {
       const info = await stat(fullPath);
       if (!info.isFile() || info.size > 512 * 1024) continue;
-      raw = await readFile(fullPath);
+      raw = await readFile(fullPath, { signal: options.signal });
     } catch {
+      options.signal?.throwIfAborted();
       continue;
     }
+    options.signal?.throwIfAborted();
     if (isLikelyBinaryBuffer(raw)) continue;
     const lines = raw.toString("utf8").split(/\r?\n/);
     for (let i = 0; i < lines.length; i += 1) {
@@ -791,5 +821,6 @@ export async function searchWorkspaceText(
     }
   }
 
+  options.signal?.throwIfAborted();
   return { root: canonicalRoot, query, hits, truncated };
 }

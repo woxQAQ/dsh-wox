@@ -140,6 +140,7 @@ export async function handleTreeRequest(
       maxEntries: config.maxTreeEntries,
       signal: request.signal,
     });
+    request.signal.throwIfAborted();
     return Response.json(listing, { headers: NO_STORE_HEADERS });
   } catch (error) {
     if (request.signal.aborted) return new Response(null, { status: 499 });
@@ -160,7 +161,9 @@ export async function handleFileRequest(
       path,
       maxBytes: config.maxFileBytes,
       rawRoutePrefix: CODE_BROWSER_RAW_ROUTE,
+      signal: request.signal,
     });
+    request.signal.throwIfAborted();
     return Response.json(doc, { headers: NO_STORE_HEADERS });
   } catch (error) {
     if (request.signal.aborted) return new Response(null, { status: 499 });
@@ -175,7 +178,8 @@ export async function handleRawRequest(
   try {
     const url = new URL(request.url, "http://127.0.0.1");
     const path = requireParam(url, "path");
-    const raw = await readBrowserRawFile(path, config.maxFileBytes * 4);
+    const raw = await readBrowserRawFile(path, config.maxFileBytes * 4, request.signal);
+    request.signal.throwIfAborted();
     const body = new ArrayBuffer(raw.bytes.byteLength);
     new Uint8Array(body).set(raw.bytes);
     return new Response(body, {
@@ -185,6 +189,9 @@ export async function handleRawRequest(
         "content-length": String(raw.size),
         "cache-control": "no-store",
         "x-content-type-options": "nosniff",
+        ...(raw.mediaType === "image/svg+xml"
+          ? { "content-security-policy": "sandbox; default-src 'none'; style-src 'unsafe-inline'" }
+          : {}),
       },
     });
   } catch (error) {
@@ -209,6 +216,7 @@ export async function handleSearchFilesRequest(
       limit: config.maxSearchResults,
       signal: request.signal,
     });
+    request.signal.throwIfAborted();
     return Response.json(result, { headers: NO_STORE_HEADERS });
   } catch (error) {
     if (request.signal.aborted) return new Response(null, { status: 499 });
@@ -234,6 +242,7 @@ export async function handleSearchTextRequest(
       limit: config.maxSearchResults,
       signal: request.signal,
     });
+    request.signal.throwIfAborted();
     return Response.json(result, { headers: NO_STORE_HEADERS });
   } catch (error) {
     if (request.signal.aborted) return new Response(null, { status: 499 });
