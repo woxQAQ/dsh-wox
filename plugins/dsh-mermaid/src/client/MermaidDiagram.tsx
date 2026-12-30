@@ -8,12 +8,10 @@ import {
   useCallback,
   useEffect,
   useMemo,
-  useRef,
   useState,
   type ComponentType,
   type MouseEvent,
   type ReactNode,
-  type WheelEvent,
 } from "react";
 import {
   colorToCss,
@@ -25,6 +23,7 @@ import {
   type RenderedScene,
 } from "../mermaid/index.ts";
 import type { MermaidLocaleKey } from "./locales.ts";
+import { bindWheelZoom, createPanGesture, observeDiagramWidth } from "./interactions.ts";
 import { createBrowserTextMeasurer } from "./measure.ts";
 import { readHostThemePalette } from "./theme.ts";
 import {
@@ -199,7 +198,7 @@ function MermaidLightbox({
   const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const [dragging, setDragging] = useState(false);
   const [copied, setCopied] = useState(false);
-  const dragOrigin = useRef<{ x: number; y: number; px: number; py: number } | null>(null);
+  const [gesture] = useState(createPanGesture);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -221,31 +220,31 @@ function MermaidLightbox({
     };
   }, [onClose]);
 
-  const onWheel = useCallback((e: WheelEvent<HTMLDivElement>) => {
-    e.preventDefault();
-    const delta = e.deltaY < 0 ? 0.15 : -0.15;
-    setZoom((z) => Math.max(0.25, Math.min(4, Number((z + delta).toFixed(2)))));
+  const canvasRef = useCallback((canvas: HTMLDivElement | null) => {
+    if (canvas) return bindWheelZoom(canvas, setZoom);
   }, []);
 
   const onMouseDown = useCallback(
     (e: MouseEvent<HTMLDivElement>) => {
       if (e.button !== 0) return;
-      dragOrigin.current = { x: e.clientX, y: e.clientY, px: pan.x, py: pan.y };
+      gesture.start(e.clientX, e.clientY, pan);
       setDragging(true);
     },
-    [pan],
+    [gesture, pan],
   );
 
-  const onMouseMove = useCallback((e: MouseEvent<HTMLDivElement>) => {
-    const origin = dragOrigin.current;
-    if (origin === null) return;
-    setPan({ x: origin.px + (e.clientX - origin.x), y: origin.py + (e.clientY - origin.y) });
-  }, []);
+  const onMouseMove = useCallback(
+    (e: MouseEvent<HTMLDivElement>) => {
+      const next = gesture.move(e.clientX, e.clientY);
+      if (next) setPan(next);
+    },
+    [gesture],
+  );
 
   const onMouseUp = useCallback(() => {
-    dragOrigin.current = null;
+    gesture.end();
     setDragging(false);
-  }, []);
+  }, [gesture]);
 
   const onCopy = useCallback(() => {
     void writeClipboardText(code).then((ok) => {
@@ -268,7 +267,7 @@ function MermaidLightbox({
       aria-modal="true"
       aria-label={t("action.fullscreen")}
       onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
+        if (e.target === e.currentTarget && !gesture.consumeDrag()) onClose();
       }}
     >
       <div className="dsh-mermaid-lightbox-bar">
@@ -329,13 +328,13 @@ function MermaidLightbox({
       <div
         className="dsh-mermaid-lightbox-canvas"
         data-dragging={dragging || undefined}
-        onWheel={onWheel}
+        ref={canvasRef}
         onMouseDown={onMouseDown}
         onMouseMove={onMouseMove}
         onMouseUp={onMouseUp}
         onMouseLeave={onMouseUp}
         onClick={(e) => {
-          if (e.target === e.currentTarget) onClose();
+          if (e.target === e.currentTarget && !gesture.consumeDrag()) onClose();
         }}
       >
         <div
@@ -377,7 +376,6 @@ export function MermaidDiagramCard({
   sourceSlot,
   fullPane = false,
 }: MermaidDiagramCardProps): ReactNode {
-  const containerRef = useRef<HTMLDivElement>(null);
   const [measuredWidth, setMeasuredWidth] = useState(720);
   const [view, setView] = useState<"diagram" | "source">(initialView);
   const [expanded, setExpanded] = useState(false);
@@ -388,24 +386,8 @@ export function MermaidDiagramCard({
     setView(initialView);
   }, [initialView]);
 
-  useEffect(() => {
-    const el = containerRef.current;
-    if (el === null || typeof ResizeObserver === "undefined") return;
-    const update = (w: number) => {
-      if (w < 120) return;
-      // Quantize to 40px buckets to avoid re-laying out on every pixel during drags.
-      const quantized = Math.max(280, Math.floor((w - 32) / 40) * 40);
-      setMeasuredWidth((prev) => (prev === quantized ? prev : quantized));
-    };
-    update(el.clientWidth);
-    const ro = new ResizeObserver((entries) => {
-      const width = entries[0]?.contentRect.width;
-      if (width !== undefined) update(width);
-    });
-    ro.observe(el);
-    return () => {
-      ro.disconnect();
-    };
+  const containerRef = useCallback((el: HTMLDivElement | null) => {
+    if (el) return observeDiagramWidth(el, setMeasuredWidth);
   }, []);
 
   const palette = useMemo(() => readHostThemePalette(colorScheme), [colorScheme, themeRevision]);
