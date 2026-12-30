@@ -97,7 +97,7 @@ function defaultScheduleFrame(cb: () => void): () => void {
 }
 
 export class AsyncHighlightController {
-  private readonly cache = new Map<string, readonly HighlightSpan[]>();
+  private readonly cache = new Map<string, { text: string; spans: readonly HighlightSpan[] }>();
   private readonly listeners = new Set<() => void>();
   private readonly scheduleFrame: (cb: () => void) => () => void;
   private readonly now: () => number;
@@ -141,15 +141,15 @@ export class AsyncHighlightController {
 
   getVersion = (): number => this.version;
 
-  getSpans(hlKey: string | null): readonly HighlightSpan[] | undefined {
+  // A row key can survive a new revision. Check text even before requestVisible runs.
+  getSpans(hlKey: string | null, text?: string): readonly HighlightSpan[] | undefined {
     if (hlKey === null) return undefined;
     const hit = this.cache.get(hlKey);
-    if (hit !== undefined) {
-      // Touch for LRU recency.
-      this.cache.delete(hlKey);
-      this.cache.set(hlKey, hit);
-    }
-    return hit;
+    if (hit === undefined || (text !== undefined && hit.text !== text)) return undefined;
+    // Touch for LRU recency.
+    this.cache.delete(hlKey);
+    this.cache.set(hlKey, hit);
+    return hit.spans;
   }
 
   /**
@@ -163,9 +163,13 @@ export class AsyncHighlightController {
 
     const record = (runId: string | null, indexInRun: number, hlKey: string | null): void => {
       if (runId === null || indexInRun < 0 || hlKey === null) return;
-      if (this.cache.has(hlKey)) return;
       const run = model.runs.get(runId);
       if (run === undefined) return;
+      const hit = this.cache.get(hlKey);
+      if (hit !== undefined) {
+        if (hit.text === run.texts[indexInRun]) return;
+        this.cache.delete(hlKey);
+      }
       const existing = runRanges.get(runId);
       if (existing === undefined) {
         runRanges.set(runId, { run, min: indexInRun, max: indexInRun });
@@ -255,9 +259,12 @@ export class AsyncHighlightController {
       const leadOffset = task.startIndex - ctxStart;
       for (let i = task.startIndex; i < task.endIndex; i += 1) {
         const key = task.run.hlKeys[i];
-        if (key === undefined) continue;
-        const rawLine = tokenized[leadOffset + (i - task.startIndex)] ?? [];
-        this.put(key, compactSpans(rawLine));
+        const text = task.run.texts[i];
+        const rawLine = tokenized[leadOffset + (i - task.startIndex)];
+        if (key === undefined || text === undefined || rawLine === undefined) continue;
+        // Spans replace the displayed source, so never publish altered or partial text.
+        if (rawLine.map((span) => span.text).join("") !== text) continue;
+        this.put(key, text, compactSpans(rawLine));
         updated = true;
       }
 
@@ -274,9 +281,9 @@ export class AsyncHighlightController {
     }
   }
 
-  private put(key: string, spans: readonly HighlightSpan[]): void {
+  private put(key: string, text: string, spans: readonly HighlightSpan[]): void {
     this.cache.delete(key);
-    this.cache.set(key, spans);
+    this.cache.set(key, { text, spans });
   }
 
   private evictIfNeeded(): void {

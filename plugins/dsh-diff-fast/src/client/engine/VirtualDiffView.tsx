@@ -933,7 +933,7 @@ export const VirtualDiffView = forwardRef<VirtualDiffHandle, VirtualDiffViewProp
           node = (
             <UnifiedLineRow
               item={item}
-              spans={hlController.getSpans(item.hlKey)}
+              spans={hlController.getSpans(item.hlKey, item.text)}
               wrap={wrap}
               gutterDigits={anchor?.gutterDigits ?? model.gutterDigits}
               singleSide={anchor?.singleSide ?? null}
@@ -953,8 +953,8 @@ export const VirtualDiffView = forwardRef<VirtualDiffHandle, VirtualDiffViewProp
           node = (
             <SplitLineRow
               item={item}
-              leftSpans={hlController.getSpans(item.leftHlKey)}
-              rightSpans={hlController.getSpans(item.rightHlKey)}
+              leftSpans={hlController.getSpans(item.leftHlKey, item.left?.text)}
+              rightSpans={hlController.getSpans(item.rightHlKey, item.right?.text)}
               wrap={wrap}
               gutterDigits={anchor?.gutterDigits ?? model.gutterDigits}
               selectable={selectable}
