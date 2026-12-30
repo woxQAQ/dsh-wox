@@ -2122,4 +2122,4 @@ export const CODE_BROWSER_CSS = /* css */ `
   box-shadow: 0 8px 20px rgba(0, 0, 0, 0.24);
   pointer-events: none;
 }
-`
+`;

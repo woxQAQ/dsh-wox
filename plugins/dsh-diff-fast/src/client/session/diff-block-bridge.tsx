@@ -11,48 +11,50 @@
  * Disposing the bridge cleanly restores the original stock `DiffBlock`.
  */
 
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
-import { languageForPath, type DiffBlockProps } from '@deepseek-ai/dsh-client-ui-primitives/client'
-import type { DiffFastConfig } from '../../types.ts'
-import type { DiffTranslate } from '../engine/VirtualDiffView.tsx'
-import { buildSectionsFromDiffHunks } from './diff-parser.ts'
-import { InlineDiffCard } from './InlineDiffCard.tsx'
+import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { languageForPath, type DiffBlockProps } from "@deepseek-ai/dsh-client-ui-primitives/client";
+import type { DiffFastConfig } from "../../types.ts";
+import type { DiffTranslate } from "../engine/VirtualDiffView.tsx";
+import { buildSectionsFromDiffHunks } from "./diff-parser.ts";
+import { InlineDiffCard } from "./InlineDiffCard.tsx";
 
 export interface SessionDiffBridgeDeps {
-  readonly getConfig: () => DiffFastConfig
-  readonly subscribeConfig: (listener: () => void) => () => void
-  readonly translate: DiffTranslate
+  readonly getConfig: () => DiffFastConfig;
+  readonly subscribeConfig: (listener: () => void) => () => void;
+  readonly translate: DiffTranslate;
 }
 
 export interface PrimitivesDiffModule {
-  DiffBlock?: ((props: DiffBlockProps) => ReactNode) | undefined
+  DiffBlock?: ((props: DiffBlockProps) => ReactNode) | undefined;
 }
 
-declare function require(id: string): unknown
+declare function require(id: string): unknown;
 
 function resolvePrimitivesModule(): PrimitivesDiffModule | undefined {
   try {
-    const mod = require('@deepseek-ai/dsh-client-ui-primitives/client')
-    if (typeof mod === 'object' && mod !== null) {
-      return mod as PrimitivesDiffModule
+    const mod = require("@deepseek-ai/dsh-client-ui-primitives/client");
+    if (typeof mod === "object" && mod !== null) {
+      return mod as PrimitivesDiffModule;
     }
   } catch {
     // Module unavailable in isolated test contexts.
   }
-  return undefined
+  return undefined;
 }
 
 export function createFastDiffBlock(deps: SessionDiffBridgeDeps) {
-  return function FastDiffBlock({
-    diffs,
-    maxLines,
-    className,
-  }: DiffBlockProps): ReactNode {
-    const [config, setConfig] = useState<DiffFastConfig>(() => deps.getConfig())
-    useEffect(() => deps.subscribeConfig(() => { setConfig(deps.getConfig()) }), [])
+  return function FastDiffBlock({ diffs, maxLines, className }: DiffBlockProps): ReactNode {
+    const [config, setConfig] = useState<DiffFastConfig>(() => deps.getConfig());
+    useEffect(
+      () =>
+        deps.subscribeConfig(() => {
+          setConfig(deps.getConfig());
+        }),
+      [],
+    );
 
-    const sections = useMemo(() => buildSectionsFromDiffHunks(diffs, languageForPath), [diffs])
-    if (sections.length === 0) return null
+    const sections = useMemo(() => buildSectionsFromDiffHunks(diffs, languageForPath), [diffs]);
+    if (sections.length === 0) return null;
 
     return (
       <InlineDiffCard
@@ -63,8 +65,8 @@ export function createFastDiffBlock(deps: SessionDiffBridgeDeps) {
         config={config}
         t={deps.translate}
       />
-    )
-  }
+    );
+  };
 }
 
 /**
@@ -75,26 +77,26 @@ export function installDiffBlockBridge(
   deps: SessionDiffBridgeDeps,
   targetModule?: PrimitivesDiffModule,
 ): () => void {
-  const mod = targetModule ?? resolvePrimitivesModule()
-  if (mod === undefined) return () => {}
+  const mod = targetModule ?? resolvePrimitivesModule();
+  if (mod === undefined) return () => {};
 
-  const desc = Object.getOwnPropertyDescriptor(mod, 'DiffBlock')
+  const desc = Object.getOwnPropertyDescriptor(mod, "DiffBlock");
   if (desc !== undefined && desc.writable === false && desc.configurable === false) {
-    return () => {}
+    return () => {};
   }
 
-  const original = mod.DiffBlock
-  const replacement = createFastDiffBlock(deps)
+  const original = mod.DiffBlock;
+  const replacement = createFastDiffBlock(deps);
 
   try {
-    mod.DiffBlock = replacement
+    mod.DiffBlock = replacement;
   } catch {
-    return () => {}
+    return () => {};
   }
 
   return () => {
     if (mod.DiffBlock === replacement) {
-      mod.DiffBlock = original
+      mod.DiffBlock = original;
     }
-  }
+  };
 }

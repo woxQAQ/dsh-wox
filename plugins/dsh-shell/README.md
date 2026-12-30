@@ -2,7 +2,7 @@
 
 Electron desktop shell plugin for [DeepSeek Harness (`dsh`)](https://github.com/deepseek-ai/deepseek-harness), unified across **Linux** (native Wayland fractional scaling & IME, or X11) and **macOS**.
 
-Following DSH's *everything is a plugin* design, `dsh` owns the process lifecycle and mounts `dsh-shell` as a standard profile bundle:
+Following DSH's _everything is a plugin_ design, `dsh` owns the process lifecycle and mounts `dsh-shell` as a standard profile bundle:
 
 - Suppresses `dsh-web-app`'s default browser handoff (`web-runtime.openBrowser: false`) while this bundle is installed; removing the bundle restores default browser launch.
 - Collects the authenticated Web UI URL in-process through `webserver/entry-url` and passes it to the Electron viewer via `DSH_SHELL_URL` (never via CLI arguments or stdout scraping).
@@ -24,20 +24,20 @@ Override defaults in `$DSH_HOME/profiles/web/cordis.patch.yml`:
     exitOnClose: false
 ```
 
-| Field | Default | Description |
-| --- | --- | --- |
-| `open` | `ctx.webStartup.openBrowser` (`true`) | Launch the desktop window once startup settles (`--no-open` sets this to `false`). |
-| `exitOnClose` | `true` | Request graceful `dsh` exit when the desktop window closes normally. |
-| `command` | auto (`lib/runtime.json` or `electron`) | Optional override for the viewer executable. |
-| `args` | `[]` | Extra CLI arguments forwarded to the viewer executable. |
+| Field         | Default                                 | Description                                                                        |
+| ------------- | --------------------------------------- | ---------------------------------------------------------------------------------- |
+| `open`        | `ctx.webStartup.openBrowser` (`true`)   | Launch the desktop window once startup settles (`--no-open` sets this to `false`). |
+| `exitOnClose` | `true`                                  | Request graceful `dsh` exit when the desktop window closes normally.               |
+| `command`     | auto (`lib/runtime.json` or `electron`) | Optional override for the viewer executable.                                       |
+| `args`        | `[]`                                    | Extra CLI arguments forwarded to the viewer executable.                            |
 
 ## Keyboard shortcuts
 
-| Shortcut | Action |
-| --- | --- |
-| `Cmd/Ctrl + ,` | Open / close `dsh` Settings |
-| `Cmd/Ctrl + R` | Reload page (`Shift` for cache-bypassing reload) |
-| `Cmd/Ctrl + [` / `]` | Navigate back / forward |
-| `Cmd/Ctrl + Shift + O` | Open current `dsh web` URL in default browser |
-| `Cmd/Ctrl + = / - / 0` | Zoom in / out / reset |
-| `Cmd+Option+I` / `Ctrl+Shift+I` | Toggle Developer Tools |
+| Shortcut                        | Action                                           |
+| ------------------------------- | ------------------------------------------------ |
+| `Cmd/Ctrl + ,`                  | Open / close `dsh` Settings                      |
+| `Cmd/Ctrl + R`                  | Reload page (`Shift` for cache-bypassing reload) |
+| `Cmd/Ctrl + [` / `]`            | Navigate back / forward                          |
+| `Cmd/Ctrl + Shift + O`          | Open current `dsh web` URL in default browser    |
+| `Cmd/Ctrl + = / - / 0`          | Zoom in / out / reset                            |
+| `Cmd+Option+I` / `Ctrl+Shift+I` | Toggle Developer Tools                           |

@@ -3,77 +3,95 @@
  * separation shared between the Host and browser Client halves of `dsh-fonts`.
  */
 
-import type { FontRole } from '@deepseek-ai/dsh-client-ui-theme/client'
+import type { FontRole } from "@deepseek-ai/dsh-client-ui-theme/client";
 
 /** Settings namespace owned by `dsh-fonts` (matches `id: fonts` in `cordis.patch.yml`). */
-export const FONTS_SETTINGS_NAMESPACE = 'fonts'
+export const FONTS_SETTINGS_NAMESPACE = "fonts";
 
 /** Field inside the `fonts` settings namespace carrying the UI chrome font stack. */
-export const UI_FONT_FAMILY_FIELD = 'uiFontFamily'
+export const UI_FONT_FAMILY_FIELD = "uiFontFamily";
 
 /** Body CSS custom property carrying the normalized UI chrome font list. */
-export const UI_FONT_FAMILY_VARIABLE = '--dsh-font-family-ui'
+export const UI_FONT_FAMILY_VARIABLE = "--dsh-font-family-ui";
 
 /** Authenticated Host Fetch route serving the enumerated system font list. */
-export const SYSTEM_FONTS_PATH = '/api/fonts.system'
+export const SYSTEM_FONTS_PATH = "/api/fonts.system";
 
 /** Browser-relative form of {@link SYSTEM_FONTS_PATH}. */
-export const SYSTEM_FONTS_ROUTE = SYSTEM_FONTS_PATH.slice(1)
+export const SYSTEM_FONTS_ROUTE = SYSTEM_FONTS_PATH.slice(1);
 
 /** Slot priority shadowing stock `settings.general.item` `font-size` (priority 0). */
-export const FONTS_SLOT_PRIORITY = -10
+export const FONTS_SLOT_PRIORITY = -10;
 
 /** Body attribute gating our UI/prose CSS separation rules so unloading reverts cleanly. */
-export const FONTS_ACTIVE_ATTRIBUTE = 'data-dsh-fonts-active'
+export const FONTS_ACTIVE_ATTRIBUTE = "data-dsh-fonts-active";
 
 /** Extended font roles configurable in Settings (adds independent `ui` ahead of stock roles). */
-export type ExtendedFontRole = 'ui' | FontRole
+export type ExtendedFontRole = "ui" | FontRole;
 
 /** Durable settings section persisted under the `fonts` namespace. */
 export interface FontsSettings {
   /** UI chrome font list placed before the built-in stack; `''` keeps the built-in stack. */
-  uiFontFamily: string
+  uiFontFamily: string;
 }
 
 /** One font family discovered on the Host operating system. */
 export interface SystemFontInfo {
   /** Canonical family name used in CSS `font-family` declarations. */
-  readonly family: string
+  readonly family: string;
   /** Additional localized or secondary aliases for search matching. */
-  readonly aliases: readonly string[]
+  readonly aliases: readonly string[];
   /** True when the font is a usable monospace / dual-width coding font. */
-  readonly monospace: boolean
+  readonly monospace: boolean;
   /** Optional localized display name when distinct from {@link family}. */
-  readonly localizedName?: string
+  readonly localizedName?: string;
 }
 
 /** JSON payload returned by `GET /api/fonts.system`. */
 export interface SystemFontsResponse {
-  readonly fonts: readonly SystemFontInfo[]
-  readonly platform: string
-  readonly source: 'fontconfig' | 'appkit' | 'none'
-  readonly cachedAt: number
+  readonly fonts: readonly SystemFontInfo[];
+  readonly platform: string;
+  readonly source: "fontconfig" | "appkit" | "none";
+  readonly cachedAt: number;
 }
 
 /** Font size bounds mirrored from `@deepseek-ai/dsh-client-ui-theme` so Client bundles avoid internal value imports. */
-export const ROLE_FONT_SIZE_BOUNDS: Readonly<Record<FontRole, { readonly min: number; readonly max: number; readonly default: number }>> = Object.freeze({
+export const ROLE_FONT_SIZE_BOUNDS: Readonly<
+  Record<FontRole, { readonly min: number; readonly max: number; readonly default: number }>
+> = Object.freeze({
   text: Object.freeze({ min: 10, max: 22, default: 14 }),
   code: Object.freeze({ min: 10, max: 16, default: 11 }),
   terminal: Object.freeze({ min: 10, max: 20, default: 13 }),
-})
+});
 
 /** CSS Fonts generic and system family keywords that must stay unquoted. */
 const GENERIC_FAMILIES = new Set([
-  'serif', 'sans-serif', 'monospace', 'cursive', 'fantasy', 'system-ui', 'ui-serif', 'ui-sans-serif',
-  'ui-monospace', 'ui-rounded', 'emoji', 'math', 'fangsong', '-apple-system', 'blinkmacsystemfont',
-])
+  "serif",
+  "sans-serif",
+  "monospace",
+  "cursive",
+  "fantasy",
+  "system-ui",
+  "ui-serif",
+  "ui-sans-serif",
+  "ui-monospace",
+  "ui-rounded",
+  "emoji",
+  "math",
+  "fangsong",
+  "-apple-system",
+  "blinkmacsystemfont",
+]);
 
 /**
  * Strip unsafe CSS characters from one raw font family name.
  * Matches `@deepseek-ai/dsh-client-ui-theme`'s normalization contract.
  */
 function sanitizeFamilyToken(raw: string): string {
-  return raw.replace(/["'\\<>\u0000-\u001f\u007f]/gu, '').replace(/\s+/gu, ' ').trim()
+  return raw
+    .replace(/["'\\<>\u0000-\u001f\u007f]/gu, "")
+    .replace(/\s+/gu, " ")
+    .trim();
 }
 
 /**
@@ -82,36 +100,36 @@ function sanitizeFamilyToken(raw: string): string {
  */
 export function normalizeFontFamily(value: string): string {
   return value
-    .split(',')
+    .split(",")
     .map(sanitizeFamilyToken)
-    .filter(name => name !== '')
-    .map(name => (GENERIC_FAMILIES.has(name.toLowerCase()) ? name : `"${name}"`))
-    .join(', ')
+    .filter((name) => name !== "")
+    .map((name) => (GENERIC_FAMILIES.has(name.toLowerCase()) ? name : `"${name}"`))
+    .join(", ");
 }
 
 /** Parse a raw or normalized CSS font-family list into unquoted family names. */
 export function parseFontFamilyList(value: string): string[] {
-  const seen = new Set<string>()
-  const result: string[] = []
-  for (const part of value.split(',')) {
-    const clean = sanitizeFamilyToken(part)
-    if (clean === '') continue
-    const key = clean.toLowerCase()
-    if (seen.has(key)) continue
-    seen.add(key)
-    result.push(clean)
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const part of value.split(",")) {
+    const clean = sanitizeFamilyToken(part);
+    if (clean === "") continue;
+    const key = clean.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    result.push(clean);
   }
-  return result
+  return result;
 }
 
 /** Format an ordered list of unquoted family names into a normalized CSS font-family string. */
 export function formatFontFamilyList(families: readonly string[]): string {
-  return normalizeFontFamily(families.join(', '))
+  return normalizeFontFamily(families.join(", "));
 }
 
 /** Whether a role restricts its system font picker to monospace fonts only. */
 export function isMonospaceRole(role: ExtendedFontRole): boolean {
-  return role === 'code' || role === 'terminal'
+  return role === "code" || role === "terminal";
 }
 
 /** Filter system fonts for a target role (`code` and `terminal` receive monospace fonts only). */
@@ -119,17 +137,18 @@ export function filterFontsForRole(
   fonts: readonly SystemFontInfo[],
   role: ExtendedFontRole,
 ): readonly SystemFontInfo[] {
-  if (!isMonospaceRole(role)) return fonts
-  return fonts.filter(font => font.monospace)
+  if (!isMonospaceRole(role)) return fonts;
+  return fonts.filter((font) => font.monospace);
 }
 
 /** Case-insensitive substring matcher across canonical family name, localized name, and aliases. */
 export function matchesFontQuery(font: SystemFontInfo, query: string): boolean {
-  const needle = query.trim().toLowerCase()
-  if (needle === '') return true
-  if (font.family.toLowerCase().includes(needle)) return true
-  if (font.localizedName !== undefined && font.localizedName.toLowerCase().includes(needle)) return true
-  return font.aliases.some(alias => alias.toLowerCase().includes(needle))
+  const needle = query.trim().toLowerCase();
+  if (needle === "") return true;
+  if (font.family.toLowerCase().includes(needle)) return true;
+  if (font.localizedName !== undefined && font.localizedName.toLowerCase().includes(needle))
+    return true;
+  return font.aliases.some((alias) => alias.toLowerCase().includes(needle));
 }
 
 /**
@@ -185,5 +204,5 @@ html body[${FONTS_ACTIVE_ATTRIBUTE}] {
 body[${FONTS_ACTIVE_ATTRIBUTE}] [data-slot='conversation.chat.user.content'] {
   font-family: var(--dsh-font-family-prose-resolved);
 }
-`.trim()
+`.trim();
 }

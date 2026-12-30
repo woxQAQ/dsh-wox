@@ -60,15 +60,15 @@ flowchart LR
 
 ## Configuration (`cordis.patch.yml`)
 
-| Option | Type | Default | Description |
-| --- | --- | --- | --- |
-| `maxTreeEntries` | `number` | `2000` | Maximum entries returned per directory level. |
-| `maxFileBytes` | `number` | `2097152` | Maximum text file size read in bytes. |
-| `maxSearchResults` | `number` | `200` | Maximum matches returned by file/text search. |
-| `lspIdleTimeoutMs` | `number` | `600000` | Idle eviction timeout for pooled language servers. |
-| `lspRequestTimeoutMs` | `number` | `15000` | Per-request timeout for LSP JSON-RPC calls. |
-| `registerWithDshLsp` | `boolean` | `true` | Bridge detected stdio servers into DSH `ctx.lsp`. |
-| `servers` | `LspServerOverrideConfig[]` | `[]` | Custom or overridden stdio language servers. |
+| Option                | Type                        | Default   | Description                                        |
+| --------------------- | --------------------------- | --------- | -------------------------------------------------- |
+| `maxTreeEntries`      | `number`                    | `2000`    | Maximum entries returned per directory level.      |
+| `maxFileBytes`        | `number`                    | `2097152` | Maximum text file size read in bytes.              |
+| `maxSearchResults`    | `number`                    | `200`     | Maximum matches returned by file/text search.      |
+| `lspIdleTimeoutMs`    | `number`                    | `600000`  | Idle eviction timeout for pooled language servers. |
+| `lspRequestTimeoutMs` | `number`                    | `15000`   | Per-request timeout for LSP JSON-RPC calls.        |
+| `registerWithDshLsp`  | `boolean`                   | `true`    | Bridge detected stdio servers into DSH `ctx.lsp`.  |
+| `servers`             | `LspServerOverrideConfig[]` | `[]`      | Custom or overridden stdio language servers.       |
 
 ## Development
 

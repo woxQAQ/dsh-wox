@@ -4,10 +4,10 @@
  * searchable system font picker, using only DSH `--dsw-*` design tokens.
  */
 
-import type { Context as ClientContext } from '@deepseek-ai/cordis'
-import { buildFontSeparationCss } from '../shared.ts'
+import type { Context as ClientContext } from "@deepseek-ai/cordis";
+import { buildFontSeparationCss } from "../shared.ts";
 
-const STYLE_ATTR = 'data-dsh-fonts-style'
+const STYLE_ATTR = "data-dsh-fonts-style";
 
 const COMPONENT_CSS = `
 /* Font settings group matching stock FontSettingsGroup divider rhythm. */
@@ -529,10 +529,10 @@ html:not([data-input-modality='pointer']) .dsh-fonts-picker-control:has(.dsh-fon
   color: var(--dsw-alias-label-tertiary);
   text-align: center;
 }
-`
+`;
 
 export function buildClientStylesheet(): string {
-  return `${buildFontSeparationCss()}\n${COMPONENT_CSS}`
+  return `${buildFontSeparationCss()}\n${COMPONENT_CSS}`;
 }
 
 /**
@@ -540,14 +540,14 @@ export function buildClientStylesheet(): string {
  * when the plugin context disposes.
  */
 export function installFontStyles(ctx: ClientContext): void {
-  if (typeof document === 'undefined') return
+  if (typeof document === "undefined") return;
   ctx.effect(() => {
-    const style = document.createElement('style')
-    style.setAttribute(STYLE_ATTR, '')
-    style.textContent = buildClientStylesheet()
-    document.head.append(style)
+    const style = document.createElement("style");
+    style.setAttribute(STYLE_ATTR, "");
+    style.textContent = buildClientStylesheet();
+    document.head.append(style);
     return () => {
-      style.remove()
-    }
-  }, 'dsh-fonts: stylesheet')
+      style.remove();
+    };
+  }, "dsh-fonts: stylesheet");
 }

@@ -29,9 +29,9 @@ Other Client plugins can inject `fileIcons` and register custom overrides with a
 ```ts
 ctx.effect(() =>
   ctx.fileIcons.register({
-    id: 'my-dsl',
-    extensions: ['mydsl'],
-    iconName: 'robot',
+    id: "my-dsl",
+    extensions: ["mydsl"],
+    iconName: "robot",
   }),
-)
+);
 ```

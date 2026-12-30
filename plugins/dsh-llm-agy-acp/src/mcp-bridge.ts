@@ -7,58 +7,58 @@
  * approvals, builds) never hit HTTP header timeouts.
  */
 
-import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
-import type { AddressInfo } from 'node:net'
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import type { AddressInfo } from "node:net";
 
 export interface BridgeTool {
-  name: string
-  description: string
-  inputSchema: Record<string, unknown>
+  name: string;
+  description: string;
+  inputSchema: Record<string, unknown>;
 }
 
 export type BridgeContent =
-  | { type: 'text'; text: string }
-  | { type: 'image'; data: string; mimeType: string }
+  | { type: "text"; text: string }
+  | { type: "image"; data: string; mimeType: string };
 
 export interface BridgeToolResult {
-  content: BridgeContent[]
-  isError?: boolean
+  content: BridgeContent[];
+  isError?: boolean;
 }
 
 export interface BridgeCallRequest {
-  tenantKey: string
-  name: string
-  arguments: Record<string, unknown>
-  signal: AbortSignal
+  tenantKey: string;
+  name: string;
+  arguments: Record<string, unknown>;
+  signal: AbortSignal;
 }
 
 export interface BridgeRouter {
-  authorize(tenantKey: string, bearerToken: string | undefined): boolean
-  listTools(tenantKey: string): BridgeTool[]
-  callTool(request: BridgeCallRequest): Promise<BridgeToolResult>
+  authorize(tenantKey: string, bearerToken: string | undefined): boolean;
+  listTools(tenantKey: string): BridgeTool[];
+  callTool(request: BridgeCallRequest): Promise<BridgeToolResult>;
 }
 
 export interface McpBridgeOptions {
-  keepAliveMs: number
-  log?: (message: string) => void
+  keepAliveMs: number;
+  log?: (message: string) => void;
 }
 
 interface RpcRequest {
-  jsonrpc?: string
-  id: string | number
-  method: string
-  params?: unknown
+  jsonrpc?: string;
+  id: string | number;
+  method: string;
+  params?: unknown;
 }
 
-const MCP_PROTOCOL_VERSION = '2025-06-18'
+const MCP_PROTOCOL_VERSION = "2025-06-18";
 
 export class McpBridge {
-  private server: Server | undefined
-  private starting: Promise<void> | undefined
-  private closed = false
-  private port = 0
-  private readonly openResponses = new Set<ServerResponse>()
-  private readonly handshakes = new Set<string>()
+  private server: Server | undefined;
+  private starting: Promise<void> | undefined;
+  private closed = false;
+  private port = 0;
+  private readonly openResponses = new Set<ServerResponse>();
+  private readonly handshakes = new Set<string>();
 
   constructor(
     private readonly router: BridgeRouter,
@@ -66,247 +66,280 @@ export class McpBridge {
   ) {}
 
   get url(): string {
-    return `http://127.0.0.1:${this.port}/mcp`
+    return `http://127.0.0.1:${this.port}/mcp`;
   }
 
   async start(): Promise<void> {
-    if (this.closed) throw new Error('MCP bridge was closed')
-    if (this.server !== undefined) return
+    if (this.closed) throw new Error("MCP bridge was closed");
+    if (this.server !== undefined) return;
     this.starting ??= this.listenOnce().finally(() => {
-      this.starting = undefined
-    })
-    return this.starting
+      this.starting = undefined;
+    });
+    return this.starting;
   }
 
   async close(): Promise<void> {
-    this.closed = true
+    this.closed = true;
     if (this.starting !== undefined) {
-      await this.starting.catch(() => undefined)
+      await this.starting.catch(() => undefined);
     }
-    const server = this.server
-    this.server = undefined
-    for (const res of this.openResponses) res.destroy()
-    this.openResponses.clear()
-    this.handshakes.clear()
+    const server = this.server;
+    this.server = undefined;
+    for (const res of this.openResponses) res.destroy();
+    this.openResponses.clear();
+    this.handshakes.clear();
     if (server !== undefined) {
-      await new Promise<void>((resolve) => server.close(() => resolve()))
+      await new Promise<void>((resolve) => server.close(() => resolve()));
     }
   }
 
   hasHandshake(tenantKey: string): boolean {
-    return this.handshakes.has(tenantKey)
+    return this.handshakes.has(tenantKey);
   }
 
   forgetTenant(tenantKey: string | undefined): void {
-    if (tenantKey !== undefined) this.handshakes.delete(tenantKey)
+    if (tenantKey !== undefined) this.handshakes.delete(tenantKey);
   }
 
   private async listenOnce(): Promise<void> {
     const server = createServer((req, res) => {
       void this.handle(req, res).catch((error: unknown) => {
-        this.options.log?.(`mcp: request failed: ${error instanceof Error ? error.message : String(error)}`)
-        if (res.writableEnded || res.destroyed) return
+        this.options.log?.(
+          `mcp: request failed: ${error instanceof Error ? error.message : String(error)}`,
+        );
+        if (res.writableEnded || res.destroyed) return;
         if (res.headersSent) {
-          res.destroy()
-          return
+          res.destroy();
+          return;
         }
-        res.writeHead(500).end()
-      })
-    })
-    server.keepAliveTimeout = 0
-    server.requestTimeout = 0
-    server.headersTimeout = 0
+        res.writeHead(500).end();
+      });
+    });
+    server.keepAliveTimeout = 0;
+    server.requestTimeout = 0;
+    server.headersTimeout = 0;
     await new Promise<void>((resolve, reject) => {
-      server.once('error', reject)
-      server.listen(0, '127.0.0.1', () => {
-        server.off('error', reject)
-        server.on('error', (error: Error) => {
-          this.options.log?.(`mcp: server error: ${error.message}`)
-        })
-        resolve()
-      })
-    })
+      server.once("error", reject);
+      server.listen(0, "127.0.0.1", () => {
+        server.off("error", reject);
+        server.on("error", (error: Error) => {
+          this.options.log?.(`mcp: server error: ${error.message}`);
+        });
+        resolve();
+      });
+    });
     if (this.closed) {
-      await new Promise<void>((resolve) => server.close(() => resolve()))
-      throw new Error('MCP bridge closed during startup')
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+      throw new Error("MCP bridge closed during startup");
     }
-    this.port = (server.address() as AddressInfo).port
-    this.server = server
+    this.port = (server.address() as AddressInfo).port;
+    this.server = server;
   }
 
   private async handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
-    let url: URL
+    let url: URL;
     try {
-      url = new URL(req.url ?? '/', 'http://127.0.0.1')
+      url = new URL(req.url ?? "/", "http://127.0.0.1");
     } catch {
-      res.writeHead(400).end('bad request target')
-      return
+      res.writeHead(400).end("bad request target");
+      return;
     }
 
-    const segments = url.pathname.split('/').filter(Boolean)
-    if (segments[0] !== 'mcp' || segments.length !== 2) {
-      res.writeHead(segments[0] === 'mcp' ? 401 : 404).end()
-      return
+    const segments = url.pathname.split("/").filter(Boolean);
+    if (segments[0] !== "mcp" || segments.length !== 2) {
+      res.writeHead(segments[0] === "mcp" ? 401 : 404).end();
+      return;
     }
-    const tenantKey = segments[1]!
-    const authHeader = req.headers.authorization
-    const bearer = authHeader?.startsWith('Bearer ') ? authHeader.slice('Bearer '.length) : undefined
+    const tenantKey = segments[1]!;
+    const authHeader = req.headers.authorization;
+    const bearer = authHeader?.startsWith("Bearer ")
+      ? authHeader.slice("Bearer ".length)
+      : undefined;
     if (!this.router.authorize(tenantKey, bearer)) {
-      res.writeHead(401).end()
-      return
+      res.writeHead(401).end();
+      return;
     }
 
-    if (req.method === 'DELETE') {
-      res.writeHead(200).end()
-      return
+    if (req.method === "DELETE") {
+      res.writeHead(200).end();
+      return;
     }
-    if (req.method !== 'POST') {
-      res.writeHead(405, { allow: 'POST, DELETE' }).end()
-      return
+    if (req.method !== "POST") {
+      res.writeHead(405, { allow: "POST, DELETE" }).end();
+      return;
     }
 
-    let body: unknown
+    let body: unknown;
     try {
-      body = JSON.parse(await readBody(req))
+      body = JSON.parse(await readBody(req));
     } catch {
-      writeJson(res, 400, { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } })
-      return
+      writeJson(res, 400, {
+        jsonrpc: "2.0",
+        id: null,
+        error: { code: -32700, message: "Parse error" },
+      });
+      return;
     }
 
-    const messages = Array.isArray(body) ? body : [body]
+    const messages = Array.isArray(body) ? body : [body];
     const requests = messages.filter(
-      (m): m is RpcRequest => isRecord(m) && typeof m.method === 'string' && m.id !== undefined && m.id !== null,
-    )
+      (m): m is RpcRequest =>
+        isRecord(m) && typeof m.method === "string" && m.id !== undefined && m.id !== null,
+    );
     if (requests.length === 0) {
-      res.writeHead(202).end()
-      return
+      res.writeHead(202).end();
+      return;
     }
 
-    const call = requests.find(r => r.method === 'tools/call')
+    const call = requests.find((r) => r.method === "tools/call");
     if (call !== undefined && requests.length === 1) {
-      await this.handleCall(res, call, tenantKey)
-      return
+      await this.handleCall(res, call, tenantKey);
+      return;
     }
 
-    const replies = await Promise.all(requests.map(r => this.answer(r, tenantKey)))
-    writeJson(res, 200, Array.isArray(body) ? replies : replies[0])
+    const replies = await Promise.all(requests.map((r) => this.answer(r, tenantKey)));
+    writeJson(res, 200, Array.isArray(body) ? replies : replies[0]);
   }
 
   private async answer(request: RpcRequest, tenantKey: string): Promise<unknown> {
-    const reply = (result: unknown): unknown => ({ jsonrpc: '2.0', id: request.id, result })
+    const reply = (result: unknown): unknown => ({ jsonrpc: "2.0", id: request.id, result });
     switch (request.method) {
-      case 'initialize': {
-        const params = isRecord(request.params) ? request.params : {}
-        const version = typeof params.protocolVersion === 'string' ? params.protocolVersion : MCP_PROTOCOL_VERSION
-        this.handshakes.add(tenantKey)
+      case "initialize": {
+        const params = isRecord(request.params) ? request.params : {};
+        const version =
+          typeof params.protocolVersion === "string"
+            ? params.protocolVersion
+            : MCP_PROTOCOL_VERSION;
+        this.handshakes.add(tenantKey);
         return reply({
           protocolVersion: version,
           capabilities: { tools: { listChanged: false } },
-          serverInfo: { name: 'dsh', version: '0.1.0' },
-          instructions: 'Supplemental tools owned by DeepSeek Harness.',
-        })
+          serverInfo: { name: "dsh", version: "0.1.0" },
+          instructions: "Supplemental tools owned by DeepSeek Harness.",
+        });
       }
-      case 'ping':
-        return reply({})
-      case 'tools/list':
-        return reply({ tools: this.router.listTools(tenantKey) })
-      case 'resources/list':
-        return reply({ resources: [] })
-      case 'resources/templates/list':
-        return reply({ resourceTemplates: [] })
-      case 'prompts/list':
-        return reply({ prompts: [] })
-      case 'tools/call':
-        return { jsonrpc: '2.0', id: request.id, error: { code: -32600, message: 'tools/call must be sent alone' } }
+      case "ping":
+        return reply({});
+      case "tools/list":
+        return reply({ tools: this.router.listTools(tenantKey) });
+      case "resources/list":
+        return reply({ resources: [] });
+      case "resources/templates/list":
+        return reply({ resourceTemplates: [] });
+      case "prompts/list":
+        return reply({ prompts: [] });
+      case "tools/call":
+        return {
+          jsonrpc: "2.0",
+          id: request.id,
+          error: { code: -32600, message: "tools/call must be sent alone" },
+        };
       default:
-        return { jsonrpc: '2.0', id: request.id, error: { code: -32601, message: `Method not found: ${request.method}` } }
+        return {
+          jsonrpc: "2.0",
+          id: request.id,
+          error: { code: -32601, message: `Method not found: ${request.method}` },
+        };
     }
   }
 
-  private async handleCall(res: ServerResponse, request: RpcRequest, tenantKey: string): Promise<void> {
-    const params = isRecord(request.params) ? request.params : {}
-    const meta = isRecord(params._meta) ? params._meta : {}
-    const name = typeof params.name === 'string' ? params.name : ''
-    const args = isRecord(params.arguments) ? params.arguments : {}
-    const progressToken = meta.progressToken
+  private async handleCall(
+    res: ServerResponse,
+    request: RpcRequest,
+    tenantKey: string,
+  ): Promise<void> {
+    const params = isRecord(request.params) ? request.params : {};
+    const meta = isRecord(params._meta) ? params._meta : {};
+    const name = typeof params.name === "string" ? params.name : "";
+    const args = isRecord(params.arguments) ? params.arguments : {};
+    const progressToken = meta.progressToken;
 
     res.writeHead(200, {
-      'content-type': 'text/event-stream',
-      'cache-control': 'no-cache, no-transform',
-      connection: 'keep-alive',
-    })
-    res.flushHeaders()
-    this.openResponses.add(res)
+      "content-type": "text/event-stream",
+      "cache-control": "no-cache, no-transform",
+      connection: "keep-alive",
+    });
+    res.flushHeaders();
+    this.openResponses.add(res);
 
-    const controller = new AbortController()
-    let settled = false
+    const controller = new AbortController();
+    let settled = false;
     const onClose = (): void => {
-      this.openResponses.delete(res)
-      if (!settled) controller.abort(new Error('MCP client disconnected'))
-    }
-    res.on('close', onClose)
+      this.openResponses.delete(res);
+      if (!settled) controller.abort(new Error("MCP client disconnected"));
+    };
+    res.on("close", onClose);
 
-    let ticks = 0
+    let ticks = 0;
     const keepAlive = setInterval(() => {
-      if (res.writableEnded) return
-      ticks += 1
-      res.write(': keepalive\n\n')
-      if (typeof progressToken === 'string' || typeof progressToken === 'number') {
+      if (res.writableEnded) return;
+      ticks += 1;
+      res.write(": keepalive\n\n");
+      if (typeof progressToken === "string" || typeof progressToken === "number") {
         writeEvent(res, {
-          jsonrpc: '2.0',
-          method: 'notifications/progress',
-          params: { progressToken, progress: ticks, message: 'DeepSeek Harness is running the tool' },
-        })
+          jsonrpc: "2.0",
+          method: "notifications/progress",
+          params: {
+            progressToken,
+            progress: ticks,
+            message: "DeepSeek Harness is running the tool",
+          },
+        });
       }
-    }, this.options.keepAliveMs)
-    keepAlive.unref?.()
+    }, this.options.keepAliveMs);
+    keepAlive.unref?.();
 
-    let result: BridgeToolResult
+    let result: BridgeToolResult;
     try {
-      result = await this.router.callTool({ tenantKey, name, arguments: args, signal: controller.signal })
+      result = await this.router.callTool({
+        tenantKey,
+        name,
+        arguments: args,
+        signal: controller.signal,
+      });
     } catch (error) {
       result = {
-        content: [{ type: 'text', text: error instanceof Error ? error.message : String(error) }],
+        content: [{ type: "text", text: error instanceof Error ? error.message : String(error) }],
         isError: true,
-      }
+      };
     } finally {
-      settled = true
-      clearInterval(keepAlive)
+      settled = true;
+      clearInterval(keepAlive);
     }
 
     if (!res.writableEnded && !res.destroyed) {
-      writeEvent(res, { jsonrpc: '2.0', id: request.id, result })
-      res.end()
+      writeEvent(res, { jsonrpc: "2.0", id: request.id, result });
+      res.end();
     }
-    this.openResponses.delete(res)
-    res.off('close', onClose)
+    this.openResponses.delete(res);
+    res.off("close", onClose);
   }
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value)
+  return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
 async function readBody(req: IncomingMessage): Promise<string> {
-  const chunks: Buffer[] = []
-  for await (const chunk of req) chunks.push(chunk as Buffer)
-  return Buffer.concat(chunks).toString('utf8')
+  const chunks: Buffer[] = [];
+  for await (const chunk of req) chunks.push(chunk as Buffer);
+  return Buffer.concat(chunks).toString("utf8");
 }
 
 function writeJson(res: ServerResponse, status: number, value: unknown): void {
-  if (res.writableEnded || res.destroyed) return
+  if (res.writableEnded || res.destroyed) return;
   if (res.headersSent) {
-    res.destroy()
-    return
+    res.destroy();
+    return;
   }
-  const body = JSON.stringify(value)
+  const body = JSON.stringify(value);
   res.writeHead(status, {
-    'content-type': 'application/json',
-    'content-length': Buffer.byteLength(body),
-  })
-  res.end(body)
+    "content-type": "application/json",
+    "content-length": Buffer.byteLength(body),
+  });
+  res.end(body);
 }
 
 function writeEvent(res: ServerResponse, value: unknown): void {
-  res.write(`event: message\ndata: ${JSON.stringify(value)}\n\n`)
+  res.write(`event: message\ndata: ${JSON.stringify(value)}\n\n`);
 }

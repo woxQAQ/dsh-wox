@@ -3,17 +3,24 @@
   "version": "0.1.0",
   "description": "High-performance virtualized diff viewer for DeepSeek Harness (dsh), replacing Deliverables turn review, Forge changes, and in-session tool/Markdown diffs with windowed rendering and non-blocking syntax highlighting.",
   "keywords": [
-    "dsh",
-    "dsh-plugin",
-    "dsh-bundle",
-    "diff",
-    "performance",
-    "virtualized",
-    "forge",
     "deliverables",
-    "ui"
+    "diff",
+    "dsh",
+    "dsh-bundle",
+    "dsh-plugin",
+    "forge",
+    "performance",
+    "ui",
+    "virtualized"
   ],
   "license": "Apache-2.0",
+  "files": [
+    "lib",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "icon.svg",
+    "README.md"
+  ],
   "type": "module",
   "main": "lib/index.js",
   "exports": {
@@ -23,9 +30,18 @@
     "./icon": "./icon.svg",
     "./package.json": "./package.json"
   },
+  "scripts": {
+    "build": "bun scripts/build.ts",
+    "typecheck": "bun scripts/build.ts --check",
+    "test": "bun scripts/test.ts"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "*",
+    "@deepseek-ai/schemastery": "*"
+  },
   "engines": {
-    "node": ">=22.19",
-    "dsh": ">=0.4.0-rc.1 <0.5.0-0"
+    "dsh": ">=0.4.0-rc.1 <0.5.0-0",
+    "node": ">=22.19"
   },
   "dsh": {
     "bundle": {
@@ -46,21 +62,5 @@
         "@deepseek-ai/dsh-client-ui-primitives/client"
       ]
     }
-  },
-  "files": [
-    "lib",
-    "cordis.patch.yml",
-    "locale/*.json",
-    "icon.svg",
-    "README.md"
-  ],
-  "scripts": {
-    "build": "bun scripts/build.ts",
-    "typecheck": "bun scripts/build.ts --check",
-    "test": "bun scripts/test.ts"
-  },
-  "peerDependencies": {
-    "@deepseek-ai/cordis": "*",
-    "@deepseek-ai/schemastery": "*"
   }
 }

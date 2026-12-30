@@ -4,52 +4,52 @@
  */
 
 export interface WindowBounds {
-  readonly width: number
-  readonly height: number
-  readonly x?: number
-  readonly y?: number
-  readonly maximized?: boolean
+  readonly width: number;
+  readonly height: number;
+  readonly x?: number;
+  readonly y?: number;
+  readonly maximized?: boolean;
 }
 
 export interface DisplayWorkArea {
-  readonly x: number
-  readonly y: number
-  readonly width: number
-  readonly height: number
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
 }
 
 export const DEFAULT_WINDOW_BOUNDS: Readonly<{ width: number; height: number }> = {
   width: 1280,
   height: 840,
-}
+};
 
 export const MIN_WINDOW_SIZE: Readonly<{ width: number; height: number }> = {
   width: 760,
   height: 520,
-}
+};
 
-export const RETRY_IPC_CHANNEL = 'dsh-shell:retry'
+export const RETRY_IPC_CHANNEL = "dsh-shell:retry";
 
-const ALLOWED_TARGET_PROTOCOLS = new Set(['http:', 'https:'])
-const ALLOWED_EXTERNAL_PROTOCOLS = new Set(['http:', 'https:', 'mailto:'])
+const ALLOWED_TARGET_PROTOCOLS = new Set(["http:", "https:"]);
+const ALLOWED_EXTERNAL_PROTOCOLS = new Set(["http:", "https:", "mailto:"]);
 
 /**
  * Validate the authenticated `dsh` Web UI URL passed through `DSH_SHELL_URL`.
  */
 export function parseShellTargetUrl(raw: string | undefined): string | null {
-  if (!raw) return null
-  const trimmed = raw.trim()
-  if (!trimmed) return null
-  let parsed: URL
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  let parsed: URL;
   try {
-    parsed = new URL(trimmed)
+    parsed = new URL(trimmed);
   } catch {
-    return null
+    return null;
   }
   if (!ALLOWED_TARGET_PROTOCOLS.has(parsed.protocol)) {
-    return null
+    return null;
   }
-  return parsed.href
+  return parsed.href;
 }
 
 /**
@@ -61,26 +61,26 @@ export function resolveExternalUrl(
   baseOrigin: string | null,
   options: { readonly newWindow?: boolean } = {},
 ): string | null {
-  if (!rawUrl) return null
-  let parsed: URL
+  if (!rawUrl) return null;
+  let parsed: URL;
   try {
-    parsed = new URL(rawUrl)
+    parsed = new URL(rawUrl);
   } catch {
-    return null
+    return null;
   }
   if (!ALLOWED_EXTERNAL_PROTOCOLS.has(parsed.protocol)) {
-    return null
+    return null;
   }
-  if (parsed.protocol === 'mailto:') {
-    return parsed.href
+  if (parsed.protocol === "mailto:") {
+    return parsed.href;
   }
   if (options.newWindow) {
-    return parsed.href
+    return parsed.href;
   }
   if (baseOrigin !== null && parsed.origin !== baseOrigin) {
-    return parsed.href
+    return parsed.href;
   }
-  return null
+  return null;
 }
 
 /**
@@ -88,20 +88,18 @@ export function resolveExternalUrl(
  * profiles do not contend for the same Chromium `userData` lock.
  */
 export function resolveProfileStorageKey(profile: string | undefined): string {
-  const trimmed = profile?.trim()
-  if (!trimmed) return 'web'
-  const sanitized = trimmed.replace(/[^a-zA-Z0-9._-]+/gu, '_').replace(/^\.+/u, '')
-  return sanitized.length > 0 ? sanitized : 'web'
+  const trimmed = profile?.trim();
+  if (!trimmed) return "web";
+  const sanitized = trimmed.replace(/[^a-zA-Z0-9._-]+/gu, "_").replace(/^\.+/u, "");
+  return sanitized.length > 0 ? sanitized : "web";
 }
 
 /**
  * Window title derived from the active DSH profile name.
  */
 export function windowTitleForProfile(profile: string | undefined): string {
-  const trimmed = profile?.trim()
-  return trimmed && trimmed !== 'web'
-    ? `DeepSeek Harness (${trimmed})`
-    : 'DeepSeek Harness'
+  const trimmed = profile?.trim();
+  return trimmed && trimmed !== "web" ? `DeepSeek Harness (${trimmed})` : "DeepSeek Harness";
 }
 
 /**
@@ -112,46 +110,46 @@ export function sanitizeWindowBounds(
   candidate: unknown,
   displays: readonly DisplayWorkArea[],
 ): WindowBounds {
-  if (typeof candidate !== 'object' || candidate === null) {
-    return { ...DEFAULT_WINDOW_BOUNDS }
+  if (typeof candidate !== "object" || candidate === null) {
+    return { ...DEFAULT_WINDOW_BOUNDS };
   }
-  const record = candidate as Record<string, unknown>
-  const rawWidth = typeof record.width === 'number' && Number.isFinite(record.width)
-    ? Math.round(record.width)
-    : DEFAULT_WINDOW_BOUNDS.width
-  const rawHeight = typeof record.height === 'number' && Number.isFinite(record.height)
-    ? Math.round(record.height)
-    : DEFAULT_WINDOW_BOUNDS.height
+  const record = candidate as Record<string, unknown>;
+  const rawWidth =
+    typeof record.width === "number" && Number.isFinite(record.width)
+      ? Math.round(record.width)
+      : DEFAULT_WINDOW_BOUNDS.width;
+  const rawHeight =
+    typeof record.height === "number" && Number.isFinite(record.height)
+      ? Math.round(record.height)
+      : DEFAULT_WINDOW_BOUNDS.height;
 
-  const width = Math.max(MIN_WINDOW_SIZE.width, rawWidth)
-  const height = Math.max(MIN_WINDOW_SIZE.height, rawHeight)
-  const maximized = record.maximized === true
+  const width = Math.max(MIN_WINDOW_SIZE.width, rawWidth);
+  const height = Math.max(MIN_WINDOW_SIZE.height, rawHeight);
+  const maximized = record.maximized === true;
 
-  const rawX = typeof record.x === 'number' && Number.isFinite(record.x)
-    ? Math.round(record.x)
-    : undefined
-  const rawY = typeof record.y === 'number' && Number.isFinite(record.y)
-    ? Math.round(record.y)
-    : undefined
+  const rawX =
+    typeof record.x === "number" && Number.isFinite(record.x) ? Math.round(record.x) : undefined;
+  const rawY =
+    typeof record.y === "number" && Number.isFinite(record.y) ? Math.round(record.y) : undefined;
 
   if (rawX === undefined || rawY === undefined || displays.length === 0) {
-    return maximized ? { width, height, maximized } : { width, height }
+    return maximized ? { width, height, maximized } : { width, height };
   }
 
   // Keep saved coordinates only if a usable portion of the title/body intersects a display.
   const visible = displays.some((area) => {
-    const overlapX = Math.min(rawX + width, area.x + area.width) - Math.max(rawX, area.x)
-    const overlapY = Math.min(rawY + height, area.y + area.height) - Math.max(rawY, area.y)
-    return overlapX >= 100 && overlapY >= 80
-  })
+    const overlapX = Math.min(rawX + width, area.x + area.width) - Math.max(rawX, area.x);
+    const overlapY = Math.min(rawY + height, area.y + area.height) - Math.max(rawY, area.y);
+    return overlapX >= 100 && overlapY >= 80;
+  });
 
   if (!visible) {
-    return maximized ? { width, height, maximized } : { width, height }
+    return maximized ? { width, height, maximized } : { width, height };
   }
 
   return maximized
     ? { width, height, x: rawX, y: rawY, maximized }
-    : { width, height, x: rawX, y: rawY }
+    : { width, height, x: rawX, y: rawY };
 }
 
 /**
@@ -167,28 +165,24 @@ export function sanitizeWindowBounds(
  */
 export function buildPageOverrideCss(platform: NodeJS.Platform = process.platform): string {
   const rules = [
-    ':root:root {',
+    ":root:root {",
     "  --dsh-font-family-code-default: 'SF Mono', 'JetBrains Mono', 'Fira Code', Consolas, 'Liberation Mono', Menlo, monospace, 'PingFang SC', 'Microsoft YaHei';",
-    ...(platform === 'linux'
+    ...(platform === "linux"
       ? [
           "  --dsh-font-family-text-default: system-ui, -apple-system, BlinkMacSystemFont, sans-serif, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Helvetica, Arial;",
         ]
       : []),
-    '}',
-    ':where(code, pre, kbd, samp) {',
-    '  font-family: var(--ds-font-family-code, monospace);',
-    '}',
-  ]
+    "}",
+    ":where(code, pre, kbd, samp) {",
+    "  font-family: var(--ds-font-family-code, monospace);",
+    "}",
+  ];
 
-  if (platform === 'linux') {
-    rules.push(
-      'html, body {',
-      '  -webkit-font-smoothing: auto;',
-      '}',
-    )
+  if (platform === "linux") {
+    rules.push("html, body {", "  -webkit-font-smoothing: auto;", "}");
   }
 
-  return `${rules.join('\n')}\n`
+  return `${rules.join("\n")}\n`;
 }
 
 /**
@@ -274,15 +268,15 @@ export const TOGGLE_SETTINGS_SCRIPT = `
   );
   return true;
 })();
-`.trim()
+`.trim();
 
 function escapeHtml(value: string): string {
   return value
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;')
-    .replaceAll("'", '&#39;')
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
 }
 
 /**
@@ -315,14 +309,14 @@ export function buildMissingTargetHtml(): string {
     <p>This viewer is managed by the <code>dsh-shell</code> plugin. Launch DeepSeek Harness via <code>dsh web</code> so the plugin supplies <code>DSH_SHELL_URL</code>.</p>
   </main>
 </body>
-</html>`
+</html>`;
 }
 
 /**
  * Recovery page shown when loading the target `dsh` Web UI fails.
  */
 export function buildLoadErrorHtml(errorDescription: string): string {
-  const safeReason = escapeHtml(errorDescription || 'Unable to load DeepSeek Harness workspace.')
+  const safeReason = escapeHtml(errorDescription || "Unable to load DeepSeek Harness workspace.");
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -361,5 +355,5 @@ export function buildLoadErrorHtml(errorDescription: string): string {
     });
   </script>
 </body>
-</html>`
+</html>`;
 }

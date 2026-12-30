@@ -10,65 +10,65 @@
  *   `@path` reference chips via `SessionInput.addReferences`.
  */
 
-import type { SessionInput } from '@deepseek-ai/dsh-client-ui-conversation/client'
-import type { SessionId } from '@deepseek-ai/dsh-session/types'
+import type { SessionInput } from "@deepseek-ai/dsh-client-ui-conversation/client";
+import type { SessionId } from "@deepseek-ai/dsh-session/types";
 import {
   buildFileReferences,
   isImagesOnlyAccept,
   partitionSelection,
   type FilePickerEntry,
   type FilePickerListing,
-} from '../shared.ts'
-import { deliverFilesToInput, fetchHostDirectory, fetchHostImageFile } from './api.ts'
-import { formatMessage, type FilePickerLocaleKey } from './locales.ts'
+} from "../shared.ts";
+import { deliverFilesToInput, fetchHostDirectory, fetchHostImageFile } from "./api.ts";
+import { formatMessage, type FilePickerLocaleKey } from "./locales.ts";
 
 export interface FilePickerSessionRequest {
-  readonly kind?: 'composer' | undefined
-  readonly sessionId: SessionId
-  readonly fileInput: HTMLInputElement
-  readonly imagesOnly: boolean
-  readonly workspacePath: string | undefined
+  readonly kind?: "composer" | undefined;
+  readonly sessionId: SessionId;
+  readonly fileInput: HTMLInputElement;
+  readonly imagesOnly: boolean;
+  readonly workspacePath: string | undefined;
 }
 
 export interface FilePickerDirectoryOptions {
-  readonly initialPath?: string | undefined
-  readonly title?: string | undefined
+  readonly initialPath?: string | undefined;
+  readonly title?: string | undefined;
 }
 
 export interface FilePickerDirectoryRequest {
-  readonly kind: 'directory'
-  readonly initialPath: string | undefined
-  readonly title: string | undefined
-  readonly resolve: (path: string | null) => void
+  readonly kind: "directory";
+  readonly initialPath: string | undefined;
+  readonly title: string | undefined;
+  readonly resolve: (path: string | null) => void;
 }
 
 export type FilePickerActiveRequest =
-  | (FilePickerSessionRequest & { readonly kind: 'composer' })
-  | FilePickerDirectoryRequest
+  | (FilePickerSessionRequest & { readonly kind: "composer" })
+  | FilePickerDirectoryRequest;
 
 export interface IFilePickerService {
   /** Open the in-app Miller-column picker to choose a single directory path, or `null` if cancelled. */
-  pickDirectory(options?: FilePickerDirectoryOptions): Promise<string | null>
+  pickDirectory(options?: FilePickerDirectoryOptions): Promise<string | null>;
 }
 
 export interface FilePickerHostDeps {
-  readonly resolveWorkspacePath: (sessionId: SessionId) => string | undefined
-  readonly resolveSessionInput: (sessionId: SessionId) => SessionInput | undefined
-  readonly listDirectory?: (path?: string, signal?: AbortSignal) => Promise<FilePickerListing>
-  readonly readImageFile?: (entry: FilePickerEntry, signal?: AbortSignal) => Promise<File>
-  readonly deliverFiles?: (fileInput: HTMLInputElement, files: readonly File[]) => boolean
-  readonly t: (key: FilePickerLocaleKey, params?: Record<string, string | number>) => string
+  readonly resolveWorkspacePath: (sessionId: SessionId) => string | undefined;
+  readonly resolveSessionInput: (sessionId: SessionId) => SessionInput | undefined;
+  readonly listDirectory?: (path?: string, signal?: AbortSignal) => Promise<FilePickerListing>;
+  readonly readImageFile?: (entry: FilePickerEntry, signal?: AbortSignal) => Promise<File>;
+  readonly deliverFiles?: (fileInput: HTMLInputElement, files: readonly File[]) => boolean;
+  readonly t: (key: FilePickerLocaleKey, params?: Record<string, string | number>) => string;
 }
 
 export interface CommitResult {
-  readonly ok: boolean
-  readonly error?: string
+  readonly ok: boolean;
+  readonly error?: string;
 }
 
 function isEnabledFileInput(target: EventTarget | null): target is HTMLInputElement {
-  if (target === null || typeof target !== 'object') return false
-  const el = target as Partial<HTMLInputElement>
-  return el.tagName === 'INPUT' && el.type === 'file' && el.disabled !== true
+  if (target === null || typeof target !== "object") return false;
+  const el = target as Partial<HTMLInputElement>;
+  return el.tagName === "INPUT" && el.type === "file" && el.disabled !== true;
 }
 
 /**
@@ -76,24 +76,26 @@ function isEnabledFileInput(target: EventTarget | null): target is HTMLInputElem
  * selection commit across all mounted composer cards.
  */
 export class FilePickerController implements IFilePickerService {
-  private active: FilePickerActiveRequest | null = null
-  private readonly listeners = new Set<() => void>()
-  private readonly listDir: (path?: string, signal?: AbortSignal) => Promise<FilePickerListing>
-  private readonly readImage: (entry: FilePickerEntry, signal?: AbortSignal) => Promise<File>
-  private readonly deliver: (fileInput: HTMLInputElement, files: readonly File[]) => boolean
+  private active: FilePickerActiveRequest | null = null;
+  private readonly listeners = new Set<() => void>();
+  private readonly listDir: (path?: string, signal?: AbortSignal) => Promise<FilePickerListing>;
+  private readonly readImage: (entry: FilePickerEntry, signal?: AbortSignal) => Promise<File>;
+  private readonly deliver: (fileInput: HTMLInputElement, files: readonly File[]) => boolean;
 
   constructor(private readonly deps: FilePickerHostDeps) {
-    this.listDir = deps.listDirectory ?? ((path, signal) => fetchHostDirectory(path, signal))
-    this.readImage = deps.readImageFile ?? ((entry, signal) => fetchHostImageFile(entry, signal))
-    this.deliver = deps.deliverFiles ?? deliverFilesToInput
+    this.listDir = deps.listDirectory ?? ((path, signal) => fetchHostDirectory(path, signal));
+    this.readImage = deps.readImageFile ?? ((entry, signal) => fetchHostImageFile(entry, signal));
+    this.deliver = deps.deliverFiles ?? deliverFilesToInput;
   }
 
-  getSnapshot = (): FilePickerActiveRequest | null => this.active
+  getSnapshot = (): FilePickerActiveRequest | null => this.active;
 
   subscribe = (listener: () => void): (() => void) => {
-    this.listeners.add(listener)
-    return () => { this.listeners.delete(listener) }
-  }
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  };
 
   /**
    * Intercept `<input type="file">` clicks inside one mounted composer card.
@@ -101,74 +103,74 @@ export class FilePickerController implements IFilePickerService {
    */
   attachComposerCard(card: Element, sessionId: SessionId): () => void {
     const onClickCapture = (event: Event): void => {
-      const target = event.target
-      if (!isEnabledFileInput(target)) return
-      event.preventDefault()
-      event.stopImmediatePropagation()
+      const target = event.target;
+      if (!isEnabledFileInput(target)) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
       this.open({
         sessionId,
         fileInput: target,
         imagesOnly: isImagesOnlyAccept(target.accept),
         workspacePath: this.deps.resolveWorkspacePath(sessionId),
-      })
-    }
-    card.addEventListener('click', onClickCapture, true)
+      });
+    };
+    card.addEventListener("click", onClickCapture, true);
     return () => {
-      card.removeEventListener('click', onClickCapture, true)
+      card.removeEventListener("click", onClickCapture, true);
       if (
-        this.active !== null
-        && this.active.kind === 'composer'
-        && this.active.sessionId === sessionId
-        && card.contains(this.active.fileInput)
+        this.active !== null &&
+        this.active.kind === "composer" &&
+        this.active.sessionId === sessionId &&
+        card.contains(this.active.fileInput)
       ) {
-        this.close()
+        this.close();
       }
-    }
+    };
   }
 
   open(request: FilePickerSessionRequest): void {
-    this.cancelPendingDirectory()
-    this.active = { ...request, kind: 'composer' }
-    this.emit()
+    this.cancelPendingDirectory();
+    this.active = { ...request, kind: "composer" };
+    this.emit();
   }
 
   pickDirectory(options?: FilePickerDirectoryOptions): Promise<string | null> {
-    this.cancelPendingDirectory()
+    this.cancelPendingDirectory();
     return new Promise<string | null>((resolve) => {
       this.active = {
-        kind: 'directory',
+        kind: "directory",
         initialPath: options?.initialPath,
         title: options?.title,
         resolve,
-      }
-      this.emit()
-    })
+      };
+      this.emit();
+    });
   }
 
   close(): void {
-    if (this.active === null) return
-    const prev = this.active
-    this.active = null
-    this.emit()
-    if (prev.kind === 'directory') {
-      prev.resolve(null)
+    if (this.active === null) return;
+    const prev = this.active;
+    this.active = null;
+    this.emit();
+    if (prev.kind === "directory") {
+      prev.resolve(null);
     } else {
-      this.deps.resolveSessionInput(prev.sessionId)?.focus()
+      this.deps.resolveSessionInput(prev.sessionId)?.focus();
     }
   }
 
   commitDirectory(request: FilePickerDirectoryRequest, directoryPath: string): CommitResult {
-    if (this.active !== request) return { ok: true }
-    const trimmed = directoryPath.trim()
-    if (trimmed.length === 0) return { ok: false }
-    this.active = null
-    this.emit()
-    request.resolve(trimmed)
-    return { ok: true }
+    if (this.active !== request) return { ok: true };
+    const trimmed = directoryPath.trim();
+    if (trimmed.length === 0) return { ok: false };
+    this.active = null;
+    this.emit();
+    request.resolve(trimmed);
+    return { ok: true };
   }
 
   listDirectory = (path?: string, signal?: AbortSignal): Promise<FilePickerListing> =>
-    this.listDir(path, signal)
+    this.listDir(path, signal);
 
   /**
    * Commit the user's selected files/folders to the originating composer.
@@ -180,78 +182,79 @@ export class FilePickerController implements IFilePickerService {
     entries: readonly FilePickerEntry[],
     signal?: AbortSignal,
   ): Promise<CommitResult> {
-    if (entries.length === 0) return { ok: true }
-    const { images, references } = partitionSelection(entries)
+    if (entries.length === 0) return { ok: true };
+    const { images, references } = partitionSelection(entries);
 
     if (request.imagesOnly && references.length > 0) {
-      return { ok: false, error: this.deps.t('imagesOnlyHint') }
+      return { ok: false, error: this.deps.t("imagesOnlyHint") };
     }
 
-    const builtRefs = references.length > 0
-      ? buildFileReferences(references)
-      : { references: [], unsupportedPaths: [] }
+    const builtRefs =
+      references.length > 0
+        ? buildFileReferences(references)
+        : { references: [], unsupportedPaths: [] };
     if (builtRefs.unsupportedPaths.length > 0) {
       return {
         ok: false,
-        error: formatMessage(this.deps.t('errorUnsupportedPaths'), {
-          paths: builtRefs.unsupportedPaths.join(', '),
+        error: formatMessage(this.deps.t("errorUnsupportedPaths"), {
+          paths: builtRefs.unsupportedPaths.join(", "),
         }),
-      }
+      };
     }
 
-    let imageFiles: File[] = []
+    let imageFiles: File[] = [];
     if (images.length > 0) {
       try {
-        imageFiles = await Promise.all(images.map(entry => this.readImage(entry, signal)))
+        imageFiles = await Promise.all(images.map((entry) => this.readImage(entry, signal)));
       } catch (error: unknown) {
-        if (signal?.aborted) return { ok: false }
-        const message = error instanceof Error ? error.message : String(error)
+        if (signal?.aborted) return { ok: false };
+        const message = error instanceof Error ? error.message : String(error);
         return {
           ok: false,
-          error: formatMessage(this.deps.t('errorReadFailed'), { message }),
-        }
+          error: formatMessage(this.deps.t("errorReadFailed"), { message }),
+        };
       }
     }
-    if (signal?.aborted) return { ok: false }
+    if (signal?.aborted) return { ok: false };
 
     if (builtRefs.references.length > 0) {
-      const input = this.deps.resolveSessionInput(request.sessionId)
+      const input = this.deps.resolveSessionInput(request.sessionId);
       if (input === undefined) {
-        return { ok: false, error: this.deps.t('errorSessionUnavailable') }
+        return { ok: false, error: this.deps.t("errorSessionUnavailable") };
       }
-      input.focus()
+      input.focus();
       if (!input.addReferences(builtRefs.references)) {
-        return { ok: false, error: this.deps.t('errorReferenceInsertFailed') }
+        return { ok: false, error: this.deps.t("errorReferenceInsertFailed") };
       }
     }
 
     if (imageFiles.length > 0) {
       if (!this.deliver(request.fileInput, imageFiles)) {
-        return { ok: false, error: this.deps.t('errorComposerUnavailable') }
+        return { ok: false, error: this.deps.t("errorComposerUnavailable") };
       }
     }
 
-    this.active = null
-    this.emit()
-    this.deps.resolveSessionInput(request.sessionId)?.focus()
-    return { ok: true }
+    this.active = null;
+    this.emit();
+    this.deps.resolveSessionInput(request.sessionId)?.focus();
+    return { ok: true };
   }
 
   dispose(): void {
-    this.cancelPendingDirectory()
-    this.active = null
-    this.listeners.clear()
+    this.cancelPendingDirectory();
+    this.active = null;
+    this.listeners.clear();
   }
 
   private cancelPendingDirectory(): void {
-    if (this.active !== null && this.active.kind === 'directory') {
-      const pending = this.active
-      this.active = null
-      pending.resolve(null)
+    if (this.active !== null && this.active.kind === "directory") {
+      const pending = this.active;
+      this.active = null;
+      pending.resolve(null);
     }
   }
 
   private emit(): void {
-    for (const listener of this.listeners) listener()
+    for (const listener of this.listeners) listener();
   }
 }

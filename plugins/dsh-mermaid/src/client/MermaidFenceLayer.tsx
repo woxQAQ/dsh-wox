@@ -7,27 +7,27 @@
  * graceful fallback to `children` for unsupported/unrecognized syntax.
  */
 
-import { useSyncExternalStore, type ReactNode } from 'react'
+import { useSyncExternalStore, type ReactNode } from "react";
 import type {
   HocShare,
   PropsLocale,
   PropsRuntime,
   SlotMap,
-} from '@deepseek-ai/dsh-client-ui-slots/client'
-import type {} from '@deepseek-ai/dsh-client-ui-chat/client'
-import type {} from '@deepseek-ai/dsh-client-ui-theme/client'
-import type { MermaidConfig } from '../types.ts'
-import type { MERMAID_LOCALE_NS } from './locales.ts'
-import { MermaidDiagramCard } from './MermaidDiagram.tsx'
+} from "@deepseek-ai/dsh-client-ui-slots/client";
+import type {} from "@deepseek-ai/dsh-client-ui-chat/client";
+import type {} from "@deepseek-ai/dsh-client-ui-theme/client";
+import type { MermaidConfig } from "../types.ts";
+import type { MERMAID_LOCALE_NS } from "./locales.ts";
+import { MermaidDiagramCard } from "./MermaidDiagram.tsx";
 
 export interface ConfigStore {
-  readonly getSnapshot: () => MermaidConfig
-  readonly subscribe: (listener: () => void) => () => void
+  readonly getSnapshot: () => MermaidConfig;
+  readonly subscribe: (listener: () => void) => () => void;
 }
 
-export type MermaidFenceLayerProps = PropsRuntime<'conversation.chat.markdown.fence'> &
-  HocShare<SlotMap['conversation.chat.markdown.fence']> &
-  PropsLocale<typeof MERMAID_LOCALE_NS>
+export type MermaidFenceLayerProps = PropsRuntime<"conversation.chat.markdown.fence"> &
+  HocShare<SlotMap["conversation.chat.markdown.fence"]> &
+  PropsLocale<typeof MERMAID_LOCALE_NS>;
 
 export function createMermaidFenceLayer(configStore: ConfigStore) {
   return function MermaidFenceLayer({
@@ -38,15 +38,15 @@ export function createMermaidFenceLayer(configStore: ConfigStore) {
     useDocumentPortal,
     t,
   }: MermaidFenceLayerProps): ReactNode {
-    const activeTheme = useTheme(s => s.active)
-    const Portal = useDocumentPortal()
+    const activeTheme = useTheme((s) => s.active);
+    const Portal = useDocumentPortal();
     const config = useSyncExternalStore(
       configStore.subscribe,
       configStore.getSnapshot,
       configStore.getSnapshot,
-    )
+    );
 
-    if (streaming) return children
+    if (streaming) return children;
 
     return (
       <MermaidDiagramCard
@@ -59,6 +59,6 @@ export function createMermaidFenceLayer(configStore: ConfigStore) {
         Portal={Portal}
         sourceSlot={children}
       />
-    )
-  }
+    );
+  };
 }

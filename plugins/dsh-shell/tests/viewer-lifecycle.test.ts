@@ -7,69 +7,69 @@
  * deterministically in headless CI and Nix sandboxes without requiring a display.
  */
 
-import { afterEach, beforeAll, describe, expect, test } from 'bun:test'
-import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { afterEach, beforeAll, describe, expect, test } from "bun:test";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
-const pluginRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const appDir = join(pluginRoot, 'app')
-const mainBundle = join(appDir, 'dist', 'main.cjs')
-const preloadBundle = join(appDir, 'dist', 'preload.cjs')
+const pluginRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const appDir = join(pluginRoot, "app");
+const mainBundle = join(appDir, "dist", "main.cjs");
+const preloadBundle = join(appDir, "dist", "preload.cjs");
 
-const tempDirs: string[] = []
+const tempDirs: string[] = [];
 
 function makeTempDir(): string {
-  const dir = mkdtempSync(join(tmpdir(), 'dsh-electron-viewer-test-'))
-  tempDirs.push(dir)
-  return dir
+  const dir = mkdtempSync(join(tmpdir(), "dsh-electron-viewer-test-"));
+  tempDirs.push(dir);
+  return dir;
 }
 
 beforeAll(() => {
-  const res = spawnSync('bun', [join(pluginRoot, 'scripts', 'build.ts'), '--viewer-only'], {
+  const res = spawnSync("bun", [join(pluginRoot, "scripts", "build.ts"), "--viewer-only"], {
     cwd: pluginRoot,
-    encoding: 'utf8',
-  })
+    encoding: "utf8",
+  });
   if (res.status !== 0) {
-    throw new Error(`Viewer build failed:\n${res.stdout}\n${res.stderr}`)
+    throw new Error(`Viewer build failed:\n${res.stdout}\n${res.stderr}`);
   }
-})
+});
 
 afterEach(() => {
   while (tempDirs.length > 0) {
-    const dir = tempDirs.pop()!
-    rmSync(dir, { recursive: true, force: true })
+    const dir = tempDirs.pop()!;
+    rmSync(dir, { recursive: true, force: true });
   }
-})
+});
 
 interface HarnessReport {
-  readonly appName: string | null
-  readonly dockIcon: string | null
-  readonly userDataPath: string | null
-  readonly createdOptions: Record<string, unknown> | null
-  readonly loadedUrls: string[]
-  readonly insertedCss: string[]
-  readonly externalUrls: string[]
-  readonly windowOpenResults: Array<{ url: string; action: string }>
-  readonly willNavigatePrevented: Array<{ url: string; prevented: boolean }>
-  readonly permissionChecks: Array<{ origin: string; permission: string; granted: boolean }>
-  readonly executedScripts: string[]
-  readonly retryReloadCount: number
-  readonly preloadExposedOnHttp: boolean
-  readonly preloadExposedOnData: boolean
-  readonly quitCount: number
+  readonly appName: string | null;
+  readonly dockIcon: string | null;
+  readonly userDataPath: string | null;
+  readonly createdOptions: Record<string, unknown> | null;
+  readonly loadedUrls: string[];
+  readonly insertedCss: string[];
+  readonly externalUrls: string[];
+  readonly windowOpenResults: Array<{ url: string; action: string }>;
+  readonly willNavigatePrevented: Array<{ url: string; prevented: boolean }>;
+  readonly permissionChecks: Array<{ origin: string; permission: string; granted: boolean }>;
+  readonly executedScripts: string[];
+  readonly retryReloadCount: number;
+  readonly preloadExposedOnHttp: boolean;
+  readonly preloadExposedOnData: boolean;
+  readonly quitCount: number;
 }
 
 function runViewerHarness(options: {
-  readonly platform?: 'darwin' | 'linux'
-  readonly env: Record<string, string | undefined>
-  readonly appDataDir: string
-  readonly scenario: 'workspace' | 'missing-url'
+  readonly platform?: "darwin" | "linux";
+  readonly env: Record<string, string | undefined>;
+  readonly appDataDir: string;
+  readonly scenario: "workspace" | "missing-url";
 }): HarnessReport {
-  const driverPath = join(options.appDataDir, 'driver.cjs')
-  const reportPath = join(options.appDataDir, 'report.json')
+  const driverPath = join(options.appDataDir, "driver.cjs");
+  const reportPath = join(options.appDataDir, "report.json");
 
   writeFileSync(
     driverPath,
@@ -304,131 +304,138 @@ setTimeout(() => {
   process.exit(0);
 }, 30);
 `,
-  )
+  );
 
-  const env: NodeJS.ProcessEnv = { ...process.env }
+  const env: NodeJS.ProcessEnv = { ...process.env };
   for (const [key, value] of Object.entries(options.env)) {
     if (value === undefined) {
-      delete env[key]
+      delete env[key];
     } else {
-      env[key] = value
+      env[key] = value;
     }
   }
 
-  const run = spawnSync('node', [driverPath], {
+  const run = spawnSync("node", [driverPath], {
     env,
-    encoding: 'utf8',
+    encoding: "utf8",
     timeout: 10_000,
-  })
+  });
   if (run.status !== 0) {
-    throw new Error(`Electron viewer harness failed (exit ${run.status}):\n${run.stdout}\n${run.stderr}`)
+    throw new Error(
+      `Electron viewer harness failed (exit ${run.status}):\n${run.stdout}\n${run.stderr}`,
+    );
   }
 
-  return JSON.parse(readFileSync(reportPath, 'utf8')) as HarnessReport
+  return JSON.parse(readFileSync(reportPath, "utf8")) as HarnessReport;
 }
 
-describe('compiled Electron viewer lifecycle', () => {
-  test('isolates userData per profile, injects font CSS, enforces navigation/permission boundaries, recovers on error, and persists bounds', () => {
-    const appDataDir = makeTempDir()
-    const profileDir = join(appDataDir, 'dsh-shell', 'work_team')
-    mkdirSync(profileDir, { recursive: true })
+describe("compiled Electron viewer lifecycle", () => {
+  test("isolates userData per profile, injects font CSS, enforces navigation/permission boundaries, recovers on error, and persists bounds", () => {
+    const appDataDir = makeTempDir();
+    const profileDir = join(appDataDir, "dsh-shell", "work_team");
+    mkdirSync(profileDir, { recursive: true });
     // Seed off-screen persisted bounds to verify display workArea clamping.
     writeFileSync(
-      join(profileDir, 'window-state.json'),
+      join(profileDir, "window-state.json"),
       JSON.stringify({ x: 9999, y: 9999, width: 500, height: 400 }),
-    )
+    );
 
     const report = runViewerHarness({
       appDataDir,
-      scenario: 'workspace',
+      scenario: "workspace",
       env: {
-        DSH_SHELL_URL: 'http://127.0.0.1:41234/?token=secret-abc',
-        DSH_SHELL_PROFILE: 'work/team',
+        DSH_SHELL_URL: "http://127.0.0.1:41234/?token=secret-abc",
+        DSH_SHELL_PROFILE: "work/team",
       },
-    })
+    });
 
-    expect(existsSync(mainBundle)).toBe(true)
-    expect(existsSync(preloadBundle)).toBe(true)
-    expect(report.appName).toBe('DeepSeek Harness')
-    expect(report.userDataPath).toBe(profileDir)
-    expect(report.createdOptions?.width).toBe(760)
-    expect(report.createdOptions?.height).toBe(520)
-    expect(report.createdOptions?.x).toBeUndefined()
-    expect(report.createdOptions?.y).toBeUndefined()
-    expect(report.createdOptions?.title).toBe('DeepSeek Harness (work/team)')
+    expect(existsSync(mainBundle)).toBe(true);
+    expect(existsSync(preloadBundle)).toBe(true);
+    expect(report.appName).toBe("DeepSeek Harness");
+    expect(report.userDataPath).toBe(profileDir);
+    expect(report.createdOptions?.width).toBe(760);
+    expect(report.createdOptions?.height).toBe(520);
+    expect(report.createdOptions?.x).toBeUndefined();
+    expect(report.createdOptions?.y).toBeUndefined();
+    expect(report.createdOptions?.title).toBe("DeepSeek Harness (work/team)");
 
-    expect(report.loadedUrls[0]).toBe('http://127.0.0.1:41234/?token=secret-abc')
-    expect(report.insertedCss[0]).toContain('--dsh-font-family-code-default')
-    expect(report.insertedCss[0]).toContain('monospace')
+    expect(report.loadedUrls[0]).toBe("http://127.0.0.1:41234/?token=secret-abc");
+    expect(report.insertedCss[0]).toContain("--dsh-font-family-code-default");
+    expect(report.insertedCss[0]).toContain("monospace");
 
-    expect(report.preloadExposedOnHttp).toBe(false)
-    expect(report.preloadExposedOnData).toBe(true)
+    expect(report.preloadExposedOnHttp).toBe(false);
+    expect(report.preloadExposedOnData).toBe(true);
 
     expect(report.windowOpenResults).toEqual([
-      { url: 'https://example.com/docs', action: 'deny' },
-      { url: 'javascript:alert(1)', action: 'deny' },
-    ])
+      { url: "https://example.com/docs", action: "deny" },
+      { url: "javascript:alert(1)", action: "deny" },
+    ]);
     expect(report.willNavigatePrevented).toEqual([
-      { url: 'http://127.0.0.1:41234/session/42', prevented: false },
-      { url: 'https://github.com/deepseek-ai', prevented: true },
-    ])
+      { url: "http://127.0.0.1:41234/session/42", prevented: false },
+      { url: "https://github.com/deepseek-ai", prevented: true },
+    ]);
     expect(report.externalUrls).toEqual([
-      'https://example.com/docs',
-      'https://github.com/deepseek-ai',
-    ])
+      "https://example.com/docs",
+      "https://github.com/deepseek-ai",
+    ]);
 
-    expect(report.executedScripts.length).toBe(1)
-    expect(report.executedScripts[0]).toContain('openSettings')
+    expect(report.executedScripts.length).toBe(1);
+    expect(report.executedScripts[0]).toContain("openSettings");
 
     expect(report.permissionChecks).toEqual([
-      { origin: 'http://127.0.0.1:41234', permission: 'media', granted: true },
-      { origin: 'https://evil.example', permission: 'media', granted: false },
-      { origin: 'http://127.0.0.1:41234', permission: 'geolocation', granted: false },
-    ])
+      { origin: "http://127.0.0.1:41234", permission: "media", granted: true },
+      { origin: "https://evil.example", permission: "media", granted: false },
+      { origin: "http://127.0.0.1:41234", permission: "geolocation", granted: false },
+    ]);
 
     // Error page loaded, then retry reloaded the workspace URL.
-    expect(report.retryReloadCount).toBe(2)
-    expect(report.loadedUrls[1]).toContain('data:text/html')
-    expect(report.loadedUrls[1]).toContain('ERR_CONNECTION_REFUSED')
-    expect(report.loadedUrls[2]).toBe('http://127.0.0.1:41234/?token=secret-abc')
+    expect(report.retryReloadCount).toBe(2);
+    expect(report.loadedUrls[1]).toContain("data:text/html");
+    expect(report.loadedUrls[1]).toContain("ERR_CONNECTION_REFUSED");
+    expect(report.loadedUrls[2]).toBe("http://127.0.0.1:41234/?token=secret-abc");
 
-    const persisted = JSON.parse(readFileSync(join(profileDir, 'window-state.json'), 'utf8')) as {
-      width: number
-      height: number
-      x: number
-      y: number
-    }
-    expect(persisted).toMatchObject({ x: 200, y: 120, width: 1440, height: 900 })
-  })
+    const persisted = JSON.parse(readFileSync(join(profileDir, "window-state.json"), "utf8")) as {
+      width: number;
+      height: number;
+      x: number;
+      y: number;
+    };
+    expect(persisted).toMatchObject({ x: 200, y: 120, width: 1440, height: 900 });
+  });
 
-  for (const platform of ['linux', 'darwin'] as const) {
+  for (const platform of ["linux", "darwin"] as const) {
     test(`uses the bundled desktop icon on ${platform}`, () => {
-      const report = runViewerHarness({ platform, appDataDir: makeTempDir(), scenario: 'missing-url', env: { DSH_SHELL_URL: undefined } })
-      const isMac = platform === 'darwin'
-      const icon = join(appDir, 'assets', isMac ? 'icon-macos.png' : 'icon.png')
-      expect(report.createdOptions?.icon).toBe(icon)
-      expect(report.dockIcon).toBe(isMac ? icon : null)
-      expect(readFileSync(icon).subarray(0, 8).toString('hex')).toBe('89504e470d0a1a0a')
-    })
+      const report = runViewerHarness({
+        platform,
+        appDataDir: makeTempDir(),
+        scenario: "missing-url",
+        env: { DSH_SHELL_URL: undefined },
+      });
+      const isMac = platform === "darwin";
+      const icon = join(appDir, "assets", isMac ? "icon-macos.png" : "icon.png");
+      expect(report.createdOptions?.icon).toBe(icon);
+      expect(report.dockIcon).toBe(isMac ? icon : null);
+      expect(readFileSync(icon).subarray(0, 8).toString("hex")).toBe("89504e470d0a1a0a");
+    });
   }
 
-  test('renders missing-target guidance and denies permissions when launched without DSH_SHELL_URL', () => {
-    const appDataDir = makeTempDir()
+  test("renders missing-target guidance and denies permissions when launched without DSH_SHELL_URL", () => {
+    const appDataDir = makeTempDir();
     const report = runViewerHarness({
       appDataDir,
-      scenario: 'missing-url',
+      scenario: "missing-url",
       env: {
         DSH_SHELL_URL: undefined,
         DSH_SHELL_PROFILE: undefined,
       },
-    })
+    });
 
-    expect(report.loadedUrls).toHaveLength(1)
-    expect(report.loadedUrls[0]).toContain('data:text/html')
-    expect(decodeURIComponent(report.loadedUrls[0]!)).toContain('dsh web')
-    expect(report.insertedCss).toHaveLength(0)
+    expect(report.loadedUrls).toHaveLength(1);
+    expect(report.loadedUrls[0]).toContain("data:text/html");
+    expect(decodeURIComponent(report.loadedUrls[0]!)).toContain("dsh web");
+    expect(report.insertedCss).toHaveLength(0);
     expect(report.permissionChecks).toEqual([
-      { origin: 'http://127.0.0.1:41234', permission: 'media', granted: false },
-    ])
-  })
-})
+      { origin: "http://127.0.0.1:41234", permission: "media", granted: false },
+    ]);
+  });
+});

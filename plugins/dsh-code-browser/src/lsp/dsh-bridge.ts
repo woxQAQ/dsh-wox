@@ -8,52 +8,52 @@
  * is skipped while all other non-conflicting servers remain active.
  */
 
-import { realpath } from 'node:fs/promises'
-import { canonicalizeDirectory, resolveFilePath } from '../fs.ts'
-import type { LspPosition, LspRange } from '../shared.ts'
-import { filePathToUri } from './client.ts'
-import type { LspManager } from './manager.ts'
-import type { ResolvedLspServer } from './presets.ts'
+import { realpath } from "node:fs/promises";
+import { canonicalizeDirectory, resolveFilePath } from "../fs.ts";
+import type { LspPosition, LspRange } from "../shared.ts";
+import { filePathToUri } from "./client.ts";
+import type { LspManager } from "./manager.ts";
+import type { ResolvedLspServer } from "./presets.ts";
 
-export type DshLspOperation = 'goToDefinition' | 'findReferences' | 'goToImplementation' | 'hover'
+export type DshLspOperation = "goToDefinition" | "findReferences" | "goToImplementation" | "hover";
 
 export interface DshLspLocation {
-  readonly uri: string
-  readonly range: LspRange
+  readonly uri: string;
+  readonly range: LspRange;
 }
 
 export interface DshLspHover {
-  readonly contents: string
-  readonly range?: LspRange
+  readonly contents: string;
+  readonly range?: LspRange;
 }
 
 export interface DshLspProviderQuery {
-  readonly operation: DshLspOperation
-  readonly filePath: string
-  readonly position: LspPosition
-  readonly workspaceRoot: string
-  readonly languageId: string
+  readonly operation: DshLspOperation;
+  readonly filePath: string;
+  readonly position: LspPosition;
+  readonly workspaceRoot: string;
+  readonly languageId: string;
 }
 
 export type DshLspQueryResult =
   | {
-      readonly kind: 'locations'
-      readonly locations: readonly DshLspLocation[]
-      readonly resolvedWorkspaceUri: string
+      readonly kind: "locations";
+      readonly locations: readonly DshLspLocation[];
+      readonly resolvedWorkspaceUri: string;
     }
   | {
-      readonly kind: 'hover'
-      readonly hover: DshLspHover | null
-    }
+      readonly kind: "hover";
+      readonly hover: DshLspHover | null;
+    };
 
 export interface DshLspProvider {
-  readonly id: string
-  readonly extensionToLanguage: Readonly<Record<string, string>>
-  query(request: DshLspProviderQuery, signal?: AbortSignal): Promise<DshLspQueryResult>
+  readonly id: string;
+  readonly extensionToLanguage: Readonly<Record<string, string>>;
+  query(request: DshLspProviderQuery, signal?: AbortSignal): Promise<DshLspQueryResult>;
 }
 
 export interface DshLspServiceLike {
-  registerProvider(provider: DshLspProvider): () => void
+  registerProvider(provider: DshLspProvider): () => void;
 }
 
 function createProviderForServer(manager: LspManager, server: ResolvedLspServer): DshLspProvider {
@@ -61,29 +61,31 @@ function createProviderForServer(manager: LspManager, server: ResolvedLspServer)
     id: `code-browser:${server.spec.id}`,
     extensionToLanguage: { ...server.spec.languageIds },
     async query(request: DshLspProviderQuery, signal?: AbortSignal): Promise<DshLspQueryResult> {
-      const canonicalRoot = await canonicalizeDirectory(request.workspaceRoot)
-      const resolvedPath = resolveFilePath(canonicalRoot, request.filePath)
-      const filePath = await realpath(resolvedPath).catch(() => resolvedPath)
-      const client = manager.acquireClient(server, canonicalRoot, filePath)
+      const canonicalRoot = await canonicalizeDirectory(request.workspaceRoot);
+      const resolvedPath = resolveFilePath(canonicalRoot, request.filePath);
+      const filePath = await realpath(resolvedPath).catch(() => resolvedPath);
+      const client = manager.acquireClient(server, canonicalRoot, filePath);
 
-      if (request.operation === 'hover') {
-        const hover = await client.hover(filePath, request.languageId, request.position, signal)
+      if (request.operation === "hover") {
+        const hover = await client.hover(filePath, request.languageId, request.position, signal);
         return {
-          kind: 'hover',
-          hover: hover === null
-            ? null
-            : {
-                contents: hover.markdown,
-                ...(hover.range !== undefined ? { range: hover.range } : {}),
-              },
-        }
+          kind: "hover",
+          hover:
+            hover === null
+              ? null
+              : {
+                  contents: hover.markdown,
+                  ...(hover.range !== undefined ? { range: hover.range } : {}),
+                },
+        };
       }
 
-      const opKind = request.operation === 'goToDefinition'
-        ? 'definition'
-        : request.operation === 'goToImplementation'
-          ? 'implementation'
-          : 'references'
+      const opKind =
+        request.operation === "goToDefinition"
+          ? "definition"
+          : request.operation === "goToImplementation"
+            ? "implementation"
+            : "references";
 
       const locations = await client.locations(
         opKind,
@@ -92,17 +94,17 @@ function createProviderForServer(manager: LspManager, server: ResolvedLspServer)
         request.position,
         canonicalRoot,
         signal,
-      )
+      );
       return {
-        kind: 'locations',
-        locations: locations.map(loc => ({
+        kind: "locations",
+        locations: locations.map((loc) => ({
           uri: filePathToUri(loc.path),
           range: loc.range,
         })),
         resolvedWorkspaceUri: filePathToUri(canonicalRoot),
-      }
+      };
     },
-  }
+  };
 }
 
 /**
@@ -113,16 +115,16 @@ export function registerServersWithDshLsp(
   lspService: DshLspServiceLike,
   manager: LspManager,
 ): { readonly registeredIds: readonly string[]; readonly dispose: () => void } {
-  const disposers: Array<() => void> = []
-  const registeredIds: string[] = []
+  const disposers: Array<() => void> = [];
+  const registeredIds: string[] = [];
 
   for (const server of manager.catalog) {
-    if (!server.available) continue
-    const provider = createProviderForServer(manager, server)
+    if (!server.available) continue;
+    const provider = createProviderForServer(manager, server);
     try {
-      const dispose = lspService.registerProvider(provider)
-      disposers.push(dispose)
-      registeredIds.push(provider.id)
+      const dispose = lspService.registerProvider(provider);
+      disposers.push(dispose);
+      registeredIds.push(provider.id);
     } catch {
       // Skip servers whose extensions are already claimed by a higher-priority provider.
     }
@@ -132,8 +134,12 @@ export function registerServersWithDshLsp(
     registeredIds,
     dispose: () => {
       for (const dispose of disposers) {
-        try { dispose() } catch { /* ignore */ }
+        try {
+          dispose();
+        } catch {
+          /* ignore */
+        }
       }
     },
-  }
+  };
 }

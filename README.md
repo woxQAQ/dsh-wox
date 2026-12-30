@@ -1,6 +1,6 @@
 # dsh-wox
 
-Personal [DeepSeek Harness (`dsh`)](https://github.com/deepseek-ai/deepseek-harness) distribution following DSH's *everything is a plugin* architecture:
+Personal [DeepSeek Harness (`dsh`)](https://github.com/deepseek-ai/deepseek-harness) distribution following DSH's _everything is a plugin_ architecture:
 
 - `plugins/dsh-shell/` — Electron desktop shell plugin for **Linux** (native Wayland / X11) and **macOS**
 - `plugins/dsh-llm-agy-acp/` — Local `agy acp` LLM provider plugin bundle
@@ -49,11 +49,11 @@ nix build .#dsh                # dsh re-exported from llm-agents
 
 ### Keyboard shortcuts (inside the native shell window)
 
-| Shortcut | Action |
-| --- | --- |
-| `Cmd/Ctrl + ,` | Open / close `dsh` Settings |
-| `Cmd/Ctrl + R` | Reload WebView |
-| `Cmd/Ctrl + [` / `]` | Navigate back / forward |
+| Shortcut               | Action                                        |
+| ---------------------- | --------------------------------------------- |
+| `Cmd/Ctrl + ,`         | Open / close `dsh` Settings                   |
+| `Cmd/Ctrl + R`         | Reload WebView                                |
+| `Cmd/Ctrl + [` / `]`   | Navigate back / forward                       |
 | `Cmd/Ctrl + Shift + O` | Open current `dsh web` URL in default browser |
 
 ## Development

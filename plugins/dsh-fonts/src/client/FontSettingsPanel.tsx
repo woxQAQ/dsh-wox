@@ -8,42 +8,44 @@
  * 4. Terminal font picker (monospace system fonts only) + terminal font size
  */
 
-import { useCallback, useId, useState, useSyncExternalStore } from 'react'
+import { useCallback, useId, useState, useSyncExternalStore } from "react";
 import {
   IconChevronDownOutlineRegular,
   IconChevronUpOutlineRegular,
-} from '@deepseek-ai/dsh-client-ui-primitives/client'
-import type { FontRole } from '@deepseek-ai/dsh-client-ui-theme/client'
-import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
-import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
-import { isMonospaceRole, ROLE_FONT_SIZE_BOUNDS, type ExtendedFontRole } from '../shared.ts'
-import { FontFamilyPicker } from './FontFamilyPicker.tsx'
-import type { FontsTranslator } from './locales.ts'
-import type { FontSettingsViewStore, SystemFontsStore } from './state.ts'
+} from "@deepseek-ai/dsh-client-ui-primitives/client";
+import type { FontRole } from "@deepseek-ai/dsh-client-ui-theme/client";
+import type { PropsRuntime } from "@deepseek-ai/dsh-client-ui-slots/client";
+import type {} from "@deepseek-ai/dsh-client-ui-settings/client";
+import { isMonospaceRole, ROLE_FONT_SIZE_BOUNDS, type ExtendedFontRole } from "../shared.ts";
+import { FontFamilyPicker } from "./FontFamilyPicker.tsx";
+import type { FontsTranslator } from "./locales.ts";
+import type { FontSettingsViewStore, SystemFontsStore } from "./state.ts";
 
 export interface FontSettingsPanelDeps {
-  readonly viewStore: FontSettingsViewStore
-  readonly systemFonts: SystemFontsStore
-  readonly t: FontsTranslator
-  readonly setUiFontFamily: (value: string) => void
-  readonly setRoleFontFamily: (role: FontRole, value: string) => void
-  readonly setRoleFontSize: (role: FontRole, px: number) => void
+  readonly viewStore: FontSettingsViewStore;
+  readonly systemFonts: SystemFontsStore;
+  readonly t: FontsTranslator;
+  readonly setUiFontFamily: (value: string) => void;
+  readonly setRoleFontFamily: (role: FontRole, value: string) => void;
+  readonly setRoleFontSize: (role: FontRole, px: number) => void;
 }
 
 interface SizeRowProps {
-  readonly role: FontRole
-  readonly fontSize: number
-  readonly t: FontsTranslator
-  readonly onChange: (px: number) => void
-  readonly expander?: {
-    readonly open: boolean
-    readonly controls: string
-    readonly onToggle: () => void
-  } | undefined
+  readonly role: FontRole;
+  readonly fontSize: number;
+  readonly t: FontsTranslator;
+  readonly onChange: (px: number) => void;
+  readonly expander?:
+    | {
+        readonly open: boolean;
+        readonly controls: string;
+        readonly onToggle: () => void;
+      }
+    | undefined;
 }
 
 function FontSizeRow({ role, fontSize, t, onChange, expander }: SizeRowProps) {
-  const { min, max } = ROLE_FONT_SIZE_BOUNDS[role]
+  const { min, max } = ROLE_FONT_SIZE_BOUNDS[role];
   return (
     <div className="dsh-fonts-row">
       <div className="dsh-fonts-row-text">
@@ -59,7 +61,9 @@ function FontSizeRow({ role, fontSize, t, onChange, expander }: SizeRowProps) {
               className="dsh-fonts-stepper-arrow"
               aria-label={t(`fontSize.${role}.increase`)}
               disabled={fontSize >= max}
-              onClick={() => { onChange(fontSize + 1) }}
+              onClick={() => {
+                onChange(fontSize + 1);
+              }}
             >
               <IconChevronUpOutlineRegular size={9} />
             </button>
@@ -68,19 +72,21 @@ function FontSizeRow({ role, fontSize, t, onChange, expander }: SizeRowProps) {
               className="dsh-fonts-stepper-arrow"
               aria-label={t(`fontSize.${role}.decrease`)}
               disabled={fontSize <= min}
-              onClick={() => { onChange(fontSize - 1) }}
+              onClick={() => {
+                onChange(fontSize - 1);
+              }}
             >
               <IconChevronDownOutlineRegular size={9} />
             </button>
           </span>
         </div>
-        <span className="dsh-fonts-stepper-unit">{t('fontSize.unit')}</span>
+        <span className="dsh-fonts-stepper-unit">{t("fontSize.unit")}</span>
         {expander !== undefined && (
           <button
             type="button"
             className="dsh-fonts-expander"
-            aria-label={t('fontSize.more')}
-            title={t('fontSize.more')}
+            aria-label={t("fontSize.more")}
+            title={t("fontSize.more")}
             aria-expanded={expander.open}
             aria-controls={expander.controls}
             onClick={expander.onToggle}
@@ -90,39 +96,50 @@ function FontSizeRow({ role, fontSize, t, onChange, expander }: SizeRowProps) {
         )}
       </div>
     </div>
-  )
+  );
 }
 
 export function createFontSettingsPanel(deps: FontSettingsPanelDeps) {
-  return function FontSettingsPanel(props: PropsRuntime<'settings.general.item'>) {
-    const [open, setOpen] = useState(false)
-    const regionId = useId()
-    const Portal = props.useDocumentPortal()
+  return function FontSettingsPanel(props: PropsRuntime<"settings.general.item">) {
+    const [open, setOpen] = useState(false);
+    const regionId = useId();
+    const Portal = props.useDocumentPortal();
 
-    const view = useSyncExternalStore(deps.viewStore.subscribe, deps.viewStore.getSnapshot, deps.viewStore.getSnapshot)
+    const view = useSyncExternalStore(
+      deps.viewStore.subscribe,
+      deps.viewStore.getSnapshot,
+      deps.viewStore.getSnapshot,
+    );
     const systemFontsState = useSyncExternalStore(
       deps.systemFonts.subscribe,
       deps.systemFonts.getSnapshot,
       deps.systemFonts.getSnapshot,
-    )
+    );
 
     const toggleOpen = useCallback(() => {
       setOpen((prev) => {
-        const next = !prev
-        if (next) deps.systemFonts.ensureLoaded()
-        return next
-      })
-    }, [])
+        const next = !prev;
+        if (next) deps.systemFonts.ensureLoaded();
+        return next;
+      });
+    }, []);
 
-    const ensureLoaded = useCallback(() => { deps.systemFonts.ensureLoaded() }, [])
-    const refreshFonts = useCallback(() => { deps.systemFonts.refresh() }, [])
+    const ensureLoaded = useCallback(() => {
+      deps.systemFonts.ensureLoaded();
+    }, []);
+    const refreshFonts = useCallback(() => {
+      deps.systemFonts.refresh();
+    }, []);
 
     const renderFamilyRow = (role: ExtendedFontRole) => {
-      const title = deps.t(`fontFamily.${role}.title`)
-      const value = role === 'ui' ? view.uiFontFamily : view.fontFamilies[role]
-      const onChange = role === 'ui'
-        ? deps.setUiFontFamily
-        : (next: string) => { deps.setRoleFontFamily(role, next) }
+      const title = deps.t(`fontFamily.${role}.title`);
+      const value = role === "ui" ? view.uiFontFamily : view.fontFamilies[role];
+      const onChange =
+        role === "ui"
+          ? deps.setUiFontFamily
+          : (next: string) => {
+              deps.setRoleFontFamily(role, next);
+            };
 
       return (
         <div key={`family-${role}`} className="dsh-fonts-row dsh-fonts-row-stacked">
@@ -130,7 +147,7 @@ export function createFontSettingsPanel(deps: FontSettingsPanelDeps) {
             <div className="dsh-fonts-title-line">
               <div className="dsh-fonts-title">{title}</div>
               {isMonospaceRole(role) && (
-                <span className="dsh-fonts-mono-tag">{deps.t('fontFamily.monoBadge')}</span>
+                <span className="dsh-fonts-mono-tag">{deps.t("fontFamily.monoBadge")}</span>
               )}
             </div>
             <div className="dsh-fonts-desc">{deps.t(`fontFamily.${role}.description`)}</div>
@@ -147,8 +164,8 @@ export function createFontSettingsPanel(deps: FontSettingsPanelDeps) {
             onChange={onChange}
           />
         </div>
-      )
-    }
+      );
+    };
 
     return (
       <div className="dsh-fonts-group" data-dsh-fonts-panel="">
@@ -156,30 +173,36 @@ export function createFontSettingsPanel(deps: FontSettingsPanelDeps) {
           role="text"
           fontSize={view.fontSizes.text}
           t={deps.t}
-          onChange={px => { deps.setRoleFontSize('text', px) }}
+          onChange={(px) => {
+            deps.setRoleFontSize("text", px);
+          }}
           expander={{ open, controls: regionId, onToggle: toggleOpen }}
         />
         {open && (
           <div id={regionId}>
-            {renderFamilyRow('ui')}
-            {renderFamilyRow('text')}
-            {renderFamilyRow('code')}
+            {renderFamilyRow("ui")}
+            {renderFamilyRow("text")}
+            {renderFamilyRow("code")}
             <FontSizeRow
               role="code"
               fontSize={view.fontSizes.code}
               t={deps.t}
-              onChange={px => { deps.setRoleFontSize('code', px) }}
+              onChange={(px) => {
+                deps.setRoleFontSize("code", px);
+              }}
             />
-            {renderFamilyRow('terminal')}
+            {renderFamilyRow("terminal")}
             <FontSizeRow
               role="terminal"
               fontSize={view.fontSizes.terminal}
               t={deps.t}
-              onChange={px => { deps.setRoleFontSize('terminal', px) }}
+              onChange={(px) => {
+                deps.setRoleFontSize("terminal", px);
+              }}
             />
           </div>
         )}
       </div>
-    )
-  }
+    );
+  };
 }

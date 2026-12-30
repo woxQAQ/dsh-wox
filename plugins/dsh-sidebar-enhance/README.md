@@ -49,30 +49,24 @@ Other plugins can attach new functional zones without touching `dsh-sidebar-enha
 No runtime import from `dsh-sidebar-enhance` is required. Register an L1 icon in `sidebar.sections` and an L2 body in `sidebar.section.panel` under the same `id` / `key`:
 
 ```ts
-export const inject = ['slots']
+export const inject = ["slots"];
 
 export function apply(ctx) {
-  ctx.slots.inject('sidebar.sections', () =>
+  ctx.slots.inject("sidebar.sections", () =>
     ctx.slots.register(
-      { name: 'sidebar.sections', id: 'prompts', order: 10, label: 'Prompts' },
+      { name: "sidebar.sections", id: "prompts", order: 10, label: "Prompts" },
       PromptsRailIcon,
     ),
-  )
+  );
 
-  ctx.slots.inject('sidebar.section.panel', () =>
-    ctx.slots.register(
-      { name: 'sidebar.section.panel', key: 'prompts' },
-      PromptsSecondaryMenu,
-    ),
-  )
+  ctx.slots.inject("sidebar.section.panel", () =>
+    ctx.slots.register({ name: "sidebar.section.panel", key: "prompts" }, PromptsSecondaryMenu),
+  );
 
   // Optional corner badge on the L1 icon:
-  ctx.slots.inject('sidebar.section.badge', () =>
-    ctx.slots.register(
-      { name: 'sidebar.section.badge', id: 'prompts' },
-      PromptsCountBadge,
-    ),
-  )
+  ctx.slots.inject("sidebar.section.badge", () =>
+    ctx.slots.register({ name: "sidebar.section.badge", id: "prompts" }, PromptsCountBadge),
+  );
 }
 ```
 
@@ -81,31 +75,31 @@ export function apply(ctx) {
 For rich metadata (`group: 'primary' | 'bottom'`, `mainPanelId`, custom `onActivate`) or programmatic navigation (`selectSection`, `toggleSection`, `expand`, `collapse`, reactive `state`):
 
 ```ts
-export const inject = ['slots', 'leftSidebar']
+export const inject = ["slots", "leftSidebar"];
 
 export function apply(ctx) {
   ctx.effect(() =>
     ctx.leftSidebar.registerSection({
-      id: 'knowledge',
-      label: () => 'Knowledge',
+      id: "knowledge",
+      label: () => "Knowledge",
       order: 20,
-      group: 'primary',
+      group: "primary",
       mainPanelId: null, // optional: return main area to Conversation
     }),
-  )
+  );
 
-  ctx.slots.inject('sidebar.section.panel', () =>
-    ctx.slots.register({ name: 'sidebar.section.panel', key: 'knowledge' }, KnowledgePane),
-  )
+  ctx.slots.inject("sidebar.section.panel", () =>
+    ctx.slots.register({ name: "sidebar.section.panel", key: "knowledge" }, KnowledgePane),
+  );
 }
 ```
 
 ## Configuration (`cordis.patch.yml`)
 
-| Option | Type | Default | Description |
-| --- | --- | --- | --- |
-| `defaultSection` | `string` | `'workspaces'` | Initial L1 section id activated on startup. |
-| `resizeMode` | `'preview' \| 'live'` | `'preview'` | Sidebar divider drag mode. |
+| Option           | Type                  | Default        | Description                                 |
+| ---------------- | --------------------- | -------------- | ------------------------------------------- |
+| `defaultSection` | `string`              | `'workspaces'` | Initial L1 section id activated on startup. |
+| `resizeMode`     | `'preview' \| 'live'` | `'preview'`    | Sidebar divider drag mode.                  |
 
 ## Development
 

@@ -3,28 +3,30 @@
  * to the browser face by `@deepseek-ai/dsh-client-modules`.
  */
 
-import type { Volatile } from '@deepseek-ai/cordis'
-import Schema from '@deepseek-ai/schemastery'
-import type { SidebarEnhanceConfig, SidebarResizeMode } from './types.ts'
+import type { Volatile } from "@deepseek-ai/cordis";
+import Schema from "@deepseek-ai/schemastery";
+import type { SidebarEnhanceConfig, SidebarResizeMode } from "./types.ts";
 
-export type { SidebarEnhanceConfig, SidebarResizeMode } from './types.ts'
+export type { SidebarEnhanceConfig, SidebarResizeMode } from "./types.ts";
 
-export const name = 'sidebar-enhance'
+export const name = "sidebar-enhance";
 
 export type Config = {
-  readonly [K in keyof SidebarEnhanceConfig]: Volatile<SidebarEnhanceConfig[K]>
-}
+  readonly [K in keyof SidebarEnhanceConfig]: Volatile<SidebarEnhanceConfig[K]>;
+};
 
 export const Config = Schema.object({
   defaultSection: Schema.string()
-    .default('workspaces')
+    .default("workspaces")
     .volatile()
-    .description('Initial L1 section id selected on startup.'),
-  resizeMode: Schema.union(['preview', 'live'] as const)
-    .default('preview')
+    .description("Initial L1 section id selected on startup."),
+  resizeMode: Schema.union(["preview", "live"] as const)
+    .default("preview")
     .volatile()
-    .description('Sidebar divider drag mode: "preview" renders a zero-reflow GPU guide line and commits on release; "live" resizes columns every frame.'),
-})
+    .description(
+      'Sidebar divider drag mode: "preview" renders a zero-reflow GPU guide line and commits on release; "live" resizes columns every frame.',
+    ),
+});
 
 export function apply(): void {
   // All UI and slot registrations live in the browser half (`./client`).

@@ -3,13 +3,20 @@
   "version": "0.1.0",
   "description": "Style Markdown as you type in the DSH composer and continue lists on Enter.",
   "keywords": [
-    "dsh",
-    "dsh-plugin",
-    "dsh-bundle",
     "composer",
+    "dsh",
+    "dsh-bundle",
+    "dsh-plugin",
     "markdown"
   ],
   "license": "Apache-2.0",
+  "files": [
+    "lib",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "icon.svg",
+    "README.md"
+  ],
   "type": "module",
   "main": "lib/index.js",
   "exports": {
@@ -19,9 +26,17 @@
     "./icon": "./icon.svg",
     "./package.json": "./package.json"
   },
+  "scripts": {
+    "build": "bun scripts/build.ts",
+    "typecheck": "bun scripts/build.ts --check",
+    "test": "bun scripts/test.ts"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "*"
+  },
   "engines": {
-    "node": ">=22.19",
-    "dsh": ">=0.4.0-rc.1 <0.5.0-0"
+    "dsh": ">=0.4.0-rc.1 <0.5.0-0",
+    "node": ">=22.19"
   },
   "dsh": {
     "bundle": {
@@ -36,20 +51,5 @@
         "@deepseek-ai/dsh-client-ui-conversation"
       ]
     }
-  },
-  "files": [
-    "lib",
-    "cordis.patch.yml",
-    "locale/*.json",
-    "icon.svg",
-    "README.md"
-  ],
-  "scripts": {
-    "build": "bun scripts/build.ts",
-    "typecheck": "bun scripts/build.ts --check",
-    "test": "bun scripts/test.ts"
-  },
-  "peerDependencies": {
-    "@deepseek-ai/cordis": "*"
   }
 }

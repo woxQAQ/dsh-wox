@@ -3,31 +3,14 @@
   "version": "0.1.0",
   "description": "Electron desktop window plugin for DeepSeek Harness (dsh).",
   "keywords": [
-    "dsh",
-    "dsh-plugin",
-    "dsh-bundle",
-    "electron",
     "desktop",
+    "dsh",
+    "dsh-bundle",
+    "dsh-plugin",
+    "electron",
     "shell"
   ],
   "license": "Apache-2.0",
-  "type": "module",
-  "main": "lib/index.js",
-  "exports": {
-    ".": "./lib/index.js",
-    "./locale/*.json": "./locale/*.json",
-    "./icon": "./icon.svg",
-    "./package.json": "./package.json"
-  },
-  "engines": {
-    "node": ">=22.19",
-    "dsh": ">=0.4.0-rc.1 <0.5.0-0"
-  },
-  "dsh": {
-    "bundle": {
-      "patch": "./cordis.patch.yml"
-    }
-  },
   "files": [
     "lib",
     "cordis.patch.yml",
@@ -36,6 +19,14 @@
     "app/assets/LICENSE",
     "README.md"
   ],
+  "type": "module",
+  "main": "lib/index.js",
+  "exports": {
+    ".": "./lib/index.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json"
+  },
   "scripts": {
     "build": "bun scripts/build.ts",
     "typecheck": "bun scripts/build.ts --check",
@@ -63,6 +54,15 @@
     },
     "@deepseek-ai/dsh-launch-environment": {
       "optional": true
+    }
+  },
+  "engines": {
+    "dsh": ">=0.4.0-rc.1 <0.5.0-0",
+    "node": ">=22.19"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
     }
   }
 }

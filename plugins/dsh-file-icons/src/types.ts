@@ -4,12 +4,12 @@
 
 export interface FileIconsConfig {
   /** Replace workspace file-tree directory icons with semantic @lobehub/assets-fileicon folder icons. */
-  readonly folderIcons: boolean
+  readonly folderIcons: boolean;
   /** Automatically switch icons that ship a `*_light.svg` variant when DSH uses a light theme. */
-  readonly themeAware: boolean
+  readonly themeAware: boolean;
 }
 
 export const DEFAULT_FILE_ICONS_CONFIG: FileIconsConfig = {
   folderIcons: true,
   themeAware: true,
-}
+};

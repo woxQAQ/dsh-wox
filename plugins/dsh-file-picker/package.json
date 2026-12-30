@@ -3,16 +3,23 @@
   "version": "0.1.0",
   "description": "In-app Miller-column file picker for DeepSeek Harness (dsh) composer: replaces the OS system file dialog on composer file actions with a built-in Host filesystem browser supporting multi-select, workspace/home jumps, path editing, image attachments, and @path file/folder reference chips.",
   "keywords": [
-    "dsh",
-    "dsh-plugin",
-    "dsh-bundle",
-    "composer",
-    "file-picker",
     "attachment",
+    "composer",
+    "dsh",
+    "dsh-bundle",
+    "dsh-plugin",
+    "file-picker",
     "reference",
     "ui"
   ],
   "license": "Apache-2.0",
+  "files": [
+    "lib",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "icon.svg",
+    "README.md"
+  ],
   "type": "module",
   "main": "lib/index.js",
   "exports": {
@@ -22,9 +29,18 @@
     "./icon": "./icon.svg",
     "./package.json": "./package.json"
   },
+  "scripts": {
+    "build": "bun scripts/build.ts",
+    "typecheck": "bun scripts/build.ts --check",
+    "test": "bun scripts/test.ts"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "*",
+    "@deepseek-ai/schemastery": "*"
+  },
   "engines": {
-    "node": ">=22.19",
-    "dsh": ">=0.4.0-rc.1 <0.5.0-0"
+    "dsh": ">=0.4.0-rc.1 <0.5.0-0",
+    "node": ">=22.19"
   },
   "dsh": {
     "bundle": {
@@ -45,21 +61,5 @@
         "@deepseek-ai/dsh-client-ui-primitives/client"
       ]
     }
-  },
-  "files": [
-    "lib",
-    "cordis.patch.yml",
-    "locale/*.json",
-    "icon.svg",
-    "README.md"
-  ],
-  "scripts": {
-    "build": "bun scripts/build.ts",
-    "typecheck": "bun scripts/build.ts --check",
-    "test": "bun scripts/test.ts"
-  },
-  "peerDependencies": {
-    "@deepseek-ai/cordis": "*",
-    "@deepseek-ai/schemastery": "*"
   }
 }

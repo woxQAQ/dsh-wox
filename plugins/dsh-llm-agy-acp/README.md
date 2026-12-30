@@ -37,16 +37,16 @@ flowchart LR
 
 Configured under plugin id `llm-agy-acp` (auto-rendered in DSH Settings):
 
-| Field | Default | Description |
-| --- | --- | --- |
-| `provider` | `agy` | Provider route ID in DSH |
-| `displayName` | `Antigravity` | Provider group label in the model picker |
-| `command` | `agy` | `agy` binary on `PATH` or absolute path |
-| `extraArgs` | `[]` | Extra flags appended after `agy acp --process-per-session` |
-| `defaultEffort` | `high` | Fallback `thought_level` when omitted |
-| `contextWindow` | `512000` | Advertised context window (also forwarded via `AGY_CLI_AUTO_COMPACT_OVERRIDE`) |
-| `traceNativeTools` | `true` | Emit concise `[agy]` traces into reasoning chunks for native built-in tool calls |
-| `warmup` | `true` | Probe model catalog on plugin load |
+| Field              | Default       | Description                                                                      |
+| ------------------ | ------------- | -------------------------------------------------------------------------------- |
+| `provider`         | `agy`         | Provider route ID in DSH                                                         |
+| `displayName`      | `Antigravity` | Provider group label in the model picker                                         |
+| `command`          | `agy`         | `agy` binary on `PATH` or absolute path                                          |
+| `extraArgs`        | `[]`          | Extra flags appended after `agy acp --process-per-session`                       |
+| `defaultEffort`    | `high`        | Fallback `thought_level` when omitted                                            |
+| `contextWindow`    | `512000`      | Advertised context window (also forwarded via `AGY_CLI_AUTO_COMPACT_OVERRIDE`)   |
+| `traceNativeTools` | `true`        | Emit concise `[agy]` traces into reasoning chunks for native built-in tool calls |
+| `warmup`           | `true`        | Probe model catalog on plugin load                                               |
 
 ## Build & Install
 

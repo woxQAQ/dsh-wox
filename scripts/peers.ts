@@ -20,98 +20,109 @@ import {
   renameSync,
   rmSync,
   symlinkSync,
-} from 'node:fs'
-import { dirname, join, resolve } from 'node:path'
-import { spawnSync } from 'node:child_process'
-import { fileURLToPath } from 'node:url'
+} from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 
 const DEFAULT_DSH_PEERS = [
-  '@deepseek-ai',
-  '@types',
-  'koffi',
-  'node-pty',
-  'execa',
-  'hosted-git-info',
-  'semver',
-  'yaml',
-  'zod',
-] as const
+  "@deepseek-ai",
+  "@types",
+  "koffi",
+  "node-pty",
+  "execa",
+  "hosted-git-info",
+  "semver",
+  "yaml",
+  "zod",
+] as const;
 
-export const WORKSPACE_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+export const WORKSPACE_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
 function readDeclaredPeers(workspaceRoot: string): readonly string[] {
-  const pkgPath = join(workspaceRoot, 'package.json')
-  if (!existsSync(pkgPath)) return DEFAULT_DSH_PEERS
+  const pkgPath = join(workspaceRoot, "package.json");
+  if (!existsSync(pkgPath)) return DEFAULT_DSH_PEERS;
   try {
-    const raw = JSON.parse(readFileSync(pkgPath, 'utf8')) as { dshPeers?: unknown }
-    if (Array.isArray(raw.dshPeers) && raw.dshPeers.every((x): x is string => typeof x === 'string')) {
-      return raw.dshPeers
+    const raw = JSON.parse(readFileSync(pkgPath, "utf8")) as { dshPeers?: unknown };
+    if (
+      Array.isArray(raw.dshPeers) &&
+      raw.dshPeers.every((x): x is string => typeof x === "string")
+    ) {
+      return raw.dshPeers;
     }
   } catch {
     // Fall back to default peer list if manifest cannot be read.
   }
-  return DEFAULT_DSH_PEERS
+  return DEFAULT_DSH_PEERS;
 }
 
 export function resolveDshNodeModules(): string | undefined {
   if (process.env.DSH_NODE_MODULES && existsSync(process.env.DSH_NODE_MODULES)) {
-    return resolve(process.env.DSH_NODE_MODULES)
+    return resolve(process.env.DSH_NODE_MODULES);
   }
-  const which = spawnSync('which', ['dsh'], { encoding: 'utf8' })
+  const which = spawnSync("which", ["dsh"], { encoding: "utf8" });
   if (which.status === 0) {
-    const dshBin = which.stdout.trim()
+    const dshBin = which.stdout.trim();
     if (dshBin.length > 0) {
-      const real = realpathSync(dshBin)
-      const candidate = resolve(dirname(real), '..', 'lib', 'node_modules', '@deepseek-ai', 'dsh', 'node_modules')
-      if (existsSync(candidate)) return candidate
+      const real = realpathSync(dshBin);
+      const candidate = resolve(
+        dirname(real),
+        "..",
+        "lib",
+        "node_modules",
+        "@deepseek-ai",
+        "dsh",
+        "node_modules",
+      );
+      if (existsSync(candidate)) return candidate;
     }
   }
-  return undefined
+  return undefined;
 }
 
 function linkDirectoryAtomic(target: string, link: string): void {
   try {
-    if (readlinkSync(link) === target) return
+    if (readlinkSync(link) === target) return;
   } catch {
     // Missing or non-symlink — proceed to replace.
   }
 
-  mkdirSync(dirname(link), { recursive: true })
-  const tmpLink = `${link}.tmp-${process.pid}-${Math.random().toString(36).slice(2)}`
+  mkdirSync(dirname(link), { recursive: true });
+  const tmpLink = `${link}.tmp-${process.pid}-${Math.random().toString(36).slice(2)}`;
   try {
-    symlinkSync(target, tmpLink, 'dir')
+    symlinkSync(target, tmpLink, "dir");
     try {
-      const st = lstatSync(link)
+      const st = lstatSync(link);
       if (!st.isSymbolicLink()) {
-        rmSync(link, { recursive: true, force: true })
+        rmSync(link, { recursive: true, force: true });
       }
     } catch {
       // Destination does not exist yet.
     }
-    renameSync(tmpLink, link)
+    renameSync(tmpLink, link);
   } catch {
-    rmSync(tmpLink, { force: true })
+    rmSync(tmpLink, { force: true });
     // Another parallel workspace task may have linked the exact target concurrently.
     try {
-      if (readlinkSync(link) === target) return
+      if (readlinkSync(link) === target) return;
     } catch {
       // Fall through to non-atomic replacement as last resort.
     }
-    rmSync(link, { recursive: true, force: true })
-    symlinkSync(target, link, 'dir')
+    rmSync(link, { recursive: true, force: true });
+    symlinkSync(target, link, "dir");
   }
 }
 
 function ensureRealDirectory(dir: string): void {
   try {
-    const st = lstatSync(dir)
+    const st = lstatSync(dir);
     if (st.isSymbolicLink() || !st.isDirectory()) {
-      rmSync(dir, { recursive: true, force: true })
+      rmSync(dir, { recursive: true, force: true });
     }
   } catch {
     // Directory does not exist yet.
   }
-  mkdirSync(dir, { recursive: true })
+  mkdirSync(dir, { recursive: true });
 }
 
 /**
@@ -122,36 +133,38 @@ function ensureRealDirectory(dir: string): void {
  * Returns the resolved `DSH_NODE_MODULES` path when found.
  */
 export function ensurePeerSymlinks(workspaceRoot = WORKSPACE_ROOT): string | undefined {
-  const lobePkg = process.env.LOBE_FILEICON_PACKAGE
+  const lobePkg = process.env.LOBE_FILEICON_PACKAGE;
   if (lobePkg && existsSync(lobePkg)) {
-    const lobeScope = join(workspaceRoot, 'node_modules', '@lobehub')
-    ensureRealDirectory(lobeScope)
-    linkDirectoryAtomic(resolve(lobePkg), join(lobeScope, 'assets-fileicon'))
+    const lobeScope = join(workspaceRoot, "node_modules", "@lobehub");
+    ensureRealDirectory(lobeScope);
+    linkDirectoryAtomic(resolve(lobePkg), join(lobeScope, "assets-fileicon"));
   }
 
-  const dshNm = resolveDshNodeModules()
-  if (dshNm === undefined) return undefined
+  const dshNm = resolveDshNodeModules();
+  if (dshNm === undefined) return undefined;
 
-  const peers = readDeclaredPeers(workspaceRoot)
+  const peers = readDeclaredPeers(workspaceRoot);
   for (const entry of peers) {
-    const target = join(dshNm, entry)
-    if (!existsSync(target)) continue
-    if (entry.startsWith('@')) {
-      const scopeDir = join(workspaceRoot, 'node_modules', entry)
-      ensureRealDirectory(scopeDir)
+    const target = join(dshNm, entry);
+    if (!existsSync(target)) continue;
+    if (entry.startsWith("@")) {
+      const scopeDir = join(workspaceRoot, "node_modules", entry);
+      ensureRealDirectory(scopeDir);
       for (const pkg of readdirSync(target)) {
-        linkDirectoryAtomic(join(target, pkg), join(scopeDir, pkg))
+        linkDirectoryAtomic(join(target, pkg), join(scopeDir, pkg));
       }
-      continue
+      continue;
     }
-    linkDirectoryAtomic(target, join(workspaceRoot, 'node_modules', entry))
+    linkDirectoryAtomic(target, join(workspaceRoot, "node_modules", entry));
   }
-  return dshNm
+  return dshNm;
 }
 
 if (import.meta.main) {
-  const dshNm = ensurePeerSymlinks(WORKSPACE_ROOT)
+  const dshNm = ensurePeerSymlinks(WORKSPACE_ROOT);
   if (dshNm === undefined) {
-    console.warn('dsh-wox: could not locate DSH node_modules (set DSH_NODE_MODULES or ensure `dsh` is on PATH)')
+    console.warn(
+      "dsh-wox: could not locate DSH node_modules (set DSH_NODE_MODULES or ensure `dsh` is on PATH)",
+    );
   }
 }

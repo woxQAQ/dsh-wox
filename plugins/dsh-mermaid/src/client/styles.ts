@@ -288,4 +288,4 @@ export const MERMAID_CSS = `
   overflow: auto;
   white-space: pre;
 }
-`
+`;

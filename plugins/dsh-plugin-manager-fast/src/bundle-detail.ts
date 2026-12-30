@@ -3,26 +3,33 @@
  * official bundle the installation offers, before it is installed, from the npm file CDNs at its offered version. Reads
  * keep no state; an image request resolves its bundle and document again.
  */
-import semver from 'semver'
-import { resolveBundleDir } from '@deepseek-ai/dsh-app-boot'
-import type { ProfileContext } from '@deepseek-ai/dsh-app-boot'
+import semver from "semver";
+import { resolveBundleDir } from "@deepseek-ai/dsh-app-boot";
+import type { ProfileContext } from "@deepseek-ai/dsh-app-boot";
 import {
-  DetailFailure, detailImage, languageChain, localFiles, npmFileSourceOrder, npmFiles, readPackageDocument,
-  type DetailFiles, type NpmFileSource,
-} from '@deepseek-ai/dsh-plugin-detail'
-import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
-import type { BundleDetail, BundleInfo } from '@deepseek-ai/dsh-plugin-manager/types'
+  DetailFailure,
+  detailImage,
+  languageChain,
+  localFiles,
+  npmFileSourceOrder,
+  npmFiles,
+  readPackageDocument,
+  type DetailFiles,
+  type NpmFileSource,
+} from "@deepseek-ai/dsh-plugin-detail";
+import { RemoteError } from "@deepseek-ai/dsh-typert-protocol";
+import type { BundleDetail, BundleInfo } from "@deepseek-ai/dsh-plugin-manager/types";
 
 /** Limits and sources of bundle detail reads. */
 export interface BundleDetailOptions {
-  readonly profile: ProfileContext
-  readonly maxDocumentBytes: number
-  readonly maxImageBytes: number
-  readonly npmFileSources: readonly NpmFileSource[]
+  readonly profile: ProfileContext;
+  readonly maxDocumentBytes: number;
+  readonly maxImageBytes: number;
+  readonly npmFileSources: readonly NpmFileSource[];
   /** Deadline of one CDN request. */
-  readonly timeoutMs: number
+  readonly timeoutMs: number;
   /** The plugin manager's disposal. */
-  readonly lifetime: AbortSignal
+  readonly lifetime: AbortSignal;
 }
 
 /**
@@ -33,29 +40,51 @@ export interface BundleDetailOptions {
  * @returns the files, or undefined for a bundle offered at no published version.
  * @throws {RemoteError} `plugin-manager/unknown-bundle` when the bundle's directory cannot be resolved.
  */
-function filesOf(bundle: BundleInfo, preferred: readonly string[], options: BundleDetailOptions): DetailFiles | undefined {
-  if (bundle.availability !== 'missing') {
-    let dir: string
+function filesOf(
+  bundle: BundleInfo,
+  preferred: readonly string[],
+  options: BundleDetailOptions,
+): DetailFiles | undefined {
+  if (bundle.availability !== "missing") {
+    let dir: string;
     try {
-      dir = resolveBundleDir('dsh', bundle.name, options.profile.installAnchor, options.profile.dir)
+      dir = resolveBundleDir(
+        "dsh",
+        bundle.name,
+        options.profile.installAnchor,
+        options.profile.dir,
+      );
     } catch (error) {
-      throw new RemoteError('plugin-manager/unknown-bundle', (error as Error).message, { name: bundle.name }, { cause: error })
+      throw new RemoteError(
+        "plugin-manager/unknown-bundle",
+        (error as Error).message,
+        { name: bundle.name },
+        { cause: error },
+      );
     }
     // `listBundles()` reports the version of every bundle whose manifest it read; one without is read as unversioned.
-    return localFiles(dir, String(bundle.version))
+    return localFiles(dir, String(bundle.version));
   }
-  const version = bundle.installTarget?.version
-  if (version === undefined || semver.valid(version) !== version) return undefined
-  const sources = npmFileSourceOrder(options.npmFileSources, preferred)
-  return npmFiles(bundle.name, version, sources, { timeoutMs: options.timeoutMs, lifetime: options.lifetime })
+  const version = bundle.installTarget?.version;
+  if (version === undefined || semver.valid(version) !== version) return undefined;
+  const sources = npmFileSourceOrder(options.npmFileSources, preferred);
+  return npmFiles(bundle.name, version, sources, {
+    timeoutMs: options.timeoutMs,
+    lifetime: options.lifetime,
+  });
 }
 
 /** Rethrow a detail failure as the Remote error clients read. */
 function remoteFailure(error: unknown): never {
   if (error instanceof DetailFailure) {
-    throw new RemoteError('plugin-manager/detail-unavailable', error.message, { reason: error.reason }, { cause: error })
+    throw new RemoteError(
+      "plugin-manager/detail-unavailable",
+      error.message,
+      { reason: error.reason },
+      { cause: error },
+    );
   }
-  throw error
+  throw error;
 }
 
 /**
@@ -69,18 +98,32 @@ function remoteFailure(error: unknown): never {
  *   `plugin-manager/detail-unavailable`.
  */
 export async function readBundleDocument(
-  bundle: BundleInfo, language: string, preferred: readonly string[], options: BundleDetailOptions,
+  bundle: BundleInfo,
+  language: string,
+  preferred: readonly string[],
+  options: BundleDetailOptions,
 ): Promise<BundleDetail> {
-  let languages: string[]
+  let languages: string[];
   try {
-    languages = languageChain(language)
+    languages = languageChain(language);
   } catch (error) {
-    throw new RemoteError('plugin-manager/invalid-language', (error as Error).message, { language }, { cause: error })
+    throw new RemoteError(
+      "plugin-manager/invalid-language",
+      (error as Error).message,
+      { language },
+      { cause: error },
+    );
   }
-  const files = filesOf(bundle, preferred, options)
-  if (files === undefined) return { status: 'none' }
-  const document = await readPackageDocument(files, '', languages, options.maxDocumentBytes, options.lifetime).catch(remoteFailure)
-  return document === undefined ? { status: 'none' } : { status: 'found', ...document }
+  const files = filesOf(bundle, preferred, options);
+  if (files === undefined) return { status: "none" };
+  const document = await readPackageDocument(
+    files,
+    "",
+    languages,
+    options.maxDocumentBytes,
+    options.lifetime,
+  ).catch(remoteFailure);
+  return document === undefined ? { status: "none" } : { status: "found", ...document };
 }
 
 /**
@@ -94,11 +137,17 @@ export async function readBundleDocument(
  * @throws {RemoteError} `plugin-manager/unknown-bundle` or `plugin-manager/detail-unavailable`.
  */
 export async function readBundleImage(
-  bundle: BundleInfo, document: string, destination: string, preferred: readonly string[], options: BundleDetailOptions,
+  bundle: BundleInfo,
+  document: string,
+  destination: string,
+  preferred: readonly string[],
+  options: BundleDetailOptions,
 ): Promise<{ bytes: Uint8Array; mediaType: string } | undefined> {
-  const image = detailImage(document, destination)
-  const files = image === undefined ? undefined : filesOf(bundle, preferred, options)
-  if (image === undefined || files === undefined) return undefined
-  const bytes = await files.read(image.path, options.maxImageBytes, options.lifetime).catch(remoteFailure)
-  return bytes === undefined ? undefined : { bytes, mediaType: image.mediaType }
+  const image = detailImage(document, destination);
+  const files = image === undefined ? undefined : filesOf(bundle, preferred, options);
+  if (image === undefined || files === undefined) return undefined;
+  const bytes = await files
+    .read(image.path, options.maxImageBytes, options.lifetime)
+    .catch(remoteFailure);
+  return bytes === undefined ? undefined : { bytes, mediaType: image.mediaType };
 }

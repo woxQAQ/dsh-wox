@@ -1,19 +1,19 @@
 /** The Git transport an installation of a self-hosted repository uses, chosen by probing access before pnpm starts. */
-import { execa } from 'execa'
-import hostedGitInfo from 'hosted-git-info'
-import { scrubbedParentEnv } from '@deepseek-ai/dsh-subprocess'
-import type { ParsedInstallSpec } from './install-spec.ts'
+import { execa } from "execa";
+import hostedGitInfo from "hosted-git-info";
+import { scrubbedParentEnv } from "@deepseek-ai/dsh-subprocess";
+import type { ParsedInstallSpec } from "./install-spec.ts";
 
 /** Deadline and cancellation for each read-only access probe. */
 export interface GitTransportOptions {
-  timeoutMs: number
-  signal: AbortSignal
+  timeoutMs: number;
+  signal: AbortSignal;
   /** The application-owned package manager's environment, also used by its Git children. */
-  env?: Readonly<Record<string, string>>
+  env?: Readonly<Record<string, string>>;
 }
 
 /** An HTTP(S) Git URL with an optional `git+` prefix, which pnpm clones over that transport as written. */
-const HTTP_GIT_URL = /^(?:git\+)?https?:\/\//i
+const HTTP_GIT_URL = /^(?:git\+)?https?:\/\//i;
 
 /**
  * The SSH form of an HTTP(S) Git spec on a host pnpm has no transport fallback for. pnpm tries HTTPS and SSH itself
@@ -24,12 +24,17 @@ const HTTP_GIT_URL = /^(?:git\+)?https?:\/\//i
  * is not an HTTP(S) Git URL on such a host, or whose URL carries credentials or a query.
  */
 export function sshGitSpec(spec: ParsedInstallSpec): string | undefined {
-  if (spec.kind !== 'git' || !HTTP_GIT_URL.test(spec.spec) || hostedGitInfo.fromUrl(spec.spec) !== undefined) return undefined
-  const url = new URL(spec.spec.replace(/^git\+/i, ''))
-  if (url.username !== '' || url.password !== '' || url.search !== '') return undefined
+  if (
+    spec.kind !== "git" ||
+    !HTTP_GIT_URL.test(spec.spec) ||
+    hostedGitInfo.fromUrl(spec.spec) !== undefined
+  )
+    return undefined;
+  const url = new URL(spec.spec.replace(/^git\+/i, ""));
+  if (url.username !== "" || url.password !== "" || url.search !== "") return undefined;
   // The fragment is copied as written: WHATWG serialization would percent-encode some of its characters.
-  const hash = /#.*$/s.exec(spec.spec)?.[0] ?? ''
-  return `git+ssh://git@${url.hostname}${url.pathname}${hash}`
+  const hash = /#.*$/s.exec(spec.spec)?.[0] ?? "";
+  return `git+ssh://git@${url.hostname}${url.pathname}${hash}`;
 }
 
 /**
@@ -41,17 +46,38 @@ export function sshGitSpec(spec: ParsedInstallSpec): string | undefined {
  * @param options The probe deadline, cancellation and environment.
  * @returns Whether `git ls-remote` listed the repository's HEAD.
  */
-async function readable(repository: string, dir: string, options: GitTransportOptions): Promise<boolean> {
-  const result = await execa('git', ['-c', 'core.askPass=', 'ls-remote', '--exit-code', '--', repository, 'HEAD'], {
-    cwd: dir,
-    env: {
-      ...scrubbedParentEnv(), ...options.env, LC_ALL: 'C', GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never',
-      GIT_ASKPASS: '', SSH_ASKPASS: '', SSH_ASKPASS_REQUIRE: 'never',
+async function readable(
+  repository: string,
+  dir: string,
+  options: GitTransportOptions,
+): Promise<boolean> {
+  const result = await execa(
+    "git",
+    ["-c", "core.askPass=", "ls-remote", "--exit-code", "--", repository, "HEAD"],
+    {
+      cwd: dir,
+      env: {
+        ...scrubbedParentEnv(),
+        ...options.env,
+        LC_ALL: "C",
+        GIT_TERMINAL_PROMPT: "0",
+        GCM_INTERACTIVE: "never",
+        GIT_ASKPASS: "",
+        SSH_ASKPASS: "",
+        SSH_ASKPASS_REQUIRE: "never",
+      },
+      extendEnv: false,
+      stdin: "ignore",
+      stdout: "ignore",
+      stderr: "ignore",
+      reject: false,
+      timeout: options.timeoutMs,
+      cancelSignal: options.signal,
+      killDescendants: true,
+      killSignal: "SIGKILL",
     },
-    extendEnv: false, stdin: 'ignore', stdout: 'ignore', stderr: 'ignore', reject: false,
-    timeout: options.timeoutMs, cancelSignal: options.signal, killDescendants: true, killSignal: 'SIGKILL',
-  })
-  return !result.failed
+  );
+  return !result.failed;
 }
 
 /**
@@ -62,11 +88,15 @@ async function readable(repository: string, dir: string, options: GitTransportOp
  * @param options The deadline of each probe, cancellation and the installer's environment.
  * @returns The SSH form when only SSH can read the repository; otherwise the spec unchanged.
  */
-export async function chooseGitTransport(spec: ParsedInstallSpec, dir: string, options: GitTransportOptions): Promise<string> {
-  const ssh = sshGitSpec(spec)
-  if (ssh === undefined) return spec.spec
-  const strip = (value: string): string => value.replace(/^git\+/i, '').replace(/#.*$/s, '')
-  if (await readable(strip(spec.spec), dir, options)) return spec.spec
-  if (options.signal.aborted || !await readable(strip(ssh), dir, options)) return spec.spec
-  return ssh
+export async function chooseGitTransport(
+  spec: ParsedInstallSpec,
+  dir: string,
+  options: GitTransportOptions,
+): Promise<string> {
+  const ssh = sshGitSpec(spec);
+  if (ssh === undefined) return spec.spec;
+  const strip = (value: string): string => value.replace(/^git\+/i, "").replace(/#.*$/s, "");
+  if (await readable(strip(spec.spec), dir, options)) return spec.spec;
+  if (options.signal.aborted || !(await readable(strip(ssh), dir, options))) return spec.spec;
+  return ssh;
 }

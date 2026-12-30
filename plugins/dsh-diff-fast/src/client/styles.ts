@@ -982,4 +982,4 @@ export const DIFF_FAST_CSS = /* css */ `
   background: var(--dsw-alias-interactive-bg-hover);
   color: var(--dsw-alias-label-primary);
 }
-`
+`;

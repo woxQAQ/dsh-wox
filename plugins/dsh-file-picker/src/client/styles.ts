@@ -566,4 +566,4 @@ export const FILE_PICKER_CSS = `
 .dsh-fp-footer-action {
   min-width: 72px;
 }
-`.trim()
+`.trim();

@@ -9,93 +9,97 @@ import {
   rmdirSync,
   unlinkSync,
   writeFileSync,
-} from 'node:fs'
-import { lstat, rmdir, unlink } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { basename, dirname, isAbsolute, join } from 'node:path'
+} from "node:fs";
+import { lstat, rmdir, unlink } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { basename, dirname, isAbsolute, join } from "node:path";
 
 /** Target state restored by the Linux bootstrap after systemd establishes the scope. */
 export interface LinuxLaunchRequest {
-  cwd: string
-  env: Record<string, string>
+  cwd: string;
+  env: Record<string, string>;
   /** Only child-owned pipe endpoints may have their shared file status flags changed. */
-  pipeFds?: number[]
-  control?: 'pipe'
+  pipeFds?: number[];
+  control?: "pipe";
 }
 
 /** Bounded Node-shaped error fields allowed across a private runner boundary. */
 export interface SerializedRunnerError {
-  name: string
-  message: string
-  code?: string
-  syscall?: string
-  path?: string
+  name: string;
+  message: string;
+  code?: string;
+  syscall?: string;
+  path?: string;
 }
 
 /** A Linux pre-exec failure published beside its consumed request. */
-export type LinuxStartupError =
-  { type: 'error'; error: SerializedRunnerError }
+export type LinuxStartupError = { type: "error"; error: SerializedRunnerError };
 
 /** The only parent-to-runner start message on Windows. */
 export interface WindowsStartRequest {
-  type: 'start'
-  cwd: string
-  env: Record<string, string>
-  control?: 'pipe'
+  type: "start";
+  cwd: string;
+  env: Record<string, string>;
+  control?: "pipe";
 }
 
 /** The only parent-to-runner control message on Windows. */
 export interface WindowsTerminateRequest {
-  type: 'terminate'
+  type: "terminate";
 }
 
 /** Exactly one direct-result branch is sent by a connected Windows runner. */
 export type WindowsRunnerResult =
-  | { type: 'target-exit'; exitCode: number }
-  | { type: 'error'; error: SerializedRunnerError }
+  | { type: "target-exit"; exitCode: number }
+  | { type: "error"; error: SerializedRunnerError };
 
 /** Private paths owned by one Linux ordinary or PTY spawn. */
 export interface LinuxLaunchFiles {
-  directory: string
-  requestPath: string
-  startupErrorPath: string
+  directory: string;
+  requestPath: string;
+  startupErrorPath: string;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value)
+  return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
-function hasExactKeys(value: Record<string, unknown>, required: readonly string[], optional: readonly string[] = []): boolean {
-  const allowed = new Set([...required, ...optional])
-  return required.every(key => Object.hasOwn(value, key))
-    && Object.keys(value).every(key => allowed.has(key))
+function hasExactKeys(
+  value: Record<string, unknown>,
+  required: readonly string[],
+  optional: readonly string[] = [],
+): boolean {
+  const allowed = new Set([...required, ...optional]);
+  return (
+    required.every((key) => Object.hasOwn(value, key)) &&
+    Object.keys(value).every((key) => allowed.has(key))
+  );
 }
 
 function isStringRecord(value: unknown): value is Record<string, string> {
-  return isRecord(value) && Object.values(value).every(entry => typeof entry === 'string')
+  return isRecord(value) && Object.values(value).every((entry) => typeof entry === "string");
 }
 
 function isSerializedRunnerError(value: unknown): value is SerializedRunnerError {
-  if (!isRecord(value) || !hasExactKeys(
-    value,
-    ['name', 'message'],
-    ['code', 'syscall', 'path'],
-  )) return false
-  return typeof value.name === 'string'
-    && typeof value.message === 'string'
-    && (value.code === undefined || typeof value.code === 'string')
-    && (value.syscall === undefined || typeof value.syscall === 'string')
-    && (value.path === undefined || typeof value.path === 'string')
+  if (!isRecord(value) || !hasExactKeys(value, ["name", "message"], ["code", "syscall", "path"]))
+    return false;
+  return (
+    typeof value.name === "string" &&
+    typeof value.message === "string" &&
+    (value.code === undefined || typeof value.code === "string") &&
+    (value.syscall === undefined || typeof value.syscall === "string") &&
+    (value.path === undefined || typeof value.path === "string")
+  );
 }
 
 function parseErrorResult(value: Record<string, unknown>): LinuxStartupError {
-  if (!hasExactKeys(value, ['type', 'error']) || !isSerializedRunnerError(value.error)) {
-    throw new Error('subprocess runner emitted an invalid error result')
+  if (!hasExactKeys(value, ["type", "error"]) || !isSerializedRunnerError(value.error)) {
+    throw new Error("subprocess runner emitted an invalid error result");
   }
-  if (value.type !== 'error') {
-    throw new Error('subprocess runner emitted an unknown error result')
+  if (value.type !== "error") {
+    throw new Error("subprocess runner emitted an unknown error result");
   }
-  return { type: 'error', error: value.error }
+  return { type: "error", error: value.error };
 }
 
 /**
@@ -104,19 +108,19 @@ function parseErrorResult(value: Record<string, unknown>): LinuxStartupError {
  * @returns private paths owned by this launch.
  */
 export function createLinuxLaunchFiles(request: LinuxLaunchRequest): LinuxLaunchFiles {
-  const directory = mkdtempSync(join(tmpdir(), 'dsh-subprocess-launch-'))
+  const directory = mkdtempSync(join(tmpdir(), "dsh-subprocess-launch-"));
   const files = {
     directory,
-    requestPath: join(directory, 'launch-request.json'),
-    startupErrorPath: join(directory, 'startup-error.json'),
-  }
+    requestPath: join(directory, "launch-request.json"),
+    startupErrorPath: join(directory, "startup-error.json"),
+  };
   try {
-    chmodSync(directory, 0o700)
-    writeFileSync(files.requestPath, JSON.stringify(request), { flag: 'wx', mode: 0o600 })
-    return files
+    chmodSync(directory, 0o700);
+    writeFileSync(files.requestPath, JSON.stringify(request), { flag: "wx", mode: 0o600 });
+    return files;
   } catch (error) {
-    cleanupLinuxLaunchFiles(files)
-    throw error
+    cleanupLinuxLaunchFiles(files);
+    throw error;
   }
 }
 
@@ -126,11 +130,11 @@ export function createLinuxLaunchFiles(request: LinuxLaunchRequest): LinuxLaunch
  * @returns validated sibling paths for this launch.
  */
 export function linuxLaunchFilesFromLocator(requestPath: string): LinuxLaunchFiles {
-  if (!isAbsolute(requestPath) || basename(requestPath) !== 'launch-request.json') {
-    throw new Error('subprocess runner received an invalid Linux launch-request locator')
+  if (!isAbsolute(requestPath) || basename(requestPath) !== "launch-request.json") {
+    throw new Error("subprocess runner received an invalid Linux launch-request locator");
   }
-  const directory = dirname(requestPath)
-  return { directory, requestPath, startupErrorPath: join(directory, 'startup-error.json') }
+  const directory = dirname(requestPath);
+  return { directory, requestPath, startupErrorPath: join(directory, "startup-error.json") };
 }
 
 /**
@@ -139,21 +143,29 @@ export function linuxLaunchFilesFromLocator(requestPath: string): LinuxLaunchFil
  * @returns validated target cwd and environment.
  */
 export function consumeLinuxLaunchRequest(requestPath: string): LinuxLaunchRequest {
-  const text = readFileSync(requestPath, 'utf8')
-  unlinkSync(requestPath)
-  const value: unknown = JSON.parse(text)
-  if (!isRecord(value) || !hasExactKeys(value, ['cwd', 'env'], ['control', 'pipeFds'])
-    || (value.pipeFds !== undefined && !isStdioFdList(value.pipeFds))
-    || typeof value.cwd !== 'string' || !isStringRecord(value.env)
-    || (value.control !== undefined && value.control !== 'pipe')) {
-    throw new Error('subprocess runner received an invalid Linux launch request')
+  const text = readFileSync(requestPath, "utf8");
+  unlinkSync(requestPath);
+  const value: unknown = JSON.parse(text);
+  if (
+    !isRecord(value) ||
+    !hasExactKeys(value, ["cwd", "env"], ["control", "pipeFds"]) ||
+    (value.pipeFds !== undefined && !isStdioFdList(value.pipeFds)) ||
+    typeof value.cwd !== "string" ||
+    !isStringRecord(value.env) ||
+    (value.control !== undefined && value.control !== "pipe")
+  ) {
+    throw new Error("subprocess runner received an invalid Linux launch request");
   }
-  return { cwd: value.cwd, env: value.env, ...value.pipeFds === undefined ? {} : { pipeFds: value.pipeFds },
-    ...value.control === 'pipe' ? { control: 'pipe' as const } : {} }
+  return {
+    cwd: value.cwd,
+    env: value.env,
+    ...(value.pipeFds === undefined ? {} : { pipeFds: value.pipeFds }),
+    ...(value.control === "pipe" ? { control: "pipe" as const } : {}),
+  };
 }
 
 function isStdioFdList(value: unknown): value is number[] {
-  return Array.isArray(value) && value.every((fd: unknown) => fd === 0 || fd === 1 || fd === 2)
+  return Array.isArray(value) && value.every((fd: unknown) => fd === 0 || fd === 1 || fd === 2);
 }
 
 /**
@@ -162,7 +174,7 @@ function isStdioFdList(value: unknown): value is number[] {
  * @param error - bounded spawn or runner failure to publish.
  */
 export function writeLinuxStartupError(files: LinuxLaunchFiles, error: LinuxStartupError): void {
-  writeFileSync(files.startupErrorPath, JSON.stringify(error), { flag: 'wx', mode: 0o600 })
+  writeFileSync(files.startupErrorPath, JSON.stringify(error), { flag: "wx", mode: 0o600 });
 }
 
 /**
@@ -171,10 +183,10 @@ export function writeLinuxStartupError(files: LinuxLaunchFiles, error: LinuxStar
  * @returns the validated failure, or undefined when none was published.
  */
 export function readLinuxStartupError(path: string): LinuxStartupError | undefined {
-  if (!existsSync(path)) return undefined
-  const value: unknown = JSON.parse(readFileSync(path, 'utf8'))
-  if (!isRecord(value)) throw new Error('subprocess runner emitted an invalid startup error')
-  return parseErrorResult(value)
+  if (!existsSync(path)) return undefined;
+  const value: unknown = JSON.parse(readFileSync(path, "utf8"));
+  if (!isRecord(value)) throw new Error("subprocess runner emitted an invalid startup error");
+  return parseErrorResult(value);
 }
 
 /**
@@ -183,12 +195,22 @@ export function readLinuxStartupError(path: string): LinuxStartupError | undefin
  * @returns validated target start request.
  */
 export function parseWindowsStartRequest(value: unknown): WindowsStartRequest {
-  if (!isRecord(value) || !hasExactKeys(value, ['type', 'cwd', 'env'], ['control'])
-    || value.type !== 'start' || typeof value.cwd !== 'string' || !isStringRecord(value.env)
-    || (value.control !== undefined && value.control !== 'pipe')) {
-    throw new Error('subprocess runner received an invalid Windows start request')
+  if (
+    !isRecord(value) ||
+    !hasExactKeys(value, ["type", "cwd", "env"], ["control"]) ||
+    value.type !== "start" ||
+    typeof value.cwd !== "string" ||
+    !isStringRecord(value.env) ||
+    (value.control !== undefined && value.control !== "pipe")
+  ) {
+    throw new Error("subprocess runner received an invalid Windows start request");
   }
-  return { type: 'start', cwd: value.cwd, env: value.env, ...value.control === 'pipe' ? { control: 'pipe' as const } : {} }
+  return {
+    type: "start",
+    cwd: value.cwd,
+    env: value.env,
+    ...(value.control === "pipe" ? { control: "pipe" as const } : {}),
+  };
 }
 
 /**
@@ -197,7 +219,7 @@ export function parseWindowsStartRequest(value: unknown): WindowsStartRequest {
  * @returns whether the payload is the exact terminate request.
  */
 export function isWindowsTerminateRequest(value: unknown): value is WindowsTerminateRequest {
-  return isRecord(value) && hasExactKeys(value, ['type']) && value.type === 'terminate'
+  return isRecord(value) && hasExactKeys(value, ["type"]) && value.type === "terminate";
 }
 
 /**
@@ -206,23 +228,24 @@ export function isWindowsTerminateRequest(value: unknown): value is WindowsTermi
  * @returns validated direct-result message.
  */
 export function parseWindowsRunnerResult(value: unknown): WindowsRunnerResult {
-  if (!isRecord(value) || typeof value.type !== 'string') {
-    throw new Error('subprocess runner emitted an invalid Windows result')
+  if (!isRecord(value) || typeof value.type !== "string") {
+    throw new Error("subprocess runner emitted an invalid Windows result");
   }
-  if (value.type === 'error') return parseErrorResult(value)
-  if (value.type === 'target-exit') {
-    const validExitCode = typeof value.exitCode === 'number'
-      && Number.isSafeInteger(value.exitCode)
-      && value.exitCode >= 0
-    if (!hasExactKeys(value, ['type', 'exitCode']) || !validExitCode) {
-      throw new Error('subprocess runner emitted an invalid target-exit result')
+  if (value.type === "error") return parseErrorResult(value);
+  if (value.type === "target-exit") {
+    const validExitCode =
+      typeof value.exitCode === "number" &&
+      Number.isSafeInteger(value.exitCode) &&
+      value.exitCode >= 0;
+    if (!hasExactKeys(value, ["type", "exitCode"]) || !validExitCode) {
+      throw new Error("subprocess runner emitted an invalid target-exit result");
     }
     return {
-      type: 'target-exit',
+      type: "target-exit",
       exitCode: value.exitCode as number,
-    }
+    };
   }
-  throw new Error(`subprocess runner emitted an unknown Windows result: ${value.type}`)
+  throw new Error(`subprocess runner emitted an unknown Windows result: ${value.type}`);
 }
 
 /**
@@ -231,15 +254,15 @@ export function parseWindowsRunnerResult(value: unknown): WindowsRunnerResult {
  * @returns bounded serializable error fields.
  */
 export function serializeRunnerError(error: unknown): SerializedRunnerError {
-  const source = error instanceof Error ? error : new Error(String(error))
-  const node = source as NodeJS.ErrnoException & { path?: string }
+  const source = error instanceof Error ? error : new Error(String(error));
+  const node = source as NodeJS.ErrnoException & { path?: string };
   return {
     name: source.name,
     message: source.message,
-    ...typeof node.code === 'string' ? { code: node.code } : {},
-    ...typeof node.syscall === 'string' ? { syscall: node.syscall } : {},
-    ...typeof node.path === 'string' ? { path: node.path } : {},
-  }
+    ...(typeof node.code === "string" ? { code: node.code } : {}),
+    ...(typeof node.syscall === "string" ? { syscall: node.syscall } : {}),
+    ...(typeof node.path === "string" ? { path: node.path } : {}),
+  };
 }
 
 /**
@@ -248,13 +271,13 @@ export function serializeRunnerError(error: unknown): SerializedRunnerError {
  * @returns reconstructed Error with supported Node fields.
  */
 export function deserializeRunnerError(serialized: SerializedRunnerError): Error {
-  const error = new Error(serialized.message)
-  error.name = serialized.name
+  const error = new Error(serialized.message);
+  error.name = serialized.name;
   return Object.assign(error, {
-    ...serialized.code === undefined ? {} : { code: serialized.code },
-    ...serialized.syscall === undefined ? {} : { syscall: serialized.syscall },
-    ...serialized.path === undefined ? {} : { path: serialized.path },
-  })
+    ...(serialized.code === undefined ? {} : { code: serialized.code }),
+    ...(serialized.syscall === undefined ? {} : { syscall: serialized.syscall }),
+    ...(serialized.path === undefined ? {} : { path: serialized.path }),
+  });
 }
 
 /**
@@ -263,7 +286,7 @@ export function deserializeRunnerError(serialized: SerializedRunnerError): Error
  */
 export function cleanupLinuxLaunchFiles(files: LinuxLaunchFiles): void {
   try {
-    removeLinuxLaunchFiles(files)
+    removeLinuxLaunchFiles(files);
   } catch (_residueRetained) {
     // Crash residue remains private and no later spawn reuses this directory.
   }
@@ -277,17 +300,17 @@ export function cleanupLinuxLaunchFiles(files: LinuxLaunchFiles): void {
 export async function cleanupLinuxLaunchFilesAsync(files: LinuxLaunchFiles): Promise<void> {
   try {
     if ((await lstat(files.directory)).isSymbolicLink()) {
-      await unlink(files.directory)
-      return
+      await unlink(files.directory);
+      return;
     }
     for (const path of [files.requestPath, files.startupErrorPath]) {
       try {
-        await unlink(path)
+        await unlink(path);
       } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
       }
     }
-    await rmdir(files.directory)
+    await rmdir(files.directory);
   } catch (_residueRetained) {
     // Crash residue remains private and no later spawn reuses this directory.
   }
@@ -296,16 +319,15 @@ export async function cleanupLinuxLaunchFilesAsync(files: LinuxLaunchFiles): Pro
 /** Remove the private launch directory and its known files; throws on the first failed removal. */
 function removeLinuxLaunchFiles(files: LinuxLaunchFiles): void {
   if (lstatSync(files.directory).isSymbolicLink()) {
-    unlinkSync(files.directory)
-    return
+    unlinkSync(files.directory);
+    return;
   }
-  for (const path of [
-    files.requestPath,
-    files.startupErrorPath,
-  ]) {
-    try { unlinkSync(path) } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+  for (const path of [files.requestPath, files.startupErrorPath]) {
+    try {
+      unlinkSync(path);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
     }
   }
-  rmdirSync(files.directory)
+  rmdirSync(files.directory);
 }

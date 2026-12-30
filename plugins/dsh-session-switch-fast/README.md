@@ -17,7 +17,7 @@ In stock DSH, switching from a session without a right sidebar to a session whos
 
 ## Configuration
 
-| Option | Default | Description |
-| --- | --- | --- |
-| `suppressTrackAnimation` | `true` | Suppress `AppFrame` grid transitions while switching sessions or main panels |
-| `prealignRightbar` | `true` | Pre-align `ctx.layout` rightbar track before React renders the incoming session |
+| Option                   | Default | Description                                                                     |
+| ------------------------ | ------- | ------------------------------------------------------------------------------- |
+| `suppressTrackAnimation` | `true`  | Suppress `AppFrame` grid transitions while switching sessions or main panels    |
+| `prealignRightbar`       | `true`  | Pre-align `ctx.layout` rightbar track before React renders the incoming session |

@@ -29,7 +29,9 @@
     "@types/react-dom": "^19.3.0",
     "@types/semver": "^7.8.0",
     "react": "^19.3.1",
-    "react-dom": "^19.3.1"
+    "react-dom": "^19.3.1",
+    "oxfmt": "^0.85.0",
+    "oxlint": "^1.100.0"
   },
   "scripts": {
     "sync:peers": "bun scripts/peers.ts",
@@ -42,6 +44,9 @@
     "dev": "bun scripts/dev.ts run",
     "dev:web": "bun scripts/dev.ts web",
     "dev:clean": "bun scripts/dev.ts clean",
-    "flake:check": "nix flake check -L"
+    "flake:check": "nix flake check -L",
+    "fmt": "oxfmt",
+    "lint": "oxlint",
+    "lint:fix": "oxlint --fix"
   }
 }

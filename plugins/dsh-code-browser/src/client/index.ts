@@ -8,189 +8,195 @@
  * - `main` (`key: 'code-browser'`, VS Code-like read-only IDE view)
  */
 
-import { createElement } from 'react'
-import type { Context as ClientContext } from '@deepseek-ai/cordis'
-import type {} from '@deepseek-ai/dsh-api-workspace-controller/client'
-import type {} from '@deepseek-ai/dsh-client-ui-workspace/client'
-import type {} from '@deepseek-ai/dsh-client-ui-session/client'
-import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
-import type { SessionId } from '@deepseek-ai/dsh-session/types'
-import type {} from '@deepseek-ai/dsh-client-locale/client'
-import type {} from '@deepseek-ai/dsh-client-ui-layout/client'
-import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
-import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
-import { CODE_BROWSER_SECTION_ID } from '../shared.ts'
-import { ExplorerPane } from './ExplorerPane.tsx'
-import { CodeBrowserRailIcon, type FileIconsBridgeLike } from './icons.tsx'
-import { IdeMainPanel } from './IdeMainPanel.tsx'
+import { createElement } from "react";
+import type { Context as ClientContext } from "@deepseek-ai/cordis";
+import type {} from "@deepseek-ai/dsh-api-workspace-controller/client";
+import type {} from "@deepseek-ai/dsh-client-ui-workspace/client";
+import type {} from "@deepseek-ai/dsh-client-ui-session/client";
+import type {} from "@deepseek-ai/dsh-client-ui-conversation/client";
+import type { SessionId } from "@deepseek-ai/dsh-session/types";
+import type {} from "@deepseek-ai/dsh-client-locale/client";
+import type {} from "@deepseek-ai/dsh-client-ui-layout/client";
+import type {} from "@deepseek-ai/dsh-client-ui-renderer/client";
+import type { PropsRuntime } from "@deepseek-ai/dsh-client-ui-slots/client";
+import { CODE_BROWSER_SECTION_ID } from "../shared.ts";
+import { ExplorerPane } from "./ExplorerPane.tsx";
+import { CodeBrowserRailIcon, type FileIconsBridgeLike } from "./icons.tsx";
+import { IdeMainPanel } from "./IdeMainPanel.tsx";
 import {
   CODE_BROWSER_DICTIONARIES,
   CODE_BROWSER_LOCALE_NS,
   type CodeBrowserLocaleKey,
-} from './locales.ts'
-import { CodeBrowserStore } from './state.ts'
+} from "./locales.ts";
+import { CodeBrowserStore } from "./state.ts";
 
-export * from './api.ts'
-export * from './state.ts'
-export * from './highlight.ts'
-export * from './locales.ts'
-export * from './icons.tsx'
-export * from './ExplorerPane.tsx'
-export * from './CodeViewport.tsx'
-export * from './hover-markdown.ts'
-export * from './hover-controller.ts'
-export * from './markdown-utils.ts'
-export * from './HoverCard.tsx'
-export * from './BottomDrawer.tsx'
-export * from './QuickPicker.tsx'
-export * from './IdeMainPanel.tsx'
-export { CODE_BROWSER_CSS } from './styles.ts'
+export * from "./api.ts";
+export * from "./state.ts";
+export * from "./highlight.ts";
+export * from "./locales.ts";
+export * from "./icons.tsx";
+export * from "./ExplorerPane.tsx";
+export * from "./CodeViewport.tsx";
+export * from "./hover-markdown.ts";
+export * from "./hover-controller.ts";
+export * from "./markdown-utils.ts";
+export * from "./HoverCard.tsx";
+export * from "./BottomDrawer.tsx";
+export * from "./QuickPicker.tsx";
+export * from "./IdeMainPanel.tsx";
+export { CODE_BROWSER_CSS } from "./styles.ts";
 
 interface LeftSidebarServiceLike {
   registerSection(definition: {
-    readonly id: string
-    readonly label: string | (() => string)
-    readonly order?: number
-    readonly group?: 'primary' | 'bottom'
-    readonly mainPanelId?: string | null
-    readonly hasPanel?: boolean
-  }): () => void
+    readonly id: string;
+    readonly label: string | (() => string);
+    readonly order?: number;
+    readonly group?: "primary" | "bottom";
+    readonly mainPanelId?: string | null;
+    readonly hasPanel?: boolean;
+  }): () => void;
 }
 
 interface FilePickerServiceLike {
   readonly pickDirectory?: (options?: {
-    readonly initialPath?: string | undefined
-    readonly title?: string | undefined
-  }) => Promise<string | null>
+    readonly initialPath?: string | undefined;
+    readonly title?: string | undefined;
+  }) => Promise<string | null>;
 }
 
-export const inject = ['slots', 'locale', 'uiSession', 'sessions', 'conversation']
+export const inject = ["slots", "locale", "uiSession", "sessions", "conversation"];
 
 export function apply(ctx: ClientContext): void {
   ctx.effect(
     () => ctx.locale.register(CODE_BROWSER_LOCALE_NS, CODE_BROWSER_DICTIONARIES),
-    'dsh-code-browser: register locale dictionaries',
-  )
+    "dsh-code-browser: register locale dictionaries",
+  );
 
-  const rawTranslate = ctx.locale.bind(CODE_BROWSER_LOCALE_NS)
-  const translate = (key: CodeBrowserLocaleKey): string => rawTranslate(key as never)
+  const rawTranslate = ctx.locale.bind(CODE_BROWSER_LOCALE_NS);
+  const translate = (key: CodeBrowserLocaleKey): string => rawTranslate(key as never);
 
-  const store = new CodeBrowserStore()
-  ctx.effect(() => () => { store.dispose() }, 'dsh-code-browser: store lifetime')
+  const store = new CodeBrowserStore();
+  ctx.effect(
+    () => () => {
+      store.dispose();
+    },
+    "dsh-code-browser: store lifetime",
+  );
 
   const getFileIcons = (): FileIconsBridgeLike | undefined =>
-    ctx.get('fileIcons' as never) as FileIconsBridgeLike | undefined
+    ctx.get("fileIcons" as never) as FileIconsBridgeLike | undefined;
 
   const getFilePicker = (): FilePickerServiceLike | undefined =>
-    ctx.get('filePicker' as never) as FilePickerServiceLike | undefined
+    ctx.get("filePicker" as never) as FilePickerServiceLike | undefined;
 
   // L1 Activity Rail Icon (`sidebar.sections`)
   function RailIcon({ size }: { readonly size: number }) {
-    return createElement(CodeBrowserRailIcon, { size })
+    return createElement(CodeBrowserRailIcon, { size });
   }
 
   // L2 Explorer / Search Panel (`sidebar.section.panel`, key `'code-browser'`)
-  function L2ExplorerHost(props: PropsRuntime<'main'>) {
-    const workspaces = props.useWorkspaces(snapshot => snapshot.items)
-    const options = workspaces.map(ws => ({
+  function L2ExplorerHost(props: PropsRuntime<"main">) {
+    const workspaces = props.useWorkspaces((snapshot) => snapshot.items);
+    const options = workspaces.map((ws) => ({
       id: ws.workspaceId,
       title: ws.title,
       path: ws.path,
-    }))
-    const picker = getFilePicker()
-    const onPickDirectory = typeof picker?.pickDirectory === 'function'
-      ? (initialPath?: string) => picker.pickDirectory!({ initialPath })
-      : undefined
+    }));
+    const picker = getFilePicker();
+    const onPickDirectory =
+      typeof picker?.pickDirectory === "function"
+        ? (initialPath?: string) => picker.pickDirectory!({ initialPath })
+        : undefined;
     return createElement(ExplorerPane, {
       store,
       workspaces: options,
       fileIcons: getFileIcons(),
       onPickDirectory,
       t: translate,
-    })
+    });
   }
 
   // Main Panel VS Code-like Read-Only IDE (`main`, key `'code-browser'`)
   const resolveInput = () => {
-    const key = ctx.uiSession.adapter.current.getSnapshot().key
-    const binding = key && ctx.sessions.binding(key as SessionId)
-    return binding ? ctx.conversation.input.for(binding.ctx) : undefined
-  }
+    const key = ctx.uiSession.adapter.current.getSnapshot().key;
+    const binding = key && ctx.sessions.binding(key as SessionId);
+    return binding ? ctx.conversation.input.for(binding.ctx) : undefined;
+  };
 
-  function MainIdeHost(props: PropsRuntime<'main'>) {
-    const workspaces = props.useWorkspaces(snapshot => snapshot.items)
-    const paths = workspaces.map(ws => ws.path)
+  function MainIdeHost(props: PropsRuntime<"main">) {
+    const workspaces = props.useWorkspaces((snapshot) => snapshot.items);
+    const paths = workspaces.map((ws) => ws.path);
     return createElement(IdeMainPanel, {
       store,
       workspacePaths: paths,
       resolveInput,
       t: translate,
-    })
+    });
   }
 
   // Register L1 rail icon slot.
   ctx.effect(
     () =>
-      ctx.slots.inject('sidebar.sections' as never, () =>
+      ctx.slots.inject("sidebar.sections" as never, () =>
         ctx.slots.register(
           {
-            name: 'sidebar.sections' as never,
+            name: "sidebar.sections" as never,
             id: CODE_BROWSER_SECTION_ID,
             order: -500,
-            label: () => translate('section.title'),
+            label: () => translate("section.title"),
           } as never,
           RailIcon as never,
         ),
       ),
-    'dsh-code-browser: register L1 rail section icon',
-  )
+    "dsh-code-browser: register L1 rail section icon",
+  );
 
   // Register L2 contextual Explorer panel slot.
   ctx.effect(
     () =>
-      ctx.slots.inject('sidebar.section.panel' as never, () =>
+      ctx.slots.inject("sidebar.section.panel" as never, () =>
         ctx.slots.register(
           {
-            name: 'sidebar.section.panel' as never,
+            name: "sidebar.section.panel" as never,
             key: CODE_BROWSER_SECTION_ID,
           } as never,
           L2ExplorerHost as never,
         ),
       ),
-    'dsh-code-browser: register L2 explorer panel',
-  )
+    "dsh-code-browser: register L2 explorer panel",
+  );
 
   // Register Main IDE panel slot.
   ctx.effect(
     () =>
-      ctx.slots.inject('main', () =>
+      ctx.slots.inject("main", () =>
         ctx.slots.register(
           {
-            name: 'main',
+            name: "main",
             key: CODE_BROWSER_SECTION_ID,
           },
           MainIdeHost,
         ),
       ),
-    'dsh-code-browser: register main IDE panel',
-  )
+    "dsh-code-browser: register main IDE panel",
+  );
 
   // Register section metadata with `dsh-sidebar-enhance`'s `ctx.leftSidebar` service
   // so clicking the L1 icon synchronously switches Main to `'code-browser'` AND opens L2.
-  ctx.inject(['leftSidebar' as never], (subCtx) => {
-    const leftSidebar = subCtx.get('leftSidebar' as never) as LeftSidebarServiceLike | undefined
-    if (leftSidebar === undefined || typeof leftSidebar.registerSection !== 'function') return
+  ctx.inject(["leftSidebar" as never], (subCtx) => {
+    const leftSidebar = subCtx.get("leftSidebar" as never) as LeftSidebarServiceLike | undefined;
+    if (leftSidebar === undefined || typeof leftSidebar.registerSection !== "function") return;
     subCtx.effect(
       () =>
         leftSidebar.registerSection({
           id: CODE_BROWSER_SECTION_ID,
-          label: () => translate('section.title'),
+          label: () => translate("section.title"),
           order: -500,
-          group: 'primary',
+          group: "primary",
           mainPanelId: CODE_BROWSER_SECTION_ID,
           hasPanel: true,
         }),
-      'dsh-code-browser: register leftSidebar section metadata',
-    )
-  })
+      "dsh-code-browser: register leftSidebar section metadata",
+    );
+  });
 }

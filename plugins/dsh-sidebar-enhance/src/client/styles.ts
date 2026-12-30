@@ -7,10 +7,10 @@
  */
 
 /** Attribute toggled on `document.documentElement` while a column resize drag is active. */
-export const LAYOUT_RESIZING_ATTR = 'data-dsh-layout-resizing'
+export const LAYOUT_RESIZING_ATTR = "data-dsh-layout-resizing";
 
 /** Attribute toggled on the active `AppFrame` drag handle while preview-guide mode is dragging. */
-export const LAYOUT_RESIZE_GUIDE_ATTR = 'data-dsh-resize-guide'
+export const LAYOUT_RESIZE_GUIDE_ATTR = "data-dsh-resize-guide";
 
 export const SIDEBAR_ENHANCE_CSS = /* css */ `
 .dse-root {
@@ -635,4 +635,4 @@ html[${LAYOUT_RESIZING_ATTR}] [data-sidebar-right-panel] [data-dockkit-divider] 
     transition-duration: 0s;
   }
 }
-`
+`;
