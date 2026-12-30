@@ -410,9 +410,7 @@ function parseEdge(s: string): [FlowEdge, string] | undefined {
   let text = "";
 
   const inlineOpen =
-    body === "--" ||
-    body === "==" ||
-    (body.startsWith("-.") && body.slice(2).every((c) => c === "."));
+    body === "--" || body === "==" || (body.startsWith("-.") && /^\.*$/u.test(body.slice(2)));
   if (head === "none" && inlineOpen) {
     const found = findInlineClosing(rest, body);
     if (found !== undefined) {
