@@ -191,6 +191,7 @@ export class AgyAcpAdapter extends LlmAdapter implements AsyncDisposable {
   private readonly reaper: ReturnType<typeof setInterval>;
 
   private client: AcpClient | undefined;
+  private initializingClient: AcpClient | undefined;
   private startingClient: Promise<AcpClient> | undefined;
   private bridge: McpBridge | undefined;
   private warmingCatalog: Promise<void> | undefined;
@@ -298,11 +299,15 @@ export class AgyAcpAdapter extends LlmAdapter implements AsyncDisposable {
   }
 
   private async *runStream(options: GenerateOptions): AsyncGenerator<StreamChunk> {
+    this.assertActive();
+    const conv = this.getOrCreateConversation(options);
+    yield* conv.runStep(options);
+  }
+
+  private assertActive(): void {
     if (this.disposed) {
       throw new LlmError("Antigravity ACP provider is disposed", "TRANSPORT");
     }
-    const conv = this.getOrCreateConversation(options);
-    yield* conv.runStep(options);
   }
 
   /**
@@ -357,12 +362,12 @@ export class AgyAcpAdapter extends LlmAdapter implements AsyncDisposable {
     const closing = [...this.conversations.values()].map((conv) => conv.close("Provider disposed"));
     this.conversations.clear();
 
-    const client = this.client;
+    const client = this.initializingClient ?? this.client;
     this.client = undefined;
     const bridge = this.bridge;
     this.bridge = undefined;
 
-    await Promise.allSettled([...closing, client?.stop(), bridge?.close()]);
+    await Promise.allSettled([...closing, client?.stop(), bridge?.close(), this.startingClient]);
     if (this.warmupTask !== undefined) {
       await this.warmupTask;
     }
@@ -415,6 +420,7 @@ export class AgyAcpAdapter extends LlmAdapter implements AsyncDisposable {
   }
 
   private ensureClient(): Promise<AcpClient> {
+    this.assertActive();
     if (this.client?.alive === true) return Promise.resolve(this.client);
     this.startingClient ??= this.startClient().finally(() => {
       this.startingClient = undefined;
@@ -447,17 +453,22 @@ export class AgyAcpAdapter extends LlmAdapter implements AsyncDisposable {
       if (this.client === client) this.client = undefined;
     });
 
+    this.initializingClient = client;
     try {
       await client.start(HANDSHAKE_TIMEOUT_MS);
+      this.assertActive();
     } catch (error) {
-      await client.stop(1_000);
+      if (!this.disposed) await client.stop(1_000);
       throw error;
+    } finally {
+      this.initializingClient = undefined;
     }
     this.client = client;
     return client;
   }
 
   private ensureBridge(): McpBridge {
+    this.assertActive();
     this.bridge ??= new McpBridge({
       keepAliveMs: this.config.keepAliveMs,
       log: (message) => this.log.warn(message),

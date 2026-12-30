@@ -140,6 +140,39 @@ function instructionsMessage(text: string): Message {
 }
 
 describe("dsh-llm-agy-acp end-to-end behavior", () => {
+  it("stops the starting client when disposed during warmup", async () => {
+    const fake = createFakeAgyServer();
+    let exits = 0;
+    const { adapter, warnings } = makeHarness({
+      ...fake,
+      spawn: (...args) => {
+        const child = fake.spawn(...args);
+        void child.exited.then(() => {
+          exits++;
+        });
+        return child;
+      },
+    });
+
+    const warming = adapter.warmup();
+    expect(fake.spawns).toHaveLength(1);
+    await adapter.dispose();
+    await warming;
+
+    expect(exits).toBe(1);
+    expect(fake.sessionsCreated).toHaveLength(0);
+    expect(warnings).toEqual([]);
+  });
+
+  it("does not restart ACP for model discovery after disposal", async () => {
+    const fake = createFakeAgyServer();
+    const { adapter } = makeHarness(fake);
+    await adapter.dispose();
+    await adapter.warmup();
+    await expect(adapter.listModels("agy")).rejects.toThrow("disposed");
+    expect(fake.spawns).toHaveLength(0);
+  });
+
   it("discovers models and per-model efforts directly from agy acp without hardcoded auth or catalog", async () => {
     const fake = createFakeAgyServer();
     const { adapter } = makeHarness(fake, { contextWindow: 512_000 });
