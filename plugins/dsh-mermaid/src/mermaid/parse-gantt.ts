@@ -259,7 +259,7 @@ function parseTask(
   previous: number | undefined,
   tasks: readonly GanttTask[],
   ids: ReadonlyMap<string, number>,
-): [string | undefined, GanttTask] | undefined {
+): [string | undefined, GanttTask] | "invalidStart" | undefined {
   const parts = spec.split(",").map((s) => s.trim());
   const task: GanttTask = {
     name: parseLabel(name),
@@ -308,6 +308,7 @@ function parseTask(
       start = ends.length > 0 ? Math.max(...ends) : previous;
     } else {
       start = parseDate(startSpec, format);
+      if (start === undefined) return "invalidStart";
     }
   } else {
     start = previous;
@@ -371,6 +372,8 @@ export function parseGanttDiagram(lines: string[]): GanttDiagram | undefined {
         if (pair === undefined) continue;
         const previous = gantt.tasks[gantt.tasks.length - 1]?.end;
         const parsed = parseTask(pair[0], pair[1], format, previous, gantt.tasks, ids);
+        // Dropping an invalid start would also shift subsequent implicit tasks.
+        if (parsed === "invalidStart") return undefined;
         if (parsed === undefined) continue;
         const [id, task] = parsed;
         if (gantt.sections.length > 0) {

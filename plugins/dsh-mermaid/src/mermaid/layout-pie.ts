@@ -74,7 +74,12 @@ export function layoutPie(
   });
 
   seams.push({ kind: "circle", cx: centerX, cy: centerY, r });
-  out.push({ kind: "path", strokes: seams, width: 1.5, color: look.labelBg });
+  out.push({
+    kind: "path",
+    strokes: seams,
+    width: 1.5,
+    color: total > 0 ? look.labelBg : look.line,
+  });
 
   for (const [text, mid] of percents) {
     const lbl = cx.label(text, s * 0.85, ink, s * 6);

@@ -338,8 +338,8 @@ function parseShape(s: string): [Shape, string, string] | undefined {
 
 function parseArrowHead(rest: string): [EdgeHead, string] {
   if (rest.startsWith(">")) return ["arrow", rest.slice(1)];
-  if (rest.startsWith("o") && /^\s/u.test(rest.slice(1))) return ["circle", rest.slice(1)];
-  if (rest.startsWith("x") && /^\s/u.test(rest.slice(1))) return ["cross", rest.slice(1)];
+  if (/^o[\s|]/u.test(rest)) return ["circle", rest.slice(1)];
+  if (/^x[\s|]/u.test(rest)) return ["cross", rest.slice(1)];
   return ["none", rest];
 }
 

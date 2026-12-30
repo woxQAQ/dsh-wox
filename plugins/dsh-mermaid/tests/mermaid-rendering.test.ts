@@ -7,6 +7,7 @@ import { describe, expect, it } from "bun:test";
 import {
   DEFAULT_DARK_LOOK,
   DEFAULT_LIGHT_LOOK,
+  colorToCss,
   parseMermaid,
   renderMermaidScene,
   renderMermaidSvg,
@@ -54,6 +55,21 @@ flowchart TD
     expect(svg).toContain("后端服务");
     expect(svg).toContain("后台任务");
     expect(svg).toContain("stroke-dasharray=");
+  });
+
+  it("keeps circle and cross heads adjacent to pipe labels", () => {
+    const source = "flowchart LR\n A --o|yes| B --x|no| C";
+    const diagram = parseMermaid(source);
+    expect(diagram?.kind).toBe("flow");
+    if (diagram?.kind !== "flow") return;
+    expect(diagram.data.nodes.map((node) => node.id)).toEqual(["A", "B", "C"]);
+    expect(diagram.data.edges).toMatchObject([
+      { from: 0, to: 1, head: "circle", label: "yes" },
+      { from: 1, to: 2, head: "cross", label: "no" },
+    ]);
+    const svg = assertValidSvg(renderMermaidSvg(source), "flow");
+    expect(svg).toContain("yes");
+    expect(svg).toContain("no");
   });
 
   it("handles inline statements separated by semicolons without splitting entities or quotes", () => {
@@ -130,6 +146,16 @@ sequenceDiagram
     expect(svg).toContain("alt");
     expect(svg).toContain("[credentials valid]");
     expect(svg).toContain("[invalid]");
+  });
+
+  it("draws a visible outer circle for empty and zero-total pies", () => {
+    for (const look of [DEFAULT_LIGHT_LOOK, DEFAULT_DARK_LOOK]) {
+      for (const source of ["pie", 'pie\n  "Empty" : 0']) {
+        const svg = assertValidSvg(renderMermaidSvg(source, { look }), "pie");
+        expect(svg).toContain(`stroke="${colorToCss(look.line)}"`);
+        expect(svg).not.toContain("%");
+      }
+    }
   });
 
   it("renders pie charts with title, percentages, and showData legend", () => {
@@ -230,6 +256,21 @@ gitGraph
     expect(svg).toContain("feat");
     expect(svg).toContain("v1.0.0");
     expect(svg).toContain("feat-2");
+  });
+
+  it("treats the first of two gantt fields as a start, never an implicit task ID", () => {
+    const base = "gantt\n  Task A : a1, 2024-01-01, 1d\n";
+    expect(renderMermaidScene(base + "  Task B : b1, 3d").status).toBe("unrecognized");
+    for (const spec of ["2024-01-02, 3d", "after a1, 3d", "3d"]) {
+      const diagram = parseMermaid(base + `  Task B : ${spec}`);
+      expect(diagram?.kind).toBe("gantt");
+      if (diagram?.kind !== "gantt") return;
+      expect(diagram.data.tasks[1]).toMatchObject({
+        name: "Task B",
+        start: Date.UTC(2024, 0, 2) / 1000,
+        end: Date.UTC(2024, 0, 5) / 1000,
+      });
+    }
   });
 
   it("renders gantt charts with sections, after/until dependencies, and milestones", () => {
