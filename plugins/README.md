@@ -2,6 +2,8 @@
 
 Personal DeepSeek Harness (`dsh`) plugins live here:
 
+- [`dsh-plugin-manager-fast`](./dsh-plugin-manager-fast) — Loads and caches installed plugin metadata asynchronously.
+- [`dsh-subprocess-fast`](./dsh-subprocess-fast) — Runs local subprocesses with cached environment lookups and Linux process containment.
 - [`dsh-shell`](./dsh-shell) — Electron desktop shell plugin for **Linux** (native Wayland fractional scaling / X11) and **macOS**. Mounted inside `dsh`, it suppresses default browser launch, resolves the authenticated URL in-process via `webserver/entry-url`, and manages the Electron window lifecycle.
 - [`dsh-llm-agy-acp`](./dsh-llm-agy-acp) — Minimal LLM provider driving the local `agy` CLI from `PATH` over ACP v1 (`agy acp --process-per-session`), preserving `agy` native tools while bridging non-overlapping DSH tools over loopback HTTP MCP.
 - [`dsh-sidebar-enhance`](./dsh-sidebar-enhance) — Two-level extensible left sidebar replacing stock `ui-sidebar` with a fixed 56px L1 activity icon rail and pluggable L2 contextual section panels (zero-coupling slots + `ctx.leftSidebar` service).

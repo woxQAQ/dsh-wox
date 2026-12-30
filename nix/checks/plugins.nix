@@ -51,20 +51,11 @@ let
       pluginDir = repoRoot + "/plugins/${plugin}";
       src = lib.fileset.toSource {
         root = repoRoot;
+        # Use the package inputs so shared sources cannot drift between build and test.
         fileset = lib.fileset.unions (
           [
-            (repoRoot + "/package.json")
-            (repoRoot + "/scripts/peers.ts")
-            (repoRoot + "/scripts/plugin-toolchain.ts")
-            (pluginDir + "/package.json")
-            (pluginDir + "/cordis.patch.yml")
-            (pluginDir + "/tsconfig.json")
-            (pluginDir + "/README.md")
-            (pluginDir + "/scripts")
-            (pluginDir + "/src")
+            selfPkgs.${plugin}.pluginFiles
             (pluginDir + "/tests")
-            (lib.fileset.maybeMissing (pluginDir + "/icon.svg"))
-            (lib.fileset.maybeMissing (pluginDir + "/locale"))
           ]
           ++ extraFiles
         );
