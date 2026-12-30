@@ -3,7 +3,7 @@
  *
  * Produces:
  * - `lib/index.js` (+ sourcemap): Host ESM entry
- * - `lib/client.js`: DSH browser ModuleLoader bundle with `meta().stylesheets`
+ * - `lib/client.js`: DSH browser ModuleLoader bundle
  */
 
 import { mkdirSync, writeFileSync } from 'node:fs'
@@ -66,7 +66,6 @@ if (!clientResult.success || clientResult.outputs.length === 0) {
 }
 
 const clientBody = await clientResult.outputs[0]!.text()
-const { MARKDOWN_CSS } = await import(join(root, 'src', 'client', 'styles.ts'))
 
 const wrappedClient = [
   '/* Built by dsh-composer-markdown scripts/build.ts */',
@@ -79,13 +78,7 @@ const wrappedClient = [
   clientBody,
   '      return module.exports;',
   '    },',
-  '    meta: () => ({',
-  '      stylesheets: {',
-  '        "src/client/composer-markdown.css": {',
-  `          text: () => ${JSON.stringify(MARKDOWN_CSS)},`,
-  '        },',
-  '      },',
-  '    }),',
+  '    meta: () => ({ stylesheets: {} })',
   '  });',
   '})();',
   '',
