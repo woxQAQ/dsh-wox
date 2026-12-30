@@ -16,7 +16,7 @@ interface Editor {
   getEditorState(): { _nodeMap?: Map<string, Root> };
   registerNodeTransform(klass: Function, transform: (root: Root) => void): () => void;
   registerRootListener(
-    fn: (root: HTMLElement | null, previous: HTMLElement | null) => void,
+    fn: (root: HTMLElement | null, previous: HTMLElement | null) => void | (() => void),
   ): () => void;
   isComposing(): boolean;
   update(fn: () => void, options: { tag: string[] }): void;
@@ -115,11 +115,15 @@ export function attachMarkdown(input: Input, actions: Actions, menuOpen: () => b
     event.preventDefault();
     event.stopImmediatePropagation();
   };
-  const stopRoot = editor.registerRootListener((node, prev) => {
-    prev?.removeEventListener("keydown", onKey, true);
-    prev?.removeEventListener("compositionend", compositionEnd);
-    node?.addEventListener("keydown", onKey, true);
-    node?.addEventListener("compositionend", compositionEnd);
+  const stopRoot = editor.registerRootListener((node) => {
+    if (!node) return;
+    ended = -Infinity;
+    node.addEventListener("keydown", onKey, true);
+    node.addEventListener("compositionend", compositionEnd);
+    return () => {
+      node.removeEventListener("keydown", onKey, true);
+      node.removeEventListener("compositionend", compositionEnd);
+    };
   });
   return () => {
     stopRoot();

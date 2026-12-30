@@ -1,20 +1,27 @@
-import { expect, test, mock } from "bun:test";
+import { expect, test, mock, spyOn } from "bun:test";
 import { attachMarkdown, decorate } from "../src/client/editor.ts";
 
-test("Enter continues only an editable list with an unambiguous caret", () => {
+function setupEditor() {
+  let changeRoot;
   const events = new EventTarget();
   const root = { getChildren: () => [] };
   const editor = {
     getEditorState: () => ({ _nodeMap: new Map([["root", root]]) }),
     registerNodeTransform: () => () => {},
     registerRootListener(listener) {
-      listener(events, null);
-      return () => listener(null, events);
+      let current = events;
+      let cleanup = listener(current, null);
+      changeRoot = (next) => {
+        cleanup?.();
+        cleanup = listener(next, current);
+        current = next;
+      };
+      return () => changeRoot(null);
     },
     isComposing: () => false,
     update: (fn) => fn(),
   };
-  let menu = false;
+  const menuOpen = mock(() => false);
   const projection = { detectText: "- \uFFFC", caret: 3 };
   const input = {
     editor,
@@ -24,16 +31,21 @@ test("Enter continues only an editable list with an unambiguous caret", () => {
   };
   const span = { start: 3, end: 3, draftRev: 5 };
   const actions = { captureInsertion: () => span, insertText: mock(() => true) };
-  const stop = attachMarkdown(input, actions, () => menu);
-  function enter(modifiers = {}) {
+  const stop = attachMarkdown(input, actions, menuOpen);
+  function enter(modifiers = {}, target = events) {
     const event = Object.assign(
       new Event("keydown", { cancelable: true }),
       { key: "Enter" },
       modifiers,
     );
-    events.dispatchEvent(event);
+    target.dispatchEvent(event);
     return event.defaultPrevented;
   }
+  return { events, changeRoot, stop, enter, actions, span, projection, menuOpen };
+}
+
+test("Enter continues only an editable list with an unambiguous caret", () => {
+  const { stop, enter, actions, span, projection, menuOpen } = setupEditor();
   for (const opts of [
     { ctrlKey: true },
     { metaKey: true },
@@ -43,9 +55,8 @@ test("Enter continues only an editable list with an unambiguous caret", () => {
   ]) {
     expect(enter(opts)).toBe(false);
   }
-  menu = true;
+  menuOpen.mockReturnValueOnce(true);
   expect(enter()).toBe(false);
-  menu = false;
   span.start = 0;
   expect(enter()).toBe(false);
   span.start = 3;
@@ -60,6 +71,26 @@ test("Enter continues only an editable list with an unambiguous caret", () => {
   stop();
   projection.detectText = "- x";
   expect(enter()).toBe(false);
+  expect(actions.insertText).toHaveBeenCalledTimes(2);
+});
+
+test("root changes reset IME suppression and unsubscribe releases both DOM listeners", () => {
+  const { events, changeRoot, stop, enter, actions } = setupEditor();
+  using _clock = spyOn(performance, "now").mockReturnValue(100);
+  const second = new EventTarget();
+  const firstRemoved = spyOn(events, "removeEventListener");
+  const removed = spyOn(second, "removeEventListener");
+  expect(enter()).toBe(true);
+  events.dispatchEvent(new Event("compositionend"));
+  expect(enter()).toBe(false);
+  changeRoot(second);
+  expect(firstRemoved).toHaveBeenCalledWith("compositionend", expect.any(Function));
+  events.dispatchEvent(new Event("compositionend"));
+  expect(enter()).toBe(false);
+  expect(enter({}, second)).toBe(true);
+  stop();
+  expect(enter({}, second)).toBe(false);
+  expect(removed).toHaveBeenCalledWith("compositionend", expect.any(Function));
   expect(actions.insertText).toHaveBeenCalledTimes(2);
 });
 
