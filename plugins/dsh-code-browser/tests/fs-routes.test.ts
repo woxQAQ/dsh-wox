@@ -1,6 +1,7 @@
 import { expect, it } from "bun:test";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { readBoundedFile } from "../../_shared/fs.ts";
 import {
   Config,
   handleFileRequest,
@@ -52,6 +53,24 @@ it("rejects cancelled filesystem operations with the original reason", async () 
   ]) {
     await expect(run()).rejects.toBe(signal.reason);
   }
+});
+
+it("rejects overflow even when stat underestimated the file size", async () => {
+  const expected = await readFile(path);
+  expect(await readBoundedFile(path, 0, expected.length)).toEqual(expected);
+  expect(await readBoundedFile(path, 0, expected.length - 1)).toBeUndefined();
+});
+
+it("reports oversized documents as metadata and raw files as HTTP 413", async () => {
+  const target = new URL(url);
+  target.searchParams.set("path", join(root, "src", "fs.ts"));
+  const capped = { ...config, maxFileBytes: 1024 };
+  const doc = await handleFileRequest(capped, new Request(target));
+  expect(doc.status).toBe(200);
+  expect(await doc.json()).toMatchObject({ kind: "too-large", relativePath: "src/fs.ts" });
+  const raw = await handleRawRequest(capped, new Request(target));
+  expect(raw.status).toBe(413);
+  expect(await raw.json()).toMatchObject({ code: "too-large" });
 });
 
 it("sandboxes raw SVG documents and preserves their bytes", async () => {

@@ -51,6 +51,7 @@
           lobeFileiconAssets = pkgs.callPackage ./nix/packages/lobe-fileicon-assets.nix { };
           plugins = pkgs.lib.mapAttrs mkDshPlugin {
             dsh-code-browser = {
+              extraFiles = [ ./plugins/_shared/fs.ts ];
               description = "VS Code-style read-only IDE file browser with stdio LSP navigation for DeepSeek Harness (dsh)";
             };
             dsh-composer-markdown = {
@@ -68,6 +69,7 @@
               '';
             };
             dsh-file-picker = {
+              extraFiles = [ ./plugins/_shared/fs.ts ];
               description = "In-app Miller-column composer file picker for DeepSeek Harness (dsh)";
             };
             dsh-fonts = {

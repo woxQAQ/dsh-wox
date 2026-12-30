@@ -9,9 +9,10 @@
  *   directory handles cleanly.
  */
 
-import { opendir, readFile, stat } from "node:fs/promises";
+import { opendir, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, join, posix, resolve, sep, win32 } from "node:path";
+import { readBoundedFile } from "../../_shared/fs.ts";
 import {
   DEFAULT_MAX_ENTRIES,
   DEFAULT_MAX_READ_BYTES,
@@ -44,6 +45,7 @@ export function fullyQualified(
   path: string,
   platform: NodeJS.Platform = process.platform,
 ): boolean {
+  if (path.includes("\0")) return false;
   return platform === "win32"
     ? win32.isAbsolute(path) && /^(?:[A-Za-z]:[\\/]|[\\/]{2}[^\\/]+[\\/]+[^\\/]+)/u.test(path)
     : posix.isAbsolute(path);
@@ -315,23 +317,21 @@ export async function readHostFile(options: ReadHostFileOptions): Promise<ReadHo
   if (!info.isFile()) {
     throw new FilePickerFsError("not-a-file", 400, `${target} is not a regular file`);
   }
-  if (info.size > maxBytes) {
+
+  let buffer;
+  try {
+    buffer = await raceAbort(readBoundedFile(target, info.size, maxBytes, signal), signal);
+  } catch (error: unknown) {
+    signal?.throwIfAborted();
+    throw new FilePickerFsError("unreadable", 400, `cannot read ${target}: ${messageOf(error)}`);
+  }
+
+  if (buffer === undefined) {
     throw new FilePickerFsError(
       "too-large",
       413,
       `${target} exceeds the ${maxBytes}-byte read limit`,
     );
-  }
-
-  let buffer: Buffer;
-  try {
-    buffer = await raceAbort(
-      readFile(target, signal === undefined ? undefined : { signal }),
-      signal,
-    );
-  } catch (error: unknown) {
-    signal?.throwIfAborted();
-    throw new FilePickerFsError("unreadable", 400, `cannot read ${target}: ${messageOf(error)}`);
   }
 
   const bytes = new Uint8Array(buffer.buffer, buffer.byteOffset, buffer.byteLength);

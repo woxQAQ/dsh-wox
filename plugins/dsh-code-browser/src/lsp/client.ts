@@ -12,8 +12,9 @@
  */
 
 import { spawn, type ChildProcess } from "node:child_process";
-import { readFile, stat } from "node:fs/promises";
+import { stat } from "node:fs/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { readBoundedFile } from "../../../_shared/fs.ts";
 import {
   basenameOfPath,
   DEFAULT_MAX_FILE_BYTES,
@@ -571,9 +572,6 @@ export class StdioLspClient {
     if (!info.isFile()) {
       throw new Error(`Cannot open non-regular file in LSP: ${filePath}`);
     }
-    if (info.size > this.maxDocumentBytes) {
-      throw new Error(`File exceeds LSP document size cap (${info.size} bytes)`);
-    }
 
     const existing = this.syncedDocs.get(uri);
     if (
@@ -587,9 +585,13 @@ export class StdioLspClient {
       return uri;
     }
 
-    const text = await readFile(filePath, { encoding: "utf8", signal });
+    const bytes = await readBoundedFile(filePath, info.size, this.maxDocumentBytes, signal);
     this.requireConnection(rpc);
     signal?.throwIfAborted();
+    if (bytes === undefined) {
+      throw new Error(`File exceeds LSP document size cap (${this.maxDocumentBytes} bytes)`);
+    }
+    const text = bytes.toString("utf8");
     const nextVersion = (existing?.version ?? 0) + 1;
     if (existing !== undefined) {
       rpc.sendNotification("textDocument/didClose", { textDocument: { uri } });

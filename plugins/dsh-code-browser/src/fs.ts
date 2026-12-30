@@ -8,9 +8,10 @@
  */
 
 import { spawn } from "node:child_process";
-import { lstat, open, readdir, readFile, realpath, stat } from "node:fs/promises";
+import { lstat, open, readdir, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
+import { readBoundedFile } from "../../_shared/fs.ts";
 import {
   basenameOfPath,
   DEFAULT_MAX_FILE_BYTES,
@@ -339,6 +340,24 @@ export async function listBrowserDirectory(
   };
 }
 
+async function inspectRegularFile(targetInput: string, signal?: AbortSignal) {
+  let canonicalFile: string;
+  let info;
+  try {
+    canonicalFile = await realpath(targetInput);
+    info = await stat(canonicalFile);
+  } catch (error) {
+    throw mapFsError(error, targetInput);
+  }
+
+  signal?.throwIfAborted();
+  if (!info.isFile()) {
+    throw new CodeBrowserFsError("not-file", 400, `Not a regular file: ${canonicalFile}`);
+  }
+
+  return { canonicalFile, info };
+}
+
 export interface ReadBrowserFileOptions {
   readonly root: string;
   readonly path: string;
@@ -355,88 +374,57 @@ export async function readBrowserFile(
   options.signal?.throwIfAborted();
   const targetInput = resolveFilePath(canonicalRoot, options.path);
 
-  let canonicalFile: string;
-  let info;
-  try {
-    canonicalFile = await realpath(targetInput);
-    info = await stat(canonicalFile);
-  } catch (error) {
-    throw mapFsError(error, targetInput);
-  }
-
-  options.signal?.throwIfAborted();
-  if (!info.isFile()) {
-    throw new CodeBrowserFsError("not-file", 400, `Not a regular file: ${canonicalFile}`);
-  }
+  const { canonicalFile, info } = await inspectRegularFile(targetInput, options.signal);
 
   const maxBytes = Math.max(1024, options.maxBytes ?? DEFAULT_MAX_FILE_BYTES);
-  const { relativePath, external } = toRelativePath(canonicalRoot, canonicalFile);
-  const name = basenameOfPath(canonicalFile);
-  const languageId = inferLanguageId(canonicalFile);
+  const metadata = {
+    path: canonicalFile,
+    ...toRelativePath(canonicalRoot, canonicalFile),
+    name: basenameOfPath(canonicalFile),
+    size: info.size,
+    mtimeMs: info.mtimeMs,
+    languageId: inferLanguageId(canonicalFile),
+  };
   const mediaType = detectImageMediaType(canonicalFile);
   const rawRoute = options.rawRoutePrefix ?? "api/code-browser.raw";
 
   if (mediaType !== undefined && mediaType !== "image/svg+xml") {
     return {
-      path: canonicalFile,
-      relativePath,
-      name,
-      external,
+      ...metadata,
       kind: info.size > maxBytes * 4 ? "too-large" : "image",
-      size: info.size,
-      mtimeMs: info.mtimeMs,
-      languageId,
       mediaType,
       rawUrl: `${rawRoute}?path=${encodeURIComponent(canonicalFile)}`,
     };
   }
 
-  if (info.size > maxBytes) {
-    return {
-      path: canonicalFile,
-      relativePath,
-      name,
-      external,
-      kind: "too-large",
-      size: info.size,
-      mtimeMs: info.mtimeMs,
-      languageId,
-    };
-  }
-
-  let bytes: Buffer;
+  let bytes;
   try {
-    bytes = await readFile(canonicalFile, { signal: options.signal });
+    bytes = await readBoundedFile(canonicalFile, info.size, maxBytes, options.signal);
   } catch (error) {
     options.signal?.throwIfAborted();
     throw mapFsError(error, canonicalFile);
   }
   options.signal?.throwIfAborted();
 
+  if (bytes === undefined) {
+    return {
+      ...metadata,
+      kind: "too-large",
+    };
+  }
+
   if (isLikelyBinaryBuffer(bytes)) {
     return {
-      path: canonicalFile,
-      relativePath,
-      name,
-      external,
+      ...metadata,
       kind: "binary",
-      size: info.size,
-      mtimeMs: info.mtimeMs,
-      languageId,
     };
   }
 
   const text = bytes.toString("utf8");
   const lineCount = text.length === 0 ? 1 : text.split(/\r?\n/).length;
   return {
-    path: canonicalFile,
-    relativePath,
-    name,
-    external,
+    ...metadata,
     kind: "text",
-    size: info.size,
-    mtimeMs: info.mtimeMs,
-    languageId,
     text,
     lineCount,
     ...(mediaType !== undefined
@@ -455,27 +443,15 @@ export async function readBrowserRawFile(
   if (!isAbsolute(normalized)) {
     throw new CodeBrowserFsError("invalid-path", 400, `Raw file path must be absolute: ${rawPath}`);
   }
-  let canonicalFile: string;
-  let info;
-  try {
-    canonicalFile = await realpath(normalized);
-    info = await stat(canonicalFile);
-  } catch (error) {
-    throw mapFsError(error, normalized);
-  }
-  signal?.throwIfAborted();
-  if (!info.isFile()) {
-    throw new CodeBrowserFsError("not-file", 400, `Not a regular file: ${canonicalFile}`);
-  }
-  if (info.size > maxBytes) {
+  const { canonicalFile, info } = await inspectRegularFile(normalized, signal);
+  const bytes = await readBoundedFile(canonicalFile, info.size, maxBytes, signal);
+  if (bytes === undefined) {
     throw new CodeBrowserFsError(
       "too-large",
       413,
-      `File exceeds raw preview cap (${info.size} bytes)`,
+      `File exceeds raw preview cap (${maxBytes} bytes)`,
     );
   }
-  const bytes = await readFile(canonicalFile, { signal });
-  signal?.throwIfAborted();
   const mediaType = detectImageMediaType(canonicalFile) ?? "application/octet-stream";
   return { bytes, mediaType, size: bytes.byteLength };
 }
@@ -766,11 +742,12 @@ export async function searchWorkspaceText(
       break;
     }
     const fullPath = join(canonicalRoot, relativePath);
-    let raw: Buffer;
+    let raw;
     try {
       const info = await stat(fullPath);
-      if (!info.isFile() || info.size > 512 * 1024) continue;
-      raw = await readFile(fullPath, { signal: options.signal });
+      if (!info.isFile()) continue;
+      raw = await readBoundedFile(fullPath, info.size, 512 * 1024, options.signal);
+      if (raw === undefined) continue;
     } catch {
       options.signal?.throwIfAborted();
       continue;

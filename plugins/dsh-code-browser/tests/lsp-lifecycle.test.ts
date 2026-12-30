@@ -7,6 +7,7 @@ import { StdioLspClient } from "../src/lsp/client.ts";
 import { JsonRpcConnection } from "../src/lsp/jsonrpc.ts";
 import { LspManager } from "../src/lsp/manager.ts";
 import { BUILTIN_LSP_SPECS } from "../src/lsp/presets.ts";
+import { DEFAULT_MAX_FILE_BYTES } from "../src/shared.ts";
 
 const script = String.raw`
 import { appendFileSync } from "node:fs";
@@ -70,6 +71,18 @@ it("cancels individual startup waiters without canceling initialize", async () =
       "initialized",
       "workspace/symbol",
     ]);
+  });
+});
+
+it("does not open oversized documents and can retry after they shrink", async () => {
+  await withClient(async (client, root) => {
+    const path = join(root, "large.ts");
+    writeFileSync(path, Buffer.alloc(DEFAULT_MAX_FILE_BYTES + 1));
+    await expect(client.syncDocument(path, "typescript")).rejects.toThrow("size cap");
+    expect(client.openDocumentCount).toBe(0);
+    writeFileSync(path, "const ok = true;");
+    await client.syncDocument(path, "typescript");
+    expect(client.openDocumentCount).toBe(1);
   });
 });
 

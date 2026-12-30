@@ -196,6 +196,21 @@ describe("dsh-file-picker Host HTTP routes", () => {
     expect(relative.status).toBe(400);
   });
 
+  it("rejects embedded NULs before listing or reading paths", async () => {
+    const path = encodeURIComponent(join(makeTempWorkspace(), "bad\0path"));
+    for (const [route, handle] of [
+      [FILE_PICKER_LIST_PATH, handleListRequest],
+      [FILE_PICKER_READ_PATH, handleReadRequest],
+    ] as const) {
+      const res = await handle(
+        defaultConfig(),
+        new Request(`http://localhost${route}?path=${path}`),
+      );
+      expect(res.status).toBe(400);
+      expect(await res.json()).toMatchObject({ code: "invalid-path" });
+    }
+  });
+
   it("reads image bytes with magic-byte MIME sniffing and enforces file-type and size guards", async () => {
     const root = makeTempWorkspace();
     const subdir = join(root, "docs");
@@ -232,6 +247,16 @@ describe("dsh-file-picker Host HTTP routes", () => {
       new Request(`http://127.0.0.1${FILE_PICKER_READ_PATH}?path=${encodeURIComponent(subdir)}`),
     );
     expect(dirRes.status).toBe(400);
+    expect(await dirRes.json()).toMatchObject({ code: "not-a-file" });
+
+    const missing = await handleReadRequest(
+      defaultConfig(),
+      new Request(
+        `http://localhost${FILE_PICKER_READ_PATH}?path=${encodeURIComponent(join(root, "missing"))}`,
+      ),
+    );
+    expect(missing.status).toBe(404);
+    expect(await missing.json()).toMatchObject({ code: "unreadable" });
 
     const missingParam = await handleReadRequest(
       defaultConfig(),
@@ -244,6 +269,14 @@ describe("dsh-file-picker Host HTTP routes", () => {
       new Request(`http://127.0.0.1${FILE_PICKER_READ_PATH}?path=${encodeURIComponent(oversized)}`),
     );
     expect(tooBig.status).toBe(413);
+    expect(await tooBig.json()).toMatchObject({ code: "too-large" });
+
+    const exact = await handleReadRequest(
+      defaultConfig({ maxReadBytes: 2048 }),
+      new Request(`http://localhost${FILE_PICKER_READ_PATH}?path=${encodeURIComponent(oversized)}`),
+    );
+    expect(exact.status).toBe(200);
+    expect((await exact.arrayBuffer()).byteLength).toBe(2048);
   });
 });
 
