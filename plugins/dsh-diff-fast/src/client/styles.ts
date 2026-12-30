@@ -693,18 +693,18 @@ export const DIFF_FAST_CSS = /* css */ `
   border-left: 0.5px solid var(--dsw-alias-border-l3);
 }
 
-.dsh-diff-split-code-clip {
+.dsh-diff-code-clip {
   flex: 1 1 auto;
   min-width: 0;
   overflow: hidden;
 }
 
-.dsh-diff-split-code-inner {
+.dsh-diff-code-inner {
   display: inline-block;
   transform: translate3d(calc(-1 * var(--dsh-diff-scroll-x, 0px)), 0, 0);
 }
 
-.dsh-diff-split-cell.dsh-diff-wrap .dsh-diff-split-code-inner {
+.dsh-diff-split-cell.dsh-diff-wrap .dsh-diff-code-inner {
   display: inline;
   transform: none;
 }

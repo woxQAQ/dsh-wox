@@ -54,7 +54,6 @@ import {
   type SplitCell,
   type SplitLineItem,
   type UnifiedLineItem,
-  type VirtualItem,
 } from "./diff-model.ts";
 import { AsyncHighlightController } from "./highlighter.ts";
 import { CODE_LINE_HEIGHT, FILE_CARD_GAP, FILE_HEADER_HEIGHT, HeightIndex } from "./virtualizer.ts";
@@ -175,6 +174,7 @@ function gutterStyleFor(digits: number): CSSProperties {
 
 const UnifiedLineRow = memo(function UnifiedLineRow({
   item,
+  syncScroll,
   spans,
   wrap,
   gutterDigits,
@@ -186,6 +186,7 @@ const UnifiedLineRow = memo(function UnifiedLineRow({
   onSelectLine,
 }: {
   readonly item: UnifiedLineItem;
+  readonly syncScroll: boolean;
   readonly spans: readonly HighlightSpan[] | undefined;
   readonly wrap: boolean;
   readonly gutterDigits: number;
@@ -210,6 +211,14 @@ const UnifiedLineRow = memo(function UnifiedLineRow({
     }
   };
 
+  const code = (
+    <span
+      className={syncScroll ? "dsh-diff-code dsh-diff-code-inner" : "dsh-diff-code"}
+      data-diff-code={spans === undefined ? undefined : ""}
+    >
+      {renderHighlightedText(item.text, spans, searchQuery)}
+    </span>
+  );
   return (
     <div
       className={`dsh-diff-row dsh-diff-unified-row dsh-diff-kind-${item.kind}${wrap ? " dsh-diff-wrap" : ""}${selected ? " dsh-diff-selected" : ""}${isCurrentMatch ? " dsh-diff-search-current" : ""}`}
@@ -234,9 +243,7 @@ const UnifiedLineRow = memo(function UnifiedLineRow({
         </span>
       )}
       <span className="dsh-diff-sign">{sign}</span>
-      <span className="dsh-diff-code" data-diff-code={spans === undefined ? undefined : ""}>
-        {renderHighlightedText(item.text, spans, searchQuery)}
-      </span>
+      {syncScroll ? <div className="dsh-diff-code-clip">{code}</div> : code}
     </div>
   );
 });
@@ -281,9 +288,9 @@ const SplitCellView = memo(function SplitCellView({
       >
         {cell.no}
       </span>
-      <div className="dsh-diff-split-code-clip">
+      <div className="dsh-diff-code-clip">
         <span
-          className="dsh-diff-code dsh-diff-split-code-inner"
+          className="dsh-diff-code dsh-diff-code-inner"
           data-diff-code={spans === undefined ? undefined : ""}
         >
           {renderHighlightedText(cell.text, spans, searchQuery)}
@@ -466,6 +473,8 @@ export const VirtualDiffView = forwardRef<VirtualDiffHandle, VirtualDiffViewProp
     ref,
   ) {
     const scrollerRef = useRef<HTMLDivElement>(null);
+    const charRef = useRef<HTMLSpanElement>(null);
+    const [charWidth, setCharWidth] = useState(7.8);
     const searchInputRef = useRef<HTMLInputElement>(null);
     const [scrollTop, setScrollTop] = useState(0);
     const [viewportHeight, setViewportHeight] = useState(600);
@@ -473,6 +482,15 @@ export const VirtualDiffView = forwardRef<VirtualDiffHandle, VirtualDiffViewProp
     const cardInset = cards ? 12 : 0;
     const viewportWidth = scrollerWidth - 2 * cardInset;
     const [splitScrollX, setSplitScrollX] = useState(0);
+    // Split cells have one gutter and 26px padding. Unified rows may have
+    // two gutters, an 18px sign and 22px padding, but use the full viewport.
+    const gutterWidth = model.gutterDigits * charWidth + 20;
+    const splitWidth = model.maxSplitLineChars * charWidth + gutterWidth + 26;
+    const unifiedWidth = model.maxLineChars * charWidth + 2 * gutterWidth + 40;
+    const maxSplitScrollX =
+      model.split && !wrap
+        ? Math.ceil(Math.max(0, splitWidth - viewportWidth / 2, unifiedWidth - viewportWidth))
+        : 0;
     const [measureVersion, setMeasureVersion] = useState(0);
     const commentRef = useRef<HTMLDivElement>(null);
     const resizedHeight = useRef("");
@@ -500,10 +518,9 @@ export const VirtualDiffView = forwardRef<VirtualDiffHandle, VirtualDiffViewProp
     const [searchText, setSearchText] = useState("");
     const [matchCursor, setMatchCursor] = useState(0);
 
-    // Reset horizontal offset when switching models or layout modes.
-    useEffect(() => {
-      setSplitScrollX(0);
-    }, [model.split, wrap]);
+    useLayoutEffect(() => {
+      setSplitScrollX((prev) => Math.min(prev, maxSplitScrollX));
+    }, [maxSplitScrollX]);
 
     // Estimate characters per column for wrap height estimation.
     const gutterPx = Math.max(36, model.gutterDigits * 7.8 + 20);
@@ -534,11 +551,13 @@ export const VirtualDiffView = forwardRef<VirtualDiffHandle, VirtualDiffViewProp
       const sync = () => {
         setViewportHeight(el.clientHeight || 600);
         setScrollerWidth(el.clientWidth || 800);
+        setCharWidth(charRef.current?.getBoundingClientRect().width || 7.8);
       };
       sync();
       if (typeof ResizeObserver === "undefined") return;
       const observer = new ResizeObserver(sync);
       observer.observe(el);
+      if (charRef.current) observer.observe(charRef.current);
       return () => {
         observer.disconnect();
       };
@@ -818,14 +837,6 @@ export const VirtualDiffView = forwardRef<VirtualDiffHandle, VirtualDiffViewProp
       [searchOpen, setSearchOpen],
     );
 
-    // Compute max horizontal scroll width for split + nowrap synchronized scrolling.
-    const maxSplitScrollX = useMemo(() => {
-      if (!model.split || wrap) return 0;
-      const colWidth = Math.max(120, viewportWidth / 2 - gutterPx - 16);
-      const contentWidth = model.maxLineChars * 7.8 + 24;
-      return Math.max(0, Math.ceil(contentWidth - colWidth));
-    }, [model.split, wrap, viewportWidth, gutterPx, model.maxLineChars]);
-
     const handleWheel = useCallback(
       (event: WheelEvent<HTMLDivElement>) => {
         if (!model.split || wrap || maxSplitScrollX <= 0) return;
@@ -933,6 +944,7 @@ export const VirtualDiffView = forwardRef<VirtualDiffHandle, VirtualDiffViewProp
           node = (
             <UnifiedLineRow
               item={item}
+              syncScroll={model.split && !wrap}
               spans={hlController.getSpans(item.hlKey, item.text)}
               wrap={wrap}
               gutterDigits={anchor?.gutterDigits ?? model.gutterDigits}
@@ -1092,6 +1104,7 @@ export const VirtualDiffView = forwardRef<VirtualDiffHandle, VirtualDiffViewProp
           onScroll={handleScroll}
           onWheel={handleWheel}
         >
+          <span ref={charRef} aria-hidden="true" style={{ position: "absolute", width: "1ch" }} />
           <div className="dsh-diff-track" style={trackStyle}>
             <div className="dsh-diff-window" style={sliceStyle}>
               {renderedRows}

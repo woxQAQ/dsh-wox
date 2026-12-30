@@ -176,6 +176,7 @@ export interface FlatDiffModel {
   readonly fileAnchors: readonly FileAnchor[];
   readonly runs: ReadonlyMap<string, HighlightRun>;
   readonly maxLineChars: number;
+  readonly maxSplitLineChars: number;
   readonly gutterDigits: number;
   readonly split: boolean;
   readonly totalCodeLines: number;
@@ -381,6 +382,7 @@ export function buildFlatDiffModel(
   const fileAnchors: FileAnchor[] = [];
   const runs = new Map<string, HighlightRun>();
   let maxLineChars = 40;
+  let maxSplitLineChars: number | null = null;
   let maxLineNo = 99;
   let totalCodeLines = 0;
 
@@ -460,6 +462,7 @@ export function buildFlatDiffModel(
 
           for (const row of seg.rows) {
             if (row.text.length > maxLineChars) maxLineChars = row.text.length;
+            if (useSplit) maxSplitLineChars = Math.max(maxSplitLineChars ?? 0, row.text.length);
             if (row.old !== null) {
               fileHasOld = true;
               if (row.old > fileMaxLineNo) fileMaxLineNo = row.old;
@@ -625,8 +628,10 @@ export function buildFlatDiffModel(
     fileAnchors,
     runs,
     maxLineChars,
+    maxSplitLineChars: maxSplitLineChars ?? 0,
     gutterDigits: Math.max(2, String(maxLineNo).length),
-    split: requestedSplit,
+    // Collapsed and one-sided files contribute no split rows.
+    split: maxSplitLineChars !== null,
     totalCodeLines,
   };
 }
