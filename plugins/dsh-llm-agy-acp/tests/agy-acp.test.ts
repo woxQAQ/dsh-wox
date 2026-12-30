@@ -1,6 +1,6 @@
 /**
- * End-to-end behavioral tests exercising `AgyAdapter` + `AgyRuntime` +
- * `McpBridge` against an in-process fake `agy acp --process-per-session` peer.
+ * End-to-end behavioral tests exercising `AgyAcpAdapter` against an in-process
+ * fake `agy acp --process-per-session` peer.
  */
 
 import { afterEach, describe, expect, it } from "bun:test";
@@ -22,9 +22,8 @@ import { checkSessionLog, SessionId, type SessionEvent } from "@deepseek-ai/dsh-
 import { ArraySessionData, SessionDataService } from "@deepseek-ai/dsh-session-data";
 import { validateStoredEvents } from "@deepseek-ai/dsh-session-persistence";
 import { Session } from "@deepseek-ai/dsh-session-store";
-import { AgyAdapter } from "../src/adapter.ts";
+import { createAgyAcpAdapter, type AgyAcpAdapter } from "../src/adapter.ts";
 import { Config } from "../src/config.ts";
-import { AgyRuntime } from "../src/runtime.ts";
 import {
   AGY_STEP_END_EVENT,
   AGY_STEP_START_EVENT,
@@ -33,7 +32,7 @@ import {
 } from "../src/step-events.ts";
 import { createFakeAgyServer, type FakeAgyServer } from "./fake-agy.ts";
 
-const activeRuntimes: AgyRuntime[] = [];
+const activeAdapters: AgyAcpAdapter[] = [];
 const tempDirs: string[] = [];
 
 async function waitUntil(predicate: () => boolean, timeoutMs = 2_000): Promise<void> {
@@ -45,8 +44,8 @@ async function waitUntil(predicate: () => boolean, timeoutMs = 2_000): Promise<v
 }
 
 afterEach(async () => {
-  while (activeRuntimes.length > 0) {
-    await activeRuntimes.pop()!.dispose();
+  while (activeAdapters.length > 0) {
+    await activeAdapters.pop()!.dispose();
   }
   while (tempDirs.length > 0) {
     rmSync(tempDirs.pop()!, { recursive: true, force: true });
@@ -63,26 +62,35 @@ function makeHarness(
     cancelGraceMs?: number;
   } = {},
 ) {
-  const config = {
-    ...(Config({}) as Config),
-    parkSettleMs: 30,
-    keepAliveMs: 2_000,
-    warmup: false,
-    ...overrides,
-  };
   const warnings: string[] = [];
   const sessionEvents: Array<{ sessionId: string; type: string; data: Record<string, unknown> }> =
     [];
-  const runtime = new AgyRuntime({
-    config,
-    spawnAcp: fake.spawn,
-    canReadImages: () => opts.canReadImages ?? false,
-    readImage: opts.readImage,
+  const adapter = createAgyAcpAdapter({
+    config: {
+      parkSettleMs: 30,
+      keepAliveMs: 2_000,
+      ...overrides,
+    },
+    spawn: fake.spawn,
+    ...(opts.canReadImages || opts.readImage
+      ? {
+          images: {
+            available: () => opts.canReadImages ?? false,
+            read: async () => opts.readImage?.(),
+          },
+        }
+      : {}),
     ...(opts.cancelGraceMs !== undefined ? { cancelGraceMs: opts.cancelGraceMs } : {}),
     ...(opts.captureEvents
       ? {
-          appendSessionEvent: (sessionId, type, data) => {
-            sessionEvents.push({ sessionId, type, data });
+          sessions: {
+            onEvent: (sessionId, event) => {
+              sessionEvents.push({
+                sessionId,
+                type: event.type,
+                data: event.data as unknown as Record<string, unknown>,
+              });
+            },
           },
         }
       : {}),
@@ -91,8 +99,8 @@ function makeHarness(
       warn: (msg) => warnings.push(msg),
     },
   });
-  activeRuntimes.push(runtime);
-  return { runtime, adapter: new AgyAdapter(runtime), warnings, sessionEvents };
+  activeAdapters.push(adapter);
+  return { adapter, warnings, sessionEvents };
 }
 
 async function collectStream(iterable: AsyncIterable<StreamChunk>): Promise<StreamChunk[]> {
@@ -289,7 +297,7 @@ describe("dsh-llm-agy-acp end-to-end behavior", () => {
 
     expect(fake.sessionsCreated.length).toBe(2);
     expect(fake.prompts[2]?.sessionId).not.toBe(fake.prompts[0]?.sessionId);
-    const replayText = (fake.prompts[2]?.prompt[0] as { text: string }).text;
+    const replayText = (fake.prompts[2]?.prompt[0] as { text?: string } | undefined)?.text ?? "";
     expect(replayText).toContain("<dsh_history>");
     expect(replayText).toContain("Summary of earlier work.");
   });
@@ -949,21 +957,30 @@ describe("dsh-llm-agy-acp end-to-end behavior", () => {
         mode: "create",
       });
 
-      appendAgySessionEvent(session, TODO_WRITE_EVENT, {
-        todos: [{ content: "Inspect persistence contract", status: "in_progress" }],
+      appendAgySessionEvent(session, {
+        type: TODO_WRITE_EVENT,
+        data: {
+          todos: [{ content: "Inspect persistence contract", status: "in_progress" }],
+        },
       });
-      appendAgySessionEvent(session, AGY_STEP_START_EVENT, {
-        stepId: "agy_step_1",
-        tool: "run_command",
-        kind: "execute",
-        command: "git status -s",
-        status: "running",
+      appendAgySessionEvent(session, {
+        type: AGY_STEP_START_EVENT,
+        data: {
+          stepId: "agy_step_1",
+          tool: "run_command",
+          kind: "execute",
+          command: "git status -s",
+          status: "running",
+        },
       });
-      appendAgySessionEvent(session, AGY_STEP_END_EVENT, {
-        stepId: "agy_step_1",
-        status: "completed",
-        output: "clean",
-        exitCode: 0,
+      appendAgySessionEvent(session, {
+        type: AGY_STEP_END_EVENT,
+        data: {
+          stepId: "agy_step_1",
+          status: "completed",
+          output: "clean",
+          exitCode: 0,
+        },
       });
 
       const committed = await session.readEvents();
@@ -1163,7 +1180,7 @@ describe("dsh-llm-agy-acp end-to-end behavior", () => {
       matches: [{ event: startEv1, role: "start", location: closedStepLoc }],
       current: new Map(),
     });
-    expect((node1Interrupted?.data as { status: string }).status).toBe("stopped");
+    expect((node1Interrupted?.data as { status?: string } | undefined)?.status).toBe("stopped");
   });
 
   it("agy-step node view picks up late-patched primitives.DiffBlock for write_file and multi-edit steps", () => {
@@ -1581,7 +1598,7 @@ describe("dsh-llm-agy-acp end-to-end behavior", () => {
       return { stopReason: signal.aborted ? "cancelled" : "end_turn" };
     });
 
-    const { adapter, runtime } = makeHarness(fake);
+    const { adapter } = makeHarness(fake);
     const tools: ToolSchema[] = [
       {
         name: "ask_user_question",
@@ -1656,7 +1673,11 @@ describe("dsh-llm-agy-acp end-to-end behavior", () => {
       }),
     );
 
-    runtime.cancelSessionTurn(mainSessionId, "DSH turn ended");
+    await adapter.notify({
+      kind: "turn-end",
+      sessionId: mainSessionId,
+      reason: "DSH turn ended",
+    });
     await waitUntil(
       () =>
         promptAborted &&

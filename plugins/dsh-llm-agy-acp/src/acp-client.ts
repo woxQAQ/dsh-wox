@@ -1,28 +1,18 @@
 /**
- * Long-lived `agy acp --process-per-session` stdio client.
+ * Long-lived `agy acp --process-per-session` stdio client exposing handle-scoped
+ * `AcpSession` objects.
  *
  * One front process multiplexes all concurrent sessions (main chat, subagents,
- * title generation, compaction), routing `session/update` notifications and
- * `session/request_permission` requests by `sessionId`.
+ * title generation, compaction), keeping raw ACP `sessionId` strings and
+ * JSON-RPC error translation encapsulated behind the `AcpSession` seam.
  */
 
-import type { Readable, Writable } from "node:stream";
-import { JsonRpcPeer, JsonRpcRemoteError } from "./jsonrpc.ts";
+import { LlmError } from "@deepseek-ai/dsh-llm";
+import { JsonRpcClosedError, JsonRpcPeer, JsonRpcRemoteError } from "./jsonrpc.ts";
+import type { McpServerEndpoint } from "./mcp-bridge.ts";
+import type { AcpChild, AcpSpawner } from "./spawner.ts";
 
-export interface AcpChild {
-  stdin: Writable;
-  stdout: Readable;
-  exited: Promise<{ code: number | null; signal: string | null }>;
-  waitForExit?: () => Promise<unknown>;
-  terminate(): void;
-  stderrTail(): string;
-}
-
-export type AcpSpawner = (
-  argv: readonly string[],
-  cwd: string,
-  env?: Readonly<NodeJS.ProcessEnv>,
-) => AcpChild;
+export type { AcpChild, AcpSpawner } from "./spawner.ts";
 
 export interface AcpToolLocation {
   path?: string;
@@ -92,20 +82,28 @@ export interface AcpSessionUpdate {
   [key: string]: unknown;
 }
 
-export interface AcpPermissionRequest {
-  sessionId: string;
-  toolCall?: {
-    toolCallId?: string;
-    name?: string;
-    title?: string;
-    kind?: string;
-    locations?: AcpToolLocation[];
-    rawInput?: unknown;
-    mcpServerName?: string;
-    mcpToolName?: string;
-    _meta?: AcpToolCallMeta;
+/** Permission request already matched to its owning `AcpSession` handle. */
+export interface AcpScopedPermissionRequest {
+  readonly toolCall?: {
+    readonly toolCallId?: string;
+    readonly name?: string;
+    readonly title?: string;
+    readonly kind?: string;
+    readonly locations?: readonly AcpToolLocation[];
+    readonly rawInput?: unknown;
+    readonly mcpServerName?: string;
+    readonly mcpToolName?: string;
+    readonly _meta?: AcpToolCallMeta;
   };
-  options: { optionId: string; name?: string; kind: string }[];
+  readonly options: readonly {
+    readonly optionId: string;
+    readonly name?: string;
+    readonly kind: string;
+  }[];
+}
+
+interface RawAcpPermissionRequest extends AcpScopedPermissionRequest {
+  readonly sessionId: string;
 }
 
 export type AcpPermissionOutcome =
@@ -114,7 +112,9 @@ export type AcpPermissionOutcome =
 
 export interface AcpSessionListener {
   onUpdate(update: AcpSessionUpdate): void;
-  onPermission?(request: AcpPermissionRequest): AcpPermissionOutcome | undefined;
+  onPermission?(request: AcpScopedPermissionRequest): AcpPermissionOutcome | undefined;
+  onConfigOptions?(options: readonly AcpConfigOption[]): void;
+  onClosed?(error: LlmError): void;
 }
 
 export interface AcpAvailableModel {
@@ -122,7 +122,7 @@ export interface AcpAvailableModel {
   name?: string;
 }
 
-export interface AcpNewSessionResult {
+interface AcpNewSessionResult {
   sessionId: string;
   configOptions?: AcpConfigOption[];
   models?: {
@@ -157,6 +157,30 @@ export interface AcpInitializeResult {
   [key: string]: unknown;
 }
 
+export interface AcpSessionSpec {
+  readonly cwd: string;
+  readonly mcpServer?: McpServerEndpoint | undefined;
+  readonly systemAppend?: string | undefined;
+}
+
+/**
+ * Handle-scoped ACP session encapsulating raw `sessionId`, live `configOptions`,
+ * and RPC error translation.
+ */
+export interface AcpSession {
+  readonly alive: boolean;
+  readonly configOptions: readonly AcpConfigOption[];
+  readonly availableModels: readonly AcpAvailableModel[] | undefined;
+  setConfigOption(
+    configId: string,
+    value: string,
+    signal?: AbortSignal,
+  ): Promise<readonly AcpConfigOption[]>;
+  prompt(blocks: readonly unknown[]): Promise<AcpPromptResult>;
+  cancel(): void;
+  close(): Promise<void>;
+}
+
 export interface AcpClientOptions {
   argv: readonly string[];
   cwd: string;
@@ -167,13 +191,61 @@ export interface AcpClientOptions {
   log?: (message: string) => void;
 }
 
+interface SessionEntry {
+  readonly id: string;
+  readonly listener: AcpSessionListener;
+  configOptions: readonly AcpConfigOption[];
+  closed: boolean;
+}
+
+/** Normalize ACP / JSON-RPC transport and remote errors into typed DSH `LlmError`s. */
+export function mapAcpError(error: unknown): LlmError {
+  if (error instanceof LlmError) return error;
+  const message = error instanceof Error ? error.message : String(error);
+  const lower = message.toLowerCase();
+
+  if (error instanceof JsonRpcClosedError) {
+    return new LlmError(message, "TRANSPORT", { cause: error });
+  }
+  if (error instanceof JsonRpcRemoteError) {
+    if (
+      lower.includes("unauthenticated") ||
+      lower.includes("not logged in") ||
+      lower.includes("login")
+    ) {
+      return new LlmError(message, "AUTH", { cause: error });
+    }
+    if (lower.includes("quota") || lower.includes("exhausted your capacity")) {
+      return new LlmError(message, "QUOTA", { cause: error });
+    }
+    if (
+      lower.includes("resource_exhausted") ||
+      lower.includes("rate limit") ||
+      lower.includes("429")
+    ) {
+      return new LlmError(message, "RATE_LIMIT", { cause: error });
+    }
+    if (lower.includes("invalid argument") || lower.includes("invalid_argument")) {
+      return new LlmError(message, "INVALID_REQUEST", { cause: error });
+    }
+    return new LlmError(message, "SERVER", { cause: error });
+  }
+  if (lower.includes("no response within") || lower.includes("timeout")) {
+    return new LlmError(message, "TIMEOUT", { cause: error });
+  }
+  if (lower.includes("enoent") || lower.includes("spawn")) {
+    return new LlmError(`Failed to spawn agy CLI: ${message}`, "TRANSPORT", { cause: error });
+  }
+  return new LlmError(message, "TRANSPORT", { cause: error instanceof Error ? error : undefined });
+}
+
 export class AcpClient {
-  private readonly listeners = new Map<string, AcpSessionListener>();
-  private readonly exitListeners = new Set<(error: Error) => void>();
+  private readonly sessions = new Map<string, SessionEntry>();
+  private readonly exitListeners = new Set<(error: LlmError) => void>();
   private child: AcpChild | undefined;
   private childExit: Promise<void> = Promise.resolve();
   private peer: JsonRpcPeer | undefined;
-  private exitError: Error | undefined;
+  private exitError: LlmError | undefined;
   initializeResult: AcpInitializeResult | undefined;
 
   constructor(private readonly options: AcpClientOptions) {}
@@ -199,7 +271,7 @@ export class AcpClient {
     return this.initializeResult?.agentCapabilities?.promptCapabilities?.image === true;
   }
 
-  onExit(listener: (error: Error) => void): () => void {
+  onExit(listener: (error: LlmError) => void): () => void {
     this.exitListeners.add(listener);
     return () => this.exitListeners.delete(listener);
   }
@@ -226,18 +298,22 @@ export class AcpClient {
       peer.close(error);
       this.fail(error);
     });
-    this.initializeResult = await peer.request<AcpInitializeResult>(
-      "initialize",
-      {
-        protocolVersion: 1,
-        clientCapabilities: {},
-        clientInfo: {
-          name: this.options.clientName,
-          version: this.options.clientVersion,
+    try {
+      this.initializeResult = await peer.request<AcpInitializeResult>(
+        "initialize",
+        {
+          protocolVersion: 1,
+          clientCapabilities: {},
+          clientInfo: {
+            name: this.options.clientName,
+            version: this.options.clientVersion,
+          },
         },
-      },
-      { timeoutMs },
-    );
+        { timeoutMs },
+      );
+    } catch (error) {
+      throw mapAcpError(error);
+    }
   }
 
   stop(graceMs = 5_000): Promise<void> {
@@ -261,44 +337,111 @@ export class AcpClient {
     });
   }
 
-  async newSession(
-    params: Record<string, unknown>,
+  /**
+   * Atomically open a new ACP session and return its handle. If aborted during
+   * the handshake race, closes the remote session automatically without leaking.
+   */
+  async openSession(
+    spec: AcpSessionSpec,
     listener: AcpSessionListener,
     timeoutMs: number,
     signal?: AbortSignal,
-  ): Promise<AcpNewSessionResult> {
-    const result = await this.link().request<AcpNewSessionResult>("session/new", params, {
-      timeoutMs,
-      signal,
-    });
-    this.listeners.set(result.sessionId, listener);
-    return result;
+  ): Promise<AcpSession> {
+    const params: Record<string, unknown> = {
+      cwd: spec.cwd,
+      mcpServers: spec.mcpServer !== undefined ? [spec.mcpServer] : [],
+      ...(spec.systemAppend !== undefined &&
+      spec.systemAppend.length > 0 &&
+      this.supportsSystemPromptAppend
+        ? { _meta: { antigravity: { systemPrompt: { append: spec.systemAppend } } } }
+        : {}),
+    };
+
+    let result: AcpNewSessionResult;
+    try {
+      result = await this.link().request<AcpNewSessionResult>("session/new", params, {
+        timeoutMs,
+        signal,
+      });
+    } catch (error) {
+      if (signal?.aborted === true) throw new LlmError("Request aborted", "ABORTED");
+      throw mapAcpError(error);
+    }
+
+    if (signal?.aborted === true || !this.alive) {
+      await this.closeSessionById(result.sessionId);
+      throw new LlmError("Request aborted", "ABORTED");
+    }
+
+    const entry: SessionEntry = {
+      id: result.sessionId,
+      listener,
+      configOptions: result.configOptions ?? [],
+      closed: false,
+    };
+    this.sessions.set(entry.id, entry);
+
+    const availableModels = result.models?.availableModels;
+    const isClientAlive = (): boolean => this.alive;
+    const getLink = (): JsonRpcPeer => this.link();
+    const notifyCancel = (): void => {
+      this.peer?.notify("session/cancel", { sessionId: entry.id });
+    };
+    const closeRemote = (): Promise<void> => {
+      this.sessions.delete(entry.id);
+      return this.closeSessionById(entry.id);
+    };
+
+    return {
+      get alive(): boolean {
+        return !entry.closed && isClientAlive();
+      },
+      get configOptions(): readonly AcpConfigOption[] {
+        return entry.configOptions;
+      },
+      availableModels,
+      setConfigOption: async (configId, value, reqSignal) => {
+        if (entry.closed) {
+          throw new LlmError("ACP session is closed", "TRANSPORT");
+        }
+        try {
+          const res = await getLink().request<{ configOptions?: AcpConfigOption[] }>(
+            "session/set_config_option",
+            { sessionId: entry.id, configId, value },
+            { timeoutMs: 30_000, signal: reqSignal },
+          );
+          entry.configOptions = res?.configOptions ?? [];
+          return entry.configOptions;
+        } catch (error) {
+          if (reqSignal?.aborted === true) throw new LlmError("Request aborted", "ABORTED");
+          throw mapAcpError(error);
+        }
+      },
+      prompt: async (blocks) => {
+        if (entry.closed) {
+          throw new LlmError("ACP session is closed", "TRANSPORT");
+        }
+        try {
+          return await getLink().request<AcpPromptResult>("session/prompt", {
+            sessionId: entry.id,
+            prompt: blocks,
+          });
+        } catch (error) {
+          throw mapAcpError(error);
+        }
+      },
+      cancel: () => {
+        if (!entry.closed) notifyCancel();
+      },
+      close: async () => {
+        if (entry.closed) return;
+        entry.closed = true;
+        await closeRemote();
+      },
+    };
   }
 
-  async setConfigOption(
-    sessionId: string,
-    configId: string,
-    value: string,
-    signal?: AbortSignal,
-  ): Promise<AcpConfigOption[]> {
-    const result = await this.link().request<{ configOptions?: AcpConfigOption[] }>(
-      "session/set_config_option",
-      { sessionId, configId, value },
-      { timeoutMs: 30_000, signal },
-    );
-    return result?.configOptions ?? [];
-  }
-
-  prompt(sessionId: string, prompt: readonly unknown[]): Promise<AcpPromptResult> {
-    return this.link().request<AcpPromptResult>("session/prompt", { sessionId, prompt });
-  }
-
-  cancel(sessionId: string): void {
-    this.peer?.notify("session/cancel", { sessionId });
-  }
-
-  async closeSession(sessionId: string): Promise<void> {
-    this.listeners.delete(sessionId);
+  private async closeSessionById(sessionId: string): Promise<void> {
     if (!this.alive) return;
     try {
       await this.link().request("session/close", { sessionId }, { timeoutMs: 10_000 });
@@ -309,28 +452,55 @@ export class AcpClient {
 
   private link(): JsonRpcPeer {
     if (this.peer === undefined || this.peer.isClosed || this.exitError !== undefined) {
-      throw new Error(`ACP link unavailable${this.exitError ? `: ${this.exitError.message}` : ""}`);
+      throw new LlmError(
+        `ACP link unavailable${this.exitError ? `: ${this.exitError.message}` : ""}`,
+        "TRANSPORT",
+      );
     }
     return this.peer;
   }
 
   private fail(error: Error): void {
     if (this.exitError !== undefined) return;
-    this.exitError = error;
-    for (const listener of this.exitListeners) listener(error);
+    const mapped = mapAcpError(error);
+    this.exitError = mapped;
+    const open = [...this.sessions.values()];
+    this.sessions.clear();
+    for (const entry of open) {
+      entry.closed = true;
+      entry.listener.onClosed?.(mapped);
+    }
+    for (const listener of this.exitListeners) listener(mapped);
   }
 
   private onNotification(method: string, params: unknown): void {
     if (method !== "session/update") return;
     const record = params as { sessionId?: string; update?: AcpSessionUpdate };
     if (record.sessionId === undefined || record.update === undefined) return;
-    this.listeners.get(record.sessionId)?.onUpdate(record.update);
+    const entry = this.sessions.get(record.sessionId);
+    if (entry === undefined || entry.closed) return;
+    if (
+      record.update.sessionUpdate === "config_option_update" &&
+      Array.isArray(record.update.configOptions)
+    ) {
+      entry.configOptions = record.update.configOptions;
+      entry.listener.onConfigOptions?.(entry.configOptions);
+    }
+    entry.listener.onUpdate(record.update);
   }
 
   private onRequest(method: string, params: unknown): unknown {
     if (method === "session/request_permission") {
-      const request = params as AcpPermissionRequest;
-      const outcome = this.listeners.get(request.sessionId)?.onPermission?.(request);
+      const request = params as RawAcpPermissionRequest;
+      const entry = this.sessions.get(request.sessionId);
+      if (entry === undefined || entry.closed) {
+        return { outcome: { outcome: "cancelled" } };
+      }
+      const scoped: AcpScopedPermissionRequest = {
+        ...(request.toolCall !== undefined ? { toolCall: request.toolCall } : {}),
+        options: request.options,
+      };
+      const outcome = entry.listener.onPermission?.(scoped);
       return { outcome: outcome ?? { outcome: "cancelled" } };
     }
     this.options.log?.(`acp: refused unsupported agent request ${method}`);

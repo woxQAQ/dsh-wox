@@ -1,12 +1,13 @@
 /**
  * Loopback Streamable HTTP MCP server exposing supplemental DSH tools to `agy`.
  *
- * Each ACP session gets an isolated `/mcp/<tenantKey>` endpoint guarded by a
- * per-session bearer token. `tools/call` streams SSE immediately and emits
- * periodic keepalive/progress frames so long-running DSH tools (subagents,
- * approvals, builds) never hit HTTP header timeouts.
+ * Each ACP session mounts an isolated `McpTenant` handle (`/mcp/<tenantKey>`)
+ * guarded by a per-session bearer token. `tools/call` streams SSE immediately
+ * and emits periodic keepalive/progress frames so long-running DSH tools
+ * (subagents, approvals, builds) never hit HTTP header timeouts.
  */
 
+import { randomBytes } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 
@@ -25,22 +26,47 @@ export interface BridgeToolResult {
   isError?: boolean;
 }
 
-export interface BridgeCallRequest {
-  tenantKey: string;
-  name: string;
-  arguments: Record<string, unknown>;
-  signal: AbortSignal;
+export interface McpToolCall {
+  readonly name: string;
+  readonly arguments: Record<string, unknown>;
+  readonly signal: AbortSignal;
 }
 
-export interface BridgeRouter {
-  authorize(tenantKey: string, bearerToken: string | undefined): boolean;
-  listTools(tenantKey: string): BridgeTool[];
-  callTool(request: BridgeCallRequest): Promise<BridgeToolResult>;
+export interface McpTenantHandler {
+  listTools(): readonly BridgeTool[];
+  callTool(call: McpToolCall): Promise<BridgeToolResult>;
+}
+
+export interface McpServerEndpoint {
+  readonly type: "http";
+  readonly name: string;
+  readonly url: string;
+  readonly headers: readonly { readonly name: string; readonly value: string }[];
+}
+
+/**
+ * Handle-scoped MCP tenant encapsulating routing credentials, handshake state,
+ * and open SSE responses for one ACP session.
+ */
+export interface McpTenant {
+  readonly endpoint: McpServerEndpoint;
+  readonly hasHandshake: boolean;
+  dispose(): void;
 }
 
 export interface McpBridgeOptions {
   keepAliveMs: number;
   log?: (message: string) => void;
+}
+
+interface TenantEntry {
+  readonly key: string;
+  readonly secret: string;
+  readonly serverName: string;
+  readonly handler: McpTenantHandler;
+  readonly openResponses: Set<ServerResponse>;
+  hasHandshake: boolean;
+  disposed: boolean;
 }
 
 interface RpcRequest {
@@ -57,25 +83,50 @@ export class McpBridge {
   private starting: Promise<void> | undefined;
   private closed = false;
   private port = 0;
-  private readonly openResponses = new Set<ServerResponse>();
-  private readonly handshakes = new Set<string>();
+  private readonly tenants = new Map<string, TenantEntry>();
 
-  constructor(
-    private readonly router: BridgeRouter,
-    private readonly options: McpBridgeOptions,
-  ) {}
+  constructor(private readonly options: McpBridgeOptions) {}
 
   get url(): string {
     return `http://127.0.0.1:${this.port}/mcp`;
   }
 
-  async start(): Promise<void> {
-    if (this.closed) throw new Error("MCP bridge was closed");
-    if (this.server !== undefined) return;
-    this.starting ??= this.listenOnce().finally(() => {
-      this.starting = undefined;
-    });
-    return this.starting;
+  /** Lazily start the loopback server and mount an authenticated tenant handle. */
+  async mountTenant(serverName: string, handler: McpTenantHandler): Promise<McpTenant> {
+    await this.start();
+    const key = randomBytes(16).toString("hex");
+    const secret = randomBytes(24).toString("hex");
+    const entry: TenantEntry = {
+      key,
+      secret,
+      serverName,
+      handler,
+      openResponses: new Set(),
+      hasHandshake: false,
+      disposed: false,
+    };
+    this.tenants.set(key, entry);
+
+    const endpoint: McpServerEndpoint = {
+      type: "http",
+      name: serverName,
+      url: `${this.url}/${key}`,
+      headers: [{ name: "Authorization", value: `Bearer ${secret}` }],
+    };
+
+    return {
+      endpoint,
+      get hasHandshake(): boolean {
+        return !entry.disposed && entry.hasHandshake;
+      },
+      dispose: (): void => {
+        if (entry.disposed) return;
+        entry.disposed = true;
+        this.tenants.delete(key);
+        for (const res of entry.openResponses) res.destroy();
+        entry.openResponses.clear();
+      },
+    };
   }
 
   async close(): Promise<void> {
@@ -85,20 +136,24 @@ export class McpBridge {
     }
     const server = this.server;
     this.server = undefined;
-    for (const res of this.openResponses) res.destroy();
-    this.openResponses.clear();
-    this.handshakes.clear();
+    for (const entry of this.tenants.values()) {
+      entry.disposed = true;
+      for (const res of entry.openResponses) res.destroy();
+      entry.openResponses.clear();
+    }
+    this.tenants.clear();
     if (server !== undefined) {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
   }
 
-  hasHandshake(tenantKey: string): boolean {
-    return this.handshakes.has(tenantKey);
-  }
-
-  forgetTenant(tenantKey: string | undefined): void {
-    if (tenantKey !== undefined) this.handshakes.delete(tenantKey);
+  private async start(): Promise<void> {
+    if (this.closed) throw new Error("MCP bridge was closed");
+    if (this.server !== undefined) return;
+    this.starting ??= this.listenOnce().finally(() => {
+      this.starting = undefined;
+    });
+    return this.starting;
   }
 
   private async listenOnce(): Promise<void> {
@@ -155,7 +210,8 @@ export class McpBridge {
     const bearer = authHeader?.startsWith("Bearer ")
       ? authHeader.slice("Bearer ".length)
       : undefined;
-    if (!this.router.authorize(tenantKey, bearer)) {
+    const tenant = this.tenants.get(tenantKey);
+    if (tenant === undefined || tenant.disposed || bearer !== tenant.secret) {
       res.writeHead(401).end();
       return;
     }
@@ -193,15 +249,15 @@ export class McpBridge {
 
     const call = requests.find((r) => r.method === "tools/call");
     if (call !== undefined && requests.length === 1) {
-      await this.handleCall(res, call, tenantKey);
+      await this.handleCall(res, call, tenant);
       return;
     }
 
-    const replies = await Promise.all(requests.map((r) => this.answer(r, tenantKey)));
+    const replies = await Promise.all(requests.map((r) => this.answer(r, tenant)));
     writeJson(res, 200, Array.isArray(body) ? replies : replies[0]);
   }
 
-  private async answer(request: RpcRequest, tenantKey: string): Promise<unknown> {
+  private async answer(request: RpcRequest, tenant: TenantEntry): Promise<unknown> {
     const reply = (result: unknown): unknown => ({ jsonrpc: "2.0", id: request.id, result });
     switch (request.method) {
       case "initialize": {
@@ -210,18 +266,18 @@ export class McpBridge {
           typeof params.protocolVersion === "string"
             ? params.protocolVersion
             : MCP_PROTOCOL_VERSION;
-        this.handshakes.add(tenantKey);
+        tenant.hasHandshake = true;
         return reply({
           protocolVersion: version,
           capabilities: { tools: { listChanged: false } },
-          serverInfo: { name: "dsh", version: "0.1.0" },
+          serverInfo: { name: tenant.serverName, version: "0.1.0" },
           instructions: "Supplemental tools owned by DeepSeek Harness.",
         });
       }
       case "ping":
         return reply({});
       case "tools/list":
-        return reply({ tools: this.router.listTools(tenantKey) });
+        return reply({ tools: [...tenant.handler.listTools()] });
       case "resources/list":
         return reply({ resources: [] });
       case "resources/templates/list":
@@ -246,7 +302,7 @@ export class McpBridge {
   private async handleCall(
     res: ServerResponse,
     request: RpcRequest,
-    tenantKey: string,
+    tenant: TenantEntry,
   ): Promise<void> {
     const params = isRecord(request.params) ? request.params : {};
     const meta = isRecord(params._meta) ? params._meta : {};
@@ -260,12 +316,12 @@ export class McpBridge {
       connection: "keep-alive",
     });
     res.flushHeaders();
-    this.openResponses.add(res);
+    tenant.openResponses.add(res);
 
     const controller = new AbortController();
     let settled = false;
     const onClose = (): void => {
-      this.openResponses.delete(res);
+      tenant.openResponses.delete(res);
       if (!settled) controller.abort(new Error("MCP client disconnected"));
     };
     res.on("close", onClose);
@@ -291,8 +347,7 @@ export class McpBridge {
 
     let result: BridgeToolResult;
     try {
-      result = await this.router.callTool({
-        tenantKey,
+      result = await tenant.handler.callTool({
         name,
         arguments: args,
         signal: controller.signal,
@@ -311,7 +366,7 @@ export class McpBridge {
       writeEvent(res, { jsonrpc: "2.0", id: request.id, result });
       res.end();
     }
-    this.openResponses.delete(res);
+    tenant.openResponses.delete(res);
     res.off("close", onClose);
   }
 }

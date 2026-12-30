@@ -14,24 +14,28 @@ Minimal DeepSeek Harness (`dsh`) LLM provider driving the local `agy` CLI from `
 
 ```mermaid
 flowchart LR
-    DSH["DSH Agent Loop (LlmAdapter)"] -->|stream| RT["AgyRuntime"]
-    RT -->|ACP v1 stdio| AGY["agy acp --process-per-session"]
+    DSH["DSH Agent Loop (LlmAdapter)"] -->|stream| ADP["AgyAcpAdapter"]
+    ADP --> CONV["Conversation (6-State FSM)"]
+    CONV -->|AcpSession handle| AGY["agy acp --process-per-session"]
     AGY -.->|"Native built-in tools"| WS["Workspace / Shell"]
-    AGY -->|"HTTP MCP (Bearer)"| MCP["McpBridge (127.0.0.1)"]
-    MCP -->|"park / resume"| RT
+    AGY -->|"HTTP MCP (Bearer)"| MCP["McpBridge -> McpTenant (127.0.0.1)"]
+    MCP -->|"park / resume / detach"| CONV
 ```
 
 ### Module Layout
 
-- `src/config.ts` — Schemastery configuration schema (`Config`) and live-value readers.
-- `src/jsonrpc.ts` — Bidirectional newline-delimited JSON-RPC 2.0 peer (`JsonRpcPeer`).
-- `src/acp-client.ts` — Long-lived `agy acp --process-per-session` process owner (`AcpClient`).
-- `src/catalog.ts` — Dynamic model & per-model reasoning effort catalog (`ModelCatalog`).
-- `src/mcp-bridge.ts` — Loopback Streamable HTTP/SSE MCP server (`McpBridge`).
-- `src/protocol.ts` — Pure request projection, tool filtering/compaction, symlink-aware permission gate, and in-band error notice classification.
-- `src/turn.ts` — Per-turn stream pump (`AcpTurn`) bridging ACP updates and parked MCP calls to DSH `StreamChunk`s.
-- `src/runtime.ts` — Session lifecycle, incremental reuse vs `<dsh_history>` rebuild, and idle/LRU eviction (`AgyRuntime`).
-- `src/adapter.ts` & `src/index.ts` — DSH `LlmAdapter` (`AgyAdapter`) and Cordis plugin entry (`llm-agy-acp`).
+- `src/index.ts` — Thin Cordis plugin entry (`llm-agy-acp`) wiring lifecycle events and host capabilities onto `AgyAcpAdapter`.
+- `src/adapter.ts` — Deep external module (`AgyAcpAdapter` / `createAgyAcpAdapter`) implementing DSH `LlmAdapter` + `warmup` / `notify` / `dispose`, owning the shared ACP client, MCP bridge, catalog, and LRU/TTL pool.
+- `src/conversation.ts` — Single-conversation state machine (`cold | idle | streaming | parked | settling | detached`) owning serialization, turn streaming, and parked MCP detach/recovery.
+- `src/prompt-codec.ts` — Pure request projection, incremental vs `<dsh_history>` planning, tool compaction/delta, and output bounding.
+- `src/permission-gate.ts` — Reported tool-call identity tracking and symlink-aware `sandbox:policy` + MCP permission gate.
+- `src/native-steps.ts` — Native built-in tool step & `plan` tracker emitting durable session events or fallback reasoning traces.
+- `src/notice-filter.ts` — In-band `⚠` warning/error notice buffer and `LlmError` classifier.
+- `src/usage-tracker.ts` — Exact per-step `TurnUsageTracker` and fallback usage normalization.
+- `src/acp-client.ts` & `src/jsonrpc.ts` — Long-lived `agy acp` NDJSON peer exposing handle-scoped `AcpSession` objects.
+- `src/mcp-bridge.ts` — Loopback Streamable HTTP/SSE MCP server exposing handle-scoped `McpTenant` objects.
+- `src/spawner.ts` — `AcpSpawner` adapters (`createSubprocessSpawner` and Node `child_process` fallback).
+- `src/catalog.ts`, `src/config.ts`, `src/step-events.ts`, `src/client.js` — Dynamic model catalog, Schemastery `Config`, durable session event contract, and browser step renderer.
 
 ## Configuration
 

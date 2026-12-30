@@ -1,12 +1,11 @@
 /**
- * Session event contract bridging Antigravity ACP native tool steps and plan
- * checklists onto DSH's durable session log for first-class rendering in the
- * conversation panel (in both standard and PTC modes).
+ * Durable session event contract bridging Antigravity ACP native tool steps
+ * and plan checklists onto DSH's session log for conversation panel rendering
+ * (`src/client.js`) across both standard and PTC modes.
  */
 
 import type { Session } from "@deepseek-ai/dsh-session";
 import { appendPluginRecord } from "@deepseek-ai/dsh-session-store";
-import type { AcpSessionUpdate } from "./acp-client.ts";
 
 export const AGY_STEP_START_EVENT = "plugin:llm-agy-acp/step-start";
 export const AGY_STEP_END_EVENT = "plugin:llm-agy-acp/step-end";
@@ -84,14 +83,17 @@ export interface AgyTodoItem {
   readonly status: "pending" | "in_progress" | "completed";
 }
 
-export type SessionEventAppender = (
-  sessionId: string,
-  type: AgySessionEventType,
-  data: Record<string, unknown>,
-) => void;
+/** Strongly-typed durable session record emitted by Antigravity turns. */
+export type AgySessionEvent =
+  | { readonly type: typeof AGY_STEP_START_EVENT; readonly data: AgyStepStartPayload }
+  | { readonly type: typeof AGY_STEP_END_EVENT; readonly data: AgyStepEndPayload }
+  | {
+      readonly type: typeof TODO_WRITE_EVENT;
+      readonly data: { readonly todos: readonly AgyTodoItem[] };
+    };
 
 /**
- * Commit one Antigravity session event onto a live DSH `Session`.
+ * Commit one Antigravity session record onto a live DSH `Session`.
  *
  * Unknown event types written via `session.append()` omit `ignorable: true` and
  * cause DSH's persistence reader (`validateStoredEvents`) to refuse reloading
@@ -99,53 +101,19 @@ export type SessionEventAppender = (
  * through `appendPluginRecord()`, which stamps `ignorable: true` on the durable
  * envelope, while known built-in events (`todo/write`) use `session.append()`.
  */
-export function appendAgySessionEvent(
-  session: Session,
-  type: AgySessionEventType,
-  data: Record<string, unknown>,
-): void {
-  if (type === AGY_STEP_START_EVENT) {
-    appendPluginRecord(session, AGY_STEP_START_EVENT, data as unknown as AgyStepStartPayload);
+export function appendAgySessionEvent(session: Session, event: AgySessionEvent): void {
+  if (event.type === AGY_STEP_START_EVENT) {
+    appendPluginRecord(session, AGY_STEP_START_EVENT, event.data);
     return;
   }
-  if (type === AGY_STEP_END_EVENT) {
-    appendPluginRecord(session, AGY_STEP_END_EVENT, data as unknown as AgyStepEndPayload);
+  if (event.type === AGY_STEP_END_EVENT) {
+    appendPluginRecord(session, AGY_STEP_END_EVENT, event.data);
     return;
   }
-  if (type === TODO_WRITE_EVENT && typeof session.append === "function") {
+  if (typeof session.append === "function") {
     (session as unknown as { append(eventType: string, payload: unknown): unknown }).append(
       TODO_WRITE_EVENT,
-      data,
+      event.data,
     );
   }
-}
-
-/** Normalize an ACP terminal tool status string into our closed step status union. */
-export function normalizeStepStatus(
-  rawStatus: string | undefined,
-): Exclude<AgyStepStatus, "running"> {
-  const lower = rawStatus?.toLowerCase();
-  if (lower === "failed" || lower === "error" || lower === "refused") return "failed";
-  if (lower === "cancelled" || lower === "canceled") return "cancelled";
-  return "completed";
-}
-
-/** Map ACP `plan` entries onto DSH's native `todo/write` checklist items. */
-export function parsePlanTodos(update: AcpSessionUpdate): AgyTodoItem[] | undefined {
-  if (update.sessionUpdate !== "plan" || !Array.isArray(update.entries)) return undefined;
-  const todos: AgyTodoItem[] = [];
-  for (const entry of update.entries) {
-    if (entry === null || typeof entry !== "object") continue;
-    const content = typeof entry.content === "string" ? entry.content.trim() : "";
-    if (content.length === 0) continue;
-    const raw = typeof entry.status === "string" ? entry.status.toLowerCase() : "pending";
-    const status: AgyTodoItem["status"] =
-      raw === "completed" || raw === "done"
-        ? "completed"
-        : raw === "in_progress" || raw === "in-progress" || raw === "running"
-          ? "in_progress"
-          : "pending";
-    todos.push({ content, status });
-  }
-  return todos;
 }
