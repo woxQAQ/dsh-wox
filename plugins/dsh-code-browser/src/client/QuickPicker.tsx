@@ -17,6 +17,7 @@ import {
 } from "../shared.ts";
 import { fetchFileSearch, postLspAction } from "./api.ts";
 import { BrowserFileIcon, SymbolKindBadge } from "./icons.tsx";
+import { movePickerSelection, visiblePickerItems } from "./keyboard.ts";
 import type { CodeBrowserTranslate } from "./locales.ts";
 import type { QuickPickerMode } from "./state.ts";
 
@@ -118,7 +119,7 @@ export const QuickPicker = memo(function QuickPicker({
       })
         .then((res) => {
           if (controller.signal.aborted) return;
-          setFileMatches(res.matches);
+          setFileMatches(visiblePickerItems("files", res.matches));
           setSelectedIndex(0);
           setLoading(false);
         })
@@ -145,7 +146,7 @@ export const QuickPicker = memo(function QuickPicker({
         .then((res) => {
           if (controller.signal.aborted) return;
           if (res.action === "workspaceSymbols") {
-            setWsMatches(res.symbols);
+            setWsMatches(visiblePickerItems("ws-symbols", res.symbols));
             setSelectedIndex(0);
           }
           setLoading(false);
@@ -163,12 +164,13 @@ export const QuickPicker = memo(function QuickPicker({
   const filteredDocSymbols = useMemo(() => {
     if (effective.mode !== "doc-symbols") return [];
     const flat = flattenDocSymbols(documentSymbols);
-    if (effective.query.length === 0) return flat;
-    return flat
+    if (effective.query.length === 0) return visiblePickerItems("doc-symbols", flat);
+    const matches = flat
       .map((item) => ({ item, score: fuzzyScore(effective.query, item.symbol.name) }))
       .filter((entry) => entry.score >= 0)
       .sort((a, b) => b.score - a.score)
       .map((entry) => entry.item);
+    return visiblePickerItems("doc-symbols", matches);
   }, [effective.mode, effective.query, documentSymbols]);
 
   const parsedLineNumber = useMemo(() => {
@@ -260,12 +262,11 @@ export const QuickPicker = memo(function QuickPicker({
               if (e.key === "Escape") {
                 e.preventDefault();
                 onClose();
-              } else if (e.key === "ArrowDown") {
+              } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
                 e.preventDefault();
-                if (itemCount > 0) setSelectedIndex((safeSelected + 1) % itemCount);
-              } else if (e.key === "ArrowUp") {
-                e.preventDefault();
-                if (itemCount > 0) setSelectedIndex((safeSelected - 1 + itemCount) % itemCount);
+                setSelectedIndex(
+                  movePickerSelection(safeSelected, itemCount, e.key === "ArrowDown" ? 1 : -1),
+                );
               } else if (e.key === "Enter") {
                 e.preventDefault();
                 commitSelection(safeSelected);
@@ -298,7 +299,7 @@ export const QuickPicker = memo(function QuickPicker({
             ) : fileMatches.length === 0 ? (
               <div className="dcb-picker-empty">{t("picker.noResults")}</div>
             ) : (
-              fileMatches.slice(0, 80).map((match, idx) => (
+              fileMatches.map((match, idx) => (
                 <button
                   key={match.path}
                   type="button"
@@ -323,7 +324,7 @@ export const QuickPicker = memo(function QuickPicker({
             (filteredDocSymbols.length === 0 ? (
               <div className="dcb-picker-empty">{t("outline.empty")}</div>
             ) : (
-              filteredDocSymbols.slice(0, 120).map((entry, idx) => (
+              filteredDocSymbols.map((entry, idx) => (
                 <button
                   key={`${entry.symbol.name}:${entry.symbol.selectionRange.start.line}:${idx}`}
                   type="button"
@@ -355,7 +356,7 @@ export const QuickPicker = memo(function QuickPicker({
             ) : wsMatches.length === 0 ? (
               <div className="dcb-picker-empty">{t("symbols.noResults")}</div>
             ) : (
-              wsMatches.slice(0, 100).map((sym, idx) => (
+              wsMatches.map((sym, idx) => (
                 <button
                   key={`${sym.path}:${sym.name}:${sym.range.start.line}:${idx}`}
                   type="button"

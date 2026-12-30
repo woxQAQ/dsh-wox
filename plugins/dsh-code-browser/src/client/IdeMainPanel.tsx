@@ -56,6 +56,7 @@ import {
   SymbolKindBadge,
   WrapIcon,
 } from "./icons.tsx";
+import { panelShortcutKey } from "./keyboard.ts";
 import type { CodeBrowserTranslate } from "./locales.ts";
 import { MarkdownPreview } from "./MarkdownPreview.tsx";
 import { isMarkdownDocument } from "./markdown-utils.ts";
@@ -259,57 +260,52 @@ export const IdeMainPanel = memo(function IdeMainPanel({
   // Global VS Code keyboard shortcuts while the IDE main panel is mounted.
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      const target = e.target as HTMLElement | null;
-      const inEditable =
-        target !== null &&
-        (target.tagName === "INPUT" ||
-          target.tagName === "TEXTAREA" ||
-          target.tagName === "SELECT" ||
-          target.isContentEditable);
+      const key = panelShortcutKey(e);
+      if (key === null) return;
       const mod = e.metaKey || e.ctrlKey;
 
       // Alt+Left / Alt+Right: Navigate Back / Forward
-      if (e.altKey && !mod && !e.shiftKey && e.key === "ArrowLeft") {
+      if (e.altKey && !mod && !e.shiftKey && key === "arrowleft") {
         e.preventDefault();
         store.navigateBack();
         return;
       }
-      if (e.altKey && !mod && !e.shiftKey && e.key === "ArrowRight") {
+      if (e.altKey && !mod && !e.shiftKey && key === "arrowright") {
         e.preventDefault();
         store.navigateForward();
         return;
       }
 
       // Cmd/Ctrl+P: Quick Open
-      if (mod && !e.shiftKey && e.key.toLowerCase() === "p") {
+      if (mod && !e.shiftKey && key === "p") {
         e.preventDefault();
         store.openPicker("files");
         return;
       }
 
       // Cmd/Ctrl+Shift+O: Document Symbols
-      if (mod && e.shiftKey && e.key.toLowerCase() === "o") {
+      if (mod && e.shiftKey && key === "o") {
         e.preventDefault();
         store.openPicker("doc-symbols");
         return;
       }
 
       // Cmd/Ctrl+T: Workspace Symbols
-      if (mod && !e.shiftKey && e.key.toLowerCase() === "t") {
+      if (mod && !e.shiftKey && key === "t") {
         e.preventDefault();
         store.openPicker("ws-symbols");
         return;
       }
 
       // Cmd/Ctrl+G: Go to Line
-      if (mod && !e.shiftKey && e.key.toLowerCase() === "g") {
+      if (mod && !e.shiftKey && key === "g") {
         e.preventDefault();
         store.openPicker("goto-line");
         return;
       }
 
       // Cmd/Ctrl+Shift+V: Toggle Markdown Preview / Source (VS Code shortcut)
-      if (mod && e.shiftKey && e.key.toLowerCase() === "v" && isMarkdownTab) {
+      if (mod && e.shiftKey && key === "v" && isMarkdownTab) {
         e.preventDefault();
         store.toggleMarkdownPreview();
         return;
@@ -319,7 +315,7 @@ export const IdeMainPanel = memo(function IdeMainPanel({
       if (
         mod &&
         !e.shiftKey &&
-        e.key.toLowerCase() === "f" &&
+        key === "f" &&
         activeTab?.doc?.kind === "text" &&
         (!isMarkdownTab || snap.markdownViewMode !== "preview")
       ) {
@@ -327,8 +323,6 @@ export const IdeMainPanel = memo(function IdeMainPanel({
         viewportRef.current?.openFind();
         return;
       }
-
-      if (inEditable) return;
 
       // F12 / Shift+F12 / Cmd+F12 on active cursor word
       if (e.key === "F12" && activeTab?.doc?.kind === "text" && activeTab.doc.text !== undefined) {
@@ -886,6 +880,7 @@ export const IdeMainPanel = memo(function IdeMainPanel({
 
       {/* Unified Quick Open & Symbol Picker */}
       <QuickPicker
+        key={snap.root}
         mode={snap.pickerMode}
         root={snap.root}
         activeFilePath={activeTab?.path ?? null}

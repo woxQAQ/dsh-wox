@@ -33,6 +33,8 @@ export type QuickPickerMode = "files" | "doc-symbols" | "ws-symbols" | "goto-lin
 export type MarkdownViewMode = "preview" | "split" | "source";
 
 export interface OpenEditorTab {
+  readonly fileRequest: number;
+  readonly symbolRequest?: number;
   readonly path: string;
   readonly name: string;
   readonly relativePath: string;
@@ -124,6 +126,8 @@ export class CodeBrowserStore {
   private jumpToken = 1;
   private lastSourceJumpToken = 0;
   private highlightReqSeq = 0;
+  private tabRequestSeq = 0;
+  private locationReqSeq = 0;
   private rootGeneration = 0;
   private lspStatusTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -257,6 +261,8 @@ export class CodeBrowserStore {
 
     if (changed) {
       this.rootGeneration += 1;
+      this.locationReqSeq += 1;
+      this.highlightReqSeq += 1;
       this.setState((s) => ({
         ...s,
         root: trimmed,
@@ -270,6 +276,7 @@ export class CodeBrowserStore {
         docHighlights: [],
         references: [],
         referencesQueryLabel: "",
+        referencesLoading: false,
         lspServers: [],
       }));
     } else if (this.state.dirCache.has(trimmed)) {
@@ -469,6 +476,8 @@ export class CodeBrowserStore {
       existing === undefined ||
       (existing.doc === undefined && !existing.loading);
     const nextToken = targetRange !== undefined ? this.jumpToken++ : null;
+    // A closed, replaced or reloaded tab must never accept its predecessor’s response.
+    const fileRequest = shouldLoad ? ++this.tabRequestSeq : existing.fileRequest;
 
     this.setState((s) => {
       let nextTabs: OpenEditorTab[];
@@ -478,6 +487,7 @@ export class CodeBrowserStore {
             ? tab
             : {
                 ...tab,
+                fileRequest,
                 pinned: tab.pinned || (options?.pinned ?? false),
                 loading: shouldLoad ? true : tab.loading,
                 error: shouldLoad ? undefined : tab.error,
@@ -486,6 +496,7 @@ export class CodeBrowserStore {
         );
       } else {
         const newTab: OpenEditorTab = {
+          fileRequest,
           path: filePath,
           name: basenameOfPath(filePath),
           relativePath: rel.relativePath,
@@ -521,41 +532,30 @@ export class CodeBrowserStore {
     });
 
     if (shouldLoad) {
+      const isCurrent = () => this.state.tabs.some((tab) => tab.fileRequest === fileRequest);
       try {
         const doc = await fetchFileDocument(root, filePath, undefined, this.doFetch);
+        if (!isCurrent()) return;
         this.setState((s) => {
-          const alreadyCanonical = doc.path !== filePath && s.tabs.some((t) => t.path === doc.path);
-          const nextTabs = alreadyCanonical
-            ? s.tabs
-                .filter((t) => t.path !== filePath)
-                .map((tab) =>
-                  tab.path !== doc.path
-                    ? tab
-                    : {
-                        ...tab,
-                        pinned: tab.pinned || (options?.pinned ?? false),
-                        name: doc.name,
-                        relativePath: doc.relativePath,
-                        external: doc.external,
-                        loading: false,
-                        error: undefined,
-                        doc,
-                      },
-                )
-            : s.tabs.map((tab) =>
-                tab.path !== filePath
-                  ? tab
-                  : {
-                      ...tab,
-                      path: doc.path,
-                      name: doc.name,
-                      relativePath: doc.relativePath,
-                      external: doc.external,
-                      loading: false,
-                      error: undefined,
-                      doc,
-                    },
-              );
+          const canonical = doc.path !== filePath && s.tabs.some((t) => t.path === doc.path);
+          const tabs = canonical ? s.tabs.filter((t) => t.path !== filePath) : s.tabs;
+          const nextTabs = tabs.map((tab) => {
+            if (tab.path !== (canonical ? doc.path : filePath)) return tab;
+            const pinned = tab.pinned || (options?.pinned ?? false);
+            if (tab.fileRequest > fileRequest) return { ...tab, pinned };
+            return {
+              ...tab,
+              fileRequest,
+              pinned,
+              path: doc.path,
+              name: doc.name,
+              relativePath: doc.relativePath,
+              external: doc.external,
+              loading: false,
+              error: undefined,
+              doc,
+            };
+          });
           return {
             ...s,
             tabs: nextTabs,
@@ -570,6 +570,7 @@ export class CodeBrowserStore {
               s.jumpTarget?.path === filePath ? { ...s.jumpTarget, path: doc.path } : s.jumpTarget,
           };
         });
+        if (!isCurrent()) return;
         if (doc.kind === "text") {
           void this.loadDocumentSymbols(doc.path);
         } else {
@@ -581,6 +582,7 @@ export class CodeBrowserStore {
           }));
         }
       } catch (error) {
+        if (!isCurrent()) return;
         const msg = error instanceof Error ? error.message : String(error);
         this.setState((s) => ({
           ...s,
@@ -732,10 +734,16 @@ export class CodeBrowserStore {
 
   async loadDocumentSymbols(filePath: string): Promise<void> {
     const root = this.state.root;
-    if (root === null) return;
+    const tab = this.state.tabs.find((t) => t.path === filePath);
+    if (root === null || !tab || tab.loading) return;
+    const symbolRequest = ++this.tabRequestSeq;
+    const isCurrent = () =>
+      this.state.tabs.some(
+        (t) => t.fileRequest === tab.fileRequest && t.symbolRequest === symbolRequest,
+      );
     this.setState((s) => ({
       ...s,
-      tabs: s.tabs.map((t) => (t.path === filePath ? { ...t, symbolsLoading: true } : t)),
+      tabs: s.tabs.map((t) => (t === tab ? { ...t, symbolRequest, symbolsLoading: true } : t)),
     }));
     try {
       const res = await postLspAction(
@@ -743,7 +751,7 @@ export class CodeBrowserStore {
         undefined,
         this.doFetch,
       );
-      if (res.action !== "documentSymbols") return;
+      if (!isCurrent() || res.action !== "documentSymbols") return;
       this.setState((s) => ({
         ...s,
         tabs: s.tabs.map((t) =>
@@ -759,6 +767,7 @@ export class CodeBrowserStore {
       }));
       this.scheduleLspStatusRefresh();
     } catch {
+      if (!isCurrent()) return;
       this.setState((s) => ({
         ...s,
         tabs: s.tabs.map((t) => (t.path === filePath ? { ...t, symbolsLoading: false } : t)),
@@ -801,14 +810,18 @@ export class CodeBrowserStore {
     const root = this.state.root;
     if (root === null) return;
 
+    const seq = ++this.locationReqSeq;
     if (kind === "references") {
       this.setState((s) => ({
         ...s,
         drawerOpen: true,
         drawerTab: "references",
         referencesQueryLabel: symbolLabel,
+        references: [],
         referencesLoading: true,
       }));
+    } else if (this.state.referencesLoading) {
+      this.setState((s) => ({ ...s, referencesLoading: false }));
     }
 
     try {
@@ -817,8 +830,8 @@ export class CodeBrowserStore {
         undefined,
         this.doFetch,
       );
+      if (seq !== this.locationReqSeq || res.action !== kind) return;
       this.scheduleLspStatusRefresh();
-      if (res.action !== kind) return;
 
       if (kind === "references") {
         this.setState((s) => ({
@@ -856,6 +869,7 @@ export class CodeBrowserStore {
       }));
       await this.openFile(first.path, { pinned: true, range: first.range, recordHistory: true });
     } catch {
+      if (seq !== this.locationReqSeq) return;
       if (kind === "references") {
         this.setState((s) => ({ ...s, referencesLoading: false }));
       }
@@ -883,13 +897,16 @@ export class CodeBrowserStore {
   async restartLsp(serverId?: string, toastMessage?: string): Promise<void> {
     const root = this.state.root;
     if (root === null) return;
+    const gen = this.rootGeneration;
     await postLspAction(
       { action: "restart", root, ...(serverId !== undefined ? { serverId } : {}) },
       undefined,
       this.doFetch,
     );
+    if (gen !== this.rootGeneration) return;
     if (toastMessage !== undefined) this.showToast(toastMessage);
     await this.refreshLspStatus();
+    if (gen !== this.rootGeneration) return;
     const active = this.state.activeTabPath;
     if (active !== null) {
       void this.loadDocumentSymbols(active);
