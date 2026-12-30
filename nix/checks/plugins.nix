@@ -8,6 +8,34 @@ let
   repoRoot = ../..;
   lobeFileiconAssets = pkgs.callPackage ../packages/lobe-fileicon-assets.nix { };
 
+  # The isolated plugin checks have no workspace devDependencies. Match bun.lock
+  # for tests that render client components with react-dom/server.
+  withReact =
+    let
+      unpack = name: version: hash:
+        let
+          tarball = pkgs.fetchurl {
+            url = "https://registry.npmjs.org/${name}/-/${name}-${version}.tgz";
+            inherit hash;
+          };
+        in
+        ''
+          mkdir -p ./workspace/node_modules/${name}
+          tar -xzf "${tarball}" --strip-components=1 -C ./workspace/node_modules/${name}
+        '';
+    in
+    lib.concatStrings [
+      (unpack "react" "19.3.1"
+        "sha512-QNhWdt7nrgVWWQG58QuGsAR3jv3Hbe4mb4vz7w2csnHavciZJgda1CPNaldF6eVxv90ud3jUXpKlHL69gO38yw=="
+      )
+      (unpack "react-dom" "19.3.1"
+        "sha512-Y0bARz53lhEC1NMCASs0/j+faB/zqt3R8hpvg1e8+61ZVJ4UL0UdC4cBbXfZMcIuhrfgeILTLe+ZeBCavQPtKQ=="
+      )
+      (unpack "scheduler" "0.28.0"
+        "sha512-juorfCmIkIw8tT+p5BXSm6PJjQF/ycEYmKyzURCIt/RaZIhL+PulbQ9Yu2z1HdOJDdqDTlxA1+xKBmHXJsczAw=="
+      )
+    ];
+
   mkPluginCheck =
     {
       plugin,
@@ -146,6 +174,7 @@ in
 
   fonts-test = mkPluginCheck {
     plugin = "dsh-fonts";
+    preBuild = withReact;
     verifyComposition = true;
   };
 
@@ -164,6 +193,7 @@ in
 
   diff-fast-test = mkPluginCheck {
     plugin = "dsh-diff-fast";
+    preBuild = withReact;
     verifyComposition = true;
   };
 
