@@ -350,6 +350,21 @@ export async function buildPlugin(
   }
 }
 
+function runChecked(
+  host: ToolchainHost,
+  command: string,
+  args: string[],
+  cwd: string,
+  env: NodeJS.ProcessEnv,
+): void {
+  const res = host.exec(command, args, { cwd, stdio: "inherit", env });
+  if (res.error) {
+    host.error(String(res.error));
+    host.exit(1);
+  }
+  if (res.status !== 0) host.exit(res.status ?? 1);
+}
+
 /**
  * Execute one or more test steps for a plugin with uniform peer linking,
  * `DSH_NODE_MODULES` propagation, and CLI argument forwarding.
@@ -388,19 +403,12 @@ export async function runPluginTests(
         ...step.targets.map((target) => join(spec.root, target)),
       ];
     }
-    const res = host.exec(command, args, { cwd: spec.root, stdio: "inherit", env });
-    if (res.error) {
-      host.error(String(res.error));
-      host.exit(1);
-    }
-    if ((res.status ?? 1) !== 0) {
-      host.exit(res.status ?? 1);
-    }
+    runChecked(host, command, args, spec.root, env);
   }
   host.exit(0);
 }
 
-/** Execute one package script across a list of plugin directories with `DSH_PEERS_SYNCED=1`. */
+/** Run shared tests once and package scripts per plugin with `DSH_PEERS_SYNCED=1`. */
 export function runWorkspaceStep(
   pluginDirs: readonly string[],
   scripts: readonly string[],
@@ -412,16 +420,8 @@ export function runWorkspaceStep(
     DSH_PEERS_SYNCED: "1",
     ...(dshNm === undefined ? {} : { DSH_NODE_MODULES: dshNm }),
   };
+  if (scripts.includes("test")) runChecked(host, "bun", ["test", "./scripts"], WORKSPACE_ROOT, env);
   for (const dir of pluginDirs) {
-    for (const script of scripts) {
-      const res = host.exec("bun", ["run", script], { cwd: dir, stdio: "inherit", env });
-      if (res.error) {
-        host.error(String(res.error));
-        host.exit(1);
-      }
-      if ((res.status ?? 1) !== 0) {
-        host.exit(res.status ?? 1);
-      }
-    }
+    for (const script of scripts) runChecked(host, "bun", ["run", script], dir, env);
   }
 }

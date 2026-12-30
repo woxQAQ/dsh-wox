@@ -4,9 +4,11 @@
 
 import assert from "node:assert/strict";
 import { test } from "bun:test";
+import { WORKSPACE_ROOT } from "./peers.ts";
 import {
   buildPlugin,
   runPluginTests,
+  runWorkspaceStep,
   wrapModuleLoaderClient,
   type ToolchainHost,
 } from "./plugin-toolchain.ts";
@@ -83,6 +85,38 @@ function createFakeHost(options?: {
     },
   };
 }
+
+test("workspace test and check run shared tests once, while build skips them", () => {
+  for (const scripts of [["test"], ["typecheck", "build", "test"], ["build"]]) {
+    const fake = createFakeHost();
+    runWorkspaceStep(["/first", "/second"], scripts, fake.host);
+    const shared = fake.execCalls.filter((call) => call.cwd === WORKSPACE_ROOT);
+    assert.deepEqual(
+      shared.map((call) => call.args),
+      scripts.includes("test") ? [["test", "./scripts"]] : [],
+    );
+    for (const dir of ["/first", "/second"]) {
+      assert.deepEqual(
+        fake.execCalls.filter((call) => call.cwd === dir).map((call) => call.args),
+        scripts.map((script) => ["run", script]),
+      );
+    }
+  }
+});
+
+test("a failed shared suite stops the workspace with its exit code", () => {
+  const { host, execCalls } = createFakeHost();
+  const exec = host.exec;
+  host.exec = (...args) => ({ ...exec(...args), status: 3 });
+  assert.throws(
+    () => runWorkspaceStep(["/first"], ["test"], host),
+    (err: unknown) => err instanceof ExitSignal && err.code === 3,
+  );
+  assert.deepEqual(
+    execCalls.map((call) => call.cwd),
+    [WORKSPACE_ROOT],
+  );
+});
 
 test("wrapModuleLoaderClient formats stylesheets and optional empty meta consistently", () => {
   const withCss = wrapModuleLoaderClient({
