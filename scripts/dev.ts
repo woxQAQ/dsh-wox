@@ -1,14 +1,15 @@
 /**
  * Isolated local DSH development driver (`.dev-dsh-home/`).
  *
- * Replaces the former `justfile` dev recipes (`dev-sync`, `dev`, `dev-web`,
- * `dev-clean`) while dynamically discovering all plugins under `plugins/*`.
+ * Dynamically discovers and builds all plugins under `plugins/*`, then syncs
+ * them into an isolated local DSH profile.
  */
 
 import { mkdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
-import { ensurePeerSymlinks, WORKSPACE_ROOT } from './peers.ts'
+import { WORKSPACE_ROOT } from './peers.ts'
+import { runWorkspaceStep } from './plugin-toolchain.ts'
 import { discoverPluginDirs } from './workspace.ts'
 
 const DEV_DSH_HOME = join(WORKSPACE_ROOT, '.dev-dsh-home')
@@ -38,12 +39,8 @@ function execOrExit(cmd: string, args: readonly string[], env?: NodeJS.ProcessEn
 }
 
 function syncDevProfile(profile: string): void {
-  ensurePeerSymlinks(WORKSPACE_ROOT)
   const pluginDirs = discoverPluginDirs()
-  for (const dir of pluginDirs) {
-    const res = spawnSync('bun', ['run', 'build'], { cwd: dir, stdio: 'inherit' })
-    if ((res.status ?? 1) !== 0) process.exit(res.status ?? 1)
-  }
+  runWorkspaceStep(pluginDirs, ['build'])
 
   mkdirSync(DEV_DSH_HOME, { recursive: true })
   const pluginSpecs = pluginDirs.map(dir => `file:${dir}`)

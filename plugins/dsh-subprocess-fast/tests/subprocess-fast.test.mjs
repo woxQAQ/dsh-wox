@@ -91,15 +91,15 @@ test('terminate + waitForExit reaps both parent and background child without blo
 
   assert.equal(pidAlive(childPid), true, 'background child should be alive before terminate')
 
-  // Verify the event loop keeps ticking while async termination runs.
-  let ticks = 0
-  const tickTimer = setInterval(() => { ticks += 1 }, 5)
+  // Verify the event loop remains responsive while async termination runs.
+  let immediateRan = false
+  const immediate = setImmediate(() => { immediateRan = true })
   handle.terminate()
   await Promise.all([handle.done.catch(() => {}), handle.waitForExit()])
-  clearInterval(tickTimer)
+  clearImmediate(immediate)
 
   assert.equal(pidAlive(childPid), false, 'background child should be terminated after waitForExit')
-  assert.ok(ticks >= 0)
+  assert.equal(immediateRan, true, 'event loop should process pending callbacks during async termination')
 })
 
 test('negative control: resolveExecutable rejects with SUBPROCESS_EXECUTABLE_NOT_FOUND for nonexistent command', async () => {

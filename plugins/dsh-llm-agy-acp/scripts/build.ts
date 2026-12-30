@@ -1,40 +1,12 @@
-/**
- * Build & typecheck driver for `dsh-llm-agy-acp`.
- */
+import { copyFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { buildPlugin, pluginRootFrom } from '../../../scripts/plugin-toolchain.ts'
 
-import { copyFileSync, rmSync } from 'node:fs'
-import { dirname, join, resolve } from 'node:path'
-import { spawnSync } from 'node:child_process'
-import { fileURLToPath } from 'node:url'
-import { ensurePeerSymlinks } from '../../../scripts/peers.ts'
-
-const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const checkOnly = process.argv.includes('--check')
-
-if (checkOnly) {
-  ensurePeerSymlinks()
-  const tsc = spawnSync('tsc', ['-p', join(root, 'tsconfig.json'), '--noEmit'], { stdio: 'inherit' })
-  if (tsc.error) {
-    console.error('tsc not found on PATH; run inside `nix develop` or install typescript')
-    process.exit(1)
-  }
-  process.exit(tsc.status ?? 1)
-}
-
-rmSync(join(root, 'lib'), { recursive: true, force: true })
-const result = await Bun.build({
-  entrypoints: [join(root, 'src', 'index.ts')],
-  outdir: join(root, 'lib'),
-  target: 'node',
-  format: 'esm',
-  packages: 'external',
-  sourcemap: 'linked',
+await buildPlugin({
+  name: 'dsh-llm-agy-acp',
+  root: pluginRootFrom(import.meta.url),
+  afterBuild: ({ root, libDir }) => {
+    copyFileSync(join(root, 'src', 'client.js'), join(libDir, 'client.js'))
+  },
+  summary: () => 'dsh-llm-agy-acp: built lib/index.js + lib/client.js',
 })
-
-if (!result.success) {
-  for (const log of result.logs) console.error(log)
-  process.exit(1)
-}
-
-copyFileSync(join(root, 'src', 'client.js'), join(root, 'lib', 'client.js'))
-console.log('dsh-llm-agy-acp: built lib/index.js + lib/client.js')

@@ -823,9 +823,12 @@ export const VirtualDiffView = forwardRef<VirtualDiffHandle, VirtualDiffViewProp
     return base
   }, [windowRange.totalHeight, model.split, wrap, model.maxLineChars, model.gutterDigits, cardInset])
 
+  // Position the virtual slice in layout space (`top`, not `transform`) so
+  // `position: sticky` file headers inside `.dsh-diff-file-card` resolve against
+  // their real document offset instead of getting shifted down by `topOffset`.
   const sliceStyle = useMemo(
     (): CSSProperties => ({
-      transform: `translate3d(0, ${windowRange.topOffset}px, 0)`,
+      top: `${windowRange.topOffset}px`,
     }),
     [windowRange.topOffset],
   )

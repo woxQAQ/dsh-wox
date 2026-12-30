@@ -19,13 +19,14 @@ import {
   parseWindowsRunnerResult,
 } from './runner-protocol.ts'
 import {
-  runnerEnvironment,
   runnerInvocationAvailable,
   runnerStdio,
   spawnRunnerInvocation,
+  SUBPROCESS_RUNNER_ENV,
   WINDOWS_RUNNER_SELECTION,
 } from './runner-launch.ts'
 import type { RunnerInvocation } from './runner-launch.ts'
+import type { HostEnvironmentCache } from './host-env.ts'
 
 /** Classify a failure on the private runner channel, keeping an already coded failure. */
 function runnerIpcFailure(error: unknown): SubprocessError {
@@ -136,6 +137,7 @@ class WindowsJobOwner implements BoundProcessOwner {
 export function launchWindowsJob(
   spec: SubprocessSpawnSpec,
   targetEnv: Record<string, string>,
+  envCache: HostEnvironmentCache,
   internals: WindowsJobInternals = {},
 ): ManagedProcessLaunch {
   const invocation = internals.runnerInvocation ?? spawnRunnerInvocation()
@@ -150,7 +152,7 @@ export function launchWindowsJob(
     ], {
       cwd: process.cwd(),
       windowsHide: true,
-      env: runnerEnvironment(WINDOWS_RUNNER_SELECTION, invocation),
+      env: envCache.runnerEnvironment(WINDOWS_RUNNER_SELECTION, SUBPROCESS_RUNNER_ENV),
       stdio: runnerStdio(spec, true, ignoredStdinFd ?? 'pipe'),
     }) as RunnerProcess
   } finally {

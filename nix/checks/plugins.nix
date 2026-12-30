@@ -27,6 +27,7 @@ let
           [
             (repoRoot + "/package.json")
             (repoRoot + "/scripts/peers.ts")
+            (repoRoot + "/scripts/plugin-toolchain.ts")
             (pluginDir + "/package.json")
             (pluginDir + "/cordis.patch.yml")
             (pluginDir + "/tsconfig.json")

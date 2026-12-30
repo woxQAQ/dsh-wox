@@ -8,8 +8,8 @@ import type { ProfileContext } from '@deepseek-ai/dsh-app-boot'
 import type { PluginInventorySnapshot } from '@deepseek-ai/dsh-host-plugin-inventory/types'
 import type { PluginLocalizedMeta } from '@deepseek-ai/dsh-package-manifest'
 import { createUserMessage, type UserMessage } from '@deepseek-ai/dsh-llm'
-import { parsePluginMentions, type PluginMentionReference, type PluginReferenceInput } from './grammar.ts'
-import type { BundleInfo } from './types.ts'
+import { parsePluginMentions, type PluginMentionReference, type PluginReferenceInput } from '@deepseek-ai/dsh-plugin-manager/grammar'
+import type { BundleInfo } from '@deepseek-ai/dsh-plugin-manager/types'
 
 /** Maximum distinct packages described in one message. */
 const MAX_REFERENCES = 8

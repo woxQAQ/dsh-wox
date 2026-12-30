@@ -3,8 +3,6 @@ import { randomUUID } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { readFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
-import { performance } from 'node:perf_hooks'
-import { pathToFileURL } from 'node:url'
 import { withFileLock, writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
 import { Context } from '@deepseek-ai/cordis'
 import type { EntryOptions } from '@deepseek-ai/cordis-plugin-loader'
@@ -17,46 +15,44 @@ import type { NpmFileSource } from '@deepseek-ai/dsh-plugin-detail/types'
 import { MAX_TIMER_DELAY_MS } from '@deepseek-ai/dsh-timeout'
 import type {} from '@deepseek-ai/dsh-client-connection'
 import { readBundleDocument, readBundleImage, type BundleDetailOptions } from './bundle-detail.ts'
-import { pluginEntryId, readPluginInventory } from '@deepseek-ai/dsh-host-plugin-inventory'
+import { readPluginInventory } from '@deepseek-ai/dsh-host-plugin-inventory'
 import {
-  readPluginMeta, readProfileManifest, resolveBundleDir, loadOverlayPatches, composeEntries,
+  readProfileManifest, resolveBundleDir, loadOverlayPatches, composeEntries,
   readProfilePatches, bundlePatchPaths,
   evaluatePluginCompatibility, readProfileCompatibility, readProfileVersionExemptions,
   setProfileVersionExemption, validatePluginVersionExemption, PROFILE_COMPATIBILITY_FILENAME,
   getDshRuntimeVersion, ResolutionRestartRequired,
   assertBundlePlatform, UnsupportedBundlePlatformError,
 } from '@deepseek-ai/dsh-app-boot'
-import { OPTIONAL_BUNDLES, OFFICIAL_ON_DEMAND_CATALOG, PROTECTED_PLUGINS } from '@deepseek-ai/dsh-official-bundles'
+import { OPTIONAL_BUNDLES, PROTECTED_PLUGINS } from '@deepseek-ai/dsh-official-bundles'
 import type {} from '@deepseek-ai/dsh-hmr'
-import type { ProfileContext, ProfileManifest, RuntimeResolution } from '@deepseek-ai/dsh-app-boot'
+import type { ProfileContext, ProfileManifest } from '@deepseek-ai/dsh-app-boot'
 import type { PluginLocalizedMeta } from '@deepseek-ai/dsh-package-manifest'
-import { bundleManifest, readProfileRegistry, registryArguments, runProfilePnpm, saveManifest, viewProfilePackage } from './operations.ts'
-import { classifyInstallFailure } from './install-failure.ts'
-import { officialBundleInstallTarget } from './official-install-target.ts'
-import { dependencySpec, InvalidInstallSpecError, parseInstallSpec, pinnedGitOrigin, type ParsedInstallSpec } from './install-spec.ts'
-import { attributeFailure, normalizeRegistry, NPMMIRROR_REGISTRY, registryPlan } from './registry.ts'
-import { flatten, writePluginEnabled } from './patch.ts'
-import { incompatiblePlugin, ManagementFailure } from './failure.ts'
-import { PluginManagerError, readProfileState } from './error.ts'
-import { installPluginReference } from './plugin-reference.ts'
-import { approveBuilds, recordPendingBuilds } from './build-approval.ts'
-import { checkGitConnection, checkGithubConnection, type GithubConnectionFailure } from './github-connection.ts'
-import { chooseGitTransport, sshGitSpec } from './git-transport.ts'
-import { newerVersions, VERSION_FIELDS, VERSION_LIST_FIELDS, versionFacts } from './versions.ts'
-import { OverlayPatchCache, type BundlePatchSnapshot } from './patch-cache.ts'
-import { FastPluginMetaReader } from './meta-reader.ts'
+import { classifyInstallFailure, type InstallFailureFacts } from '@deepseek-ai/dsh-plugin-manager'
+import { bundleManifest, readProfileRegistry, registryArguments, runProfilePnpm, saveManifest, viewProfilePackage } from '@deepseek-ai/dsh-plugin-manager/operations'
+import { attributeFailure, normalizeRegistry, NPMMIRROR_REGISTRY, registryPlan } from '@deepseek-ai/dsh-plugin-manager/registry'
 import type {
-  BundleDetail, BundleInfo, BundleRowInfo, ChangeResult, InspectOptions, InstallBundleOptions, ListBundlesOptions, ListVersionsOptions,
+  BundleDetail, BundleInfo, ChangeResult, InspectOptions, InstallBundleOptions, ListBundlesOptions, ListVersionsOptions,
   ManagementError,
   PackageResult, PluginChange, PluginEntryId, PluginInfo, PluginInstallCancellation, PluginInstallProgress, PluginInstallRequestId,
   PluginRegistries, PluginSpecInspection, PluginUpdateResult, PluginUpdateStep, PluginVersion, PluginVersionList, Registry,
   RegistryAttempt, UpdateBundleOptions,
   PluginOperation, PluginOperationId,
-} from './types.ts'
-export type * from './types.ts'
-export { classifyInstallFailure, type InstallFailureFacts } from './install-failure.ts'
-export { PluginManagerError, type PluginManagerErrorCode } from './error.ts'
-export { InvalidInstallSpecError, parseInstallSpec, pinnedGitOrigin, type ParsedInstallSpec } from './install-spec.ts'
+} from '@deepseek-ai/dsh-plugin-manager/types'
+import { dependencySpec, InvalidInstallSpecError, parseInstallSpec, pinnedGitOrigin, type ParsedInstallSpec } from './install-spec.ts'
+import { flatten, writePluginEnabled } from './patch.ts'
+import { incompatiblePlugin, ManagementFailure } from './failure.ts'
+import { PluginManagerError, readProfileState, type PluginManagerErrorCode } from './error.ts'
+import { installPluginReference } from './plugin-reference.ts'
+import { approveBuilds, recordPendingBuilds } from './build-approval.ts'
+import { checkGitConnection, checkGithubConnection, type GithubConnectionFailure } from './github-connection.ts'
+import { chooseGitTransport, sshGitSpec } from './git-transport.ts'
+import { newerVersions, VERSION_FIELDS, VERSION_LIST_FIELDS, versionFacts } from './versions.ts'
+import { BundleInventoryReader, createNodeInventoryHost } from './bundle-inventory.ts'
+export type * from '@deepseek-ai/dsh-plugin-manager/types'
+export { classifyInstallFailure, type InstallFailureFacts }
+export { PluginManagerError, type PluginManagerErrorCode }
+export { InvalidInstallSpecError, parseInstallSpec, pinnedGitOrigin, type ParsedInstallSpec }
 
 /** The pnpm executable, registries, and limits for diagnostics, lookups and connection checks. */
 export interface Config {
@@ -98,13 +94,6 @@ export interface Config {
 
 /** The Fetch route serving images beside bundle detail documents. */
 const DETAIL_FILE_PATH = '/api/plugin-manager/detail-file'
-
-/** Maximum synchronous CPU slice before `readBundles()` yields back to the event loop. */
-const LIST_BUNDLES_SLICE_MS = 8
-
-function yieldEventLoop(): Promise<void> {
-  return new Promise(resolve => setImmediate(resolve))
-}
 
 /** An http(s) URL, as pnpm's `--registry` takes it. */
 const REGISTRY_URL = /^https?:\/\/\S+$/
@@ -327,13 +316,6 @@ function diagnosticVersion(value: unknown): string | undefined {
   return typeof value === 'string' && value.length <= 128 ? value : undefined
 }
 
-declare module '@deepseek-ai/cordis' {
-  interface Context {
-    /** Persistent management of the current profile's composition and packages. */
-    pluginManager: PluginManager
-  }
-}
-
 /** Manage profile files and apply their declared reload lifecycle. */
 export class PluginManager extends TypertRemoteService {
   static inject = ['loader', 'profileContext']
@@ -379,21 +361,20 @@ export class PluginManager extends TypertRemoteService {
   /** Installations by request id, from their call until it settles. */
   private readonly installs = new Map<PluginInstallRequestId, InstallControl>()
   private readonly detail: BundleDetailOptions
-  /**
-   * Display metadata by module specifier and resolution base, for the runtime resolution in {@link metasResolution}.
-   * Every change and every newly published resolution clears it, so a reinstall that keeps the version is reread; a
-   * diagnostic is never kept.
-   */
-  private readonly metas = new Map<string, PluginLocalizedMeta | undefined>()
-  private metasResolution: RuntimeResolution | undefined
-  private readonly patchCache = new OverlayPatchCache()
-  private readonly metaReader = new FastPluginMetaReader()
+  /** Unified bundle inventory, overlay patch, and metadata reader with generation-guarded caching. */
+  private readonly inventory: BundleInventoryReader
 
   constructor(ctx: Context, config: Config) {
     super(ctx, 'pluginManager')
     this.ownerEntryId = ctx.fiber.entry?.id
     this.ownerContext = ctx
     this.profile = ctx.profileContext
+    this.inventory = new BundleInventoryReader(createNodeInventoryHost({
+      ctx,
+      profile: this.profile,
+      isManagementBundle: name => this.managementBundles.has(name),
+      markManagementBundle: (name, rows) => this.marksManagementBundle(name, rows),
+    }))
     for (const name of this.profile.startedBundles) this.protectsManager(name)
     this.outputBytes = (config as Required<Config>).outputBytes
     this.lockWaitMs = (config as Required<Config>).lockWaitMs
@@ -547,157 +528,14 @@ export class PluginManager extends TypertRemoteService {
     })
   }
 
-  /**
-   * Read display metadata through {@link metas}.
-   * @param specifier - configured plugin module or bundle package name.
-   * @param parentURL - resolution base of the Loader tree or bundle that names it.
-   * @returns the display metadata or its diagnostic; undefined without `ctx.pluginPackages`, for a request that names
-   *   no package, or when the package declares none.
-   */
+  /** Read display metadata through the unified inventory reader. */
   private metaOf(specifier: string, parentURL: string): PluginLocalizedMeta | undefined {
-    const packages = this.ctx.get('pluginPackages')
-    if (packages === undefined) return undefined
-    if (packages.resolution !== this.metasResolution) {
-      this.metas.clear()
-      this.metaReader.clear()
-      this.metasResolution = packages.resolution
-    }
-    const key = JSON.stringify([specifier, parentURL])
-    if (this.metas.has(key)) return this.metas.get(key)
-    const meta = this.metaReader.read(specifier, parentURL)
-    if (meta?.error === undefined) this.metas.set(key, meta)
-    return meta
+    return this.inventory.readMeta(specifier, parentURL)
   }
 
   /** The bundle inventory before update eligibility; each name is read independently of the others. */
-  private async readBundles(only?: ReadonlySet<string>): Promise<Omit<BundleInfo, 'update'>[]> {
-    const { manifest, exemptions, installation } = readProfileState(() => ({
-      manifest: readProfileManifest('dsh', this.profile.dir),
-      exemptions: readProfileVersionExemptions(this.profile.dir),
-      installation: JSON.parse(readFileSync(this.profile.installAnchor, 'utf8')) as InstallationManifest,
-    }))
-    const selected = bundleSelection(manifest)
-    const recorded = manifest.dependencies ?? {}
-    const dependencies = Object.keys(recorded)
-    const catalog = new Map(OFFICIAL_ON_DEMAND_CATALOG.map(entry => [entry.packageName, entry]))
-    const names = [...new Set([...selected, ...dependencies, ...Object.keys(installation.dependencies ?? {}), ...catalog.keys()])]
-      .filter(name => only?.has(name) ?? true)
-    // Snapshot live Loader entries once across the whole inventory instead of per bundle.
-    const live = new Map<string, { entryId: PluginEntryId; baseUrl: string | undefined }>()
-    for (const entry of this.ctx.loader.entries()) {
-      /* v8 ignore next -- the Loader gives every entry an id before it is listed */
-      if (typeof entry.options.id === 'string') {
-        live.set(entry.options.id, {
-          entryId: pluginEntryId(entry.id),
-          baseUrl: entry.parent.tree.ctx.baseUrl,
-        })
-      }
-    }
-    const bundles: Omit<BundleInfo, 'update'>[] = []
-    const runtimeVersion = getDshRuntimeVersion()
-    let sliceStart = performance.now()
-    const maybeYield = async (): Promise<void> => {
-      if (performance.now() - sliceStart >= LIST_BUNDLES_SLICE_MS) {
-        await yieldEventLoop()
-        sliceStart = performance.now()
-      }
-    }
-
-    for (const name of names) {
-      await maybeYield()
-      const installed = dependencies.includes(name)
-      const optional = OPTIONAL_BUNDLES.some(bundle => bundle === name)
-      const enabled = selected.includes(name)
-      const shipped = Object.hasOwn(installation.dependencies ?? {}, name)
-      const offered = catalog.get(name)
-      const official = optional || offered !== undefined
-      let target: Pick<BundleInfo, 'installTarget'> = {}
-      let targetError: ManagementError | undefined
-      if (offered !== undefined) {
-        try { target = { installTarget: officialBundleInstallTarget(name, this.profile.installAnchor, runtimeVersion) } }
-        catch (error) { targetError = managementError(error) }
-      }
-      const catalogMeta = offered === undefined ? {} : { meta: offered.meta }
-      if (offered !== undefined && !installed && !shipped) {
-        let platformError: ManagementError | undefined
-        try { assertBundlePlatform(offered.platforms, process.platform) }
-        catch (error) { platformError = managementError(error) }
-        const error = platformError ?? targetError ?? (enabled ? { code: 'not-bundle' as const } : undefined)
-        bundles.push({ name, official, availability: 'missing', ...catalogMeta, ...target, enabled, installed, optional,
-          ...platformError?.code === 'unsupported-platform' ? { listedByDefault: false } : {},
-          removable: enabled, rows: [], overrides: [],
-          ...error === undefined ? {} : { error } })
-        continue
-      }
-      // Installation-owned copies remain protected even if a profile also declares their names.
-      const owned = installed && !shipped
-      const removable = owned || (enabled && !installed && !shipped)
-      const sourceOf = (packageName?: string): { source?: string } =>
-        owned ? { source: dependencySpec(name, recorded[name] as string, this.profile.dir, packageName) } : {}
-      let readOnlyReason: 'management-required' | undefined = this.managementBundles.has(name) ? 'management-required' : undefined
-      let availability: BundleInfo['availability'] = 'missing'
-      let version: string | undefined
-      let listing: Pick<BundleInfo, 'listedByDefault'> = {}
-      try {
-        const info = bundleManifest(name, this.profile.dir, this.profile.installAnchor)
-        availability = shipped ? 'installation' : 'profile'
-        if (info === undefined) {
-          if (enabled || offered !== undefined) bundles.push({ name, official, availability, ...catalogMeta, ...target,
-            ...sourceOf(), enabled, installed, optional, removable: removable && readOnlyReason === undefined,
-            ...(readOnlyReason === undefined ? {} : { readOnlyReason }), error: targetError ?? { code: 'not-bundle' }, rows: [], overrides: [] })
-          continue
-        }
-        const dir = resolveBundleDir('dsh', name, this.profile.installAnchor, this.profile.dir)
-        // Parse overlay patches once and reuse the snapshot for both protection checks and declaredRows.
-        let snapshot: BundlePatchSnapshot | undefined
-        let snapshotError: unknown
-        try {
-          snapshot = this.patchCache.readBundle(dir, info)
-          if (readOnlyReason === undefined && this.marksManagementBundle(name, snapshot.rows)) {
-            readOnlyReason = 'management-required'
-          }
-        } catch (error) {
-          snapshotError = error
-        }
-        version = info.version
-        const listedByDefault = info.dsh?.bundle?.listedByDefault
-        // The launcher ignores this display field, so an invalid value is a metadata diagnostic, not a load error.
-        const listingDiagnostic = listedByDefault === undefined || typeof listedByDefault === 'boolean'
-          ? undefined
-          : 'dsh.bundle.listedByDefault must be a boolean'
-        if (typeof listedByDefault === 'boolean') listing = { listedByDefault }
-        const compatibility = evaluatePluginCompatibility(info, exemptions)
-        if (compatibility !== undefined && !compatibility.exempted) throw new ManagementFailure('incompatible-version', [incompatiblePlugin(compatibility)])
-        const [metaName, metaBase] = [info.name ?? name, pathToFileURL(join(dir, 'package.json')).href]
-        const read: BundleInfo['meta'] = offered?.meta
-          ?? (this.ctx.get('pluginPackages') === undefined ? this.metaReader.read(metaName, metaBase) : this.metaOf(metaName, metaBase))
-        const meta = listingDiagnostic === undefined
-          ? read
-          : { ...read, error: read?.error === undefined ? listingDiagnostic : `${read.error}; ${listingDiagnostic}` }
-        let platformError: ManagementError | undefined
-        try { assertBundlePlatform(info.dsh?.bundle?.platforms, process.platform) }
-        catch (error) { platformError = managementError(error) }
-        if (platformError?.code === 'unsupported-platform') listing = { listedByDefault: false }
-        const error = platformError ?? targetError
-        if (snapshotError !== undefined) throw snapshotError
-        const declared = await this.declaredRowsFromSnapshot(dir, snapshot!, live, maybeYield)
-        bundles.push({ name, official, availability, ...listing, ...target, ...(version === undefined ? {} : { version }),
-          ...(info.description === undefined || info.description === '' ? {} : { description: info.description }),
-          ...meta === undefined ? {} : { meta },
-          ...sourceOf(info.name), enabled, installed, optional, removable: removable && readOnlyReason === undefined,
-          ...(readOnlyReason === undefined ? {} : { readOnlyReason }),
-          ...declared,
-          ...error === undefined ? {} : { error } })
-      } catch (error) {
-        if (enabled || installed || optional || offered !== undefined) {
-          bundles.push({ name, official, availability, ...listing, ...catalogMeta, ...target, ...(version === undefined ? {} : { version }),
-            ...sourceOf(), enabled, installed, optional, removable: removable && readOnlyReason === undefined,
-            ...(readOnlyReason === undefined ? {} : { readOnlyReason }),
-            error: targetError ?? managementError(error), rows: [], overrides: [] })
-        }
-      }
-    }
-    return bundles
+  private readBundles(only?: ReadonlySet<string>): Promise<Omit<BundleInfo, 'update'>[]> {
+    return this.inventory.listBundles(only)
   }
 
   /** Read the registries this manager asks: the configured first one, its fallbacks in order, and what pnpm's own configuration names.
@@ -1303,33 +1141,6 @@ export class PluginManager extends TypertRemoteService {
     }, { stage: 'remove', target: name }, 'remove')
   }
 
-  /** Materialize bundle rows and overrides from a pre-parsed patch snapshot, yielding between slices. */
-  private async declaredRowsFromSnapshot(
-    dir: string,
-    snapshot: BundlePatchSnapshot,
-    live: ReadonlyMap<string, { entryId: PluginEntryId; baseUrl: string | undefined }>,
-    maybeYield: () => Promise<void>,
-  ): Promise<Pick<BundleInfo, 'rows' | 'overrides'>> {
-    const rows: BundleRowInfo[] = []
-    const fallbackBase = pathToFileURL(join(dir, 'package.json')).href
-    for (const row of snapshot.rows) {
-      // Group rows are containers without a plugin inventory entry; their children carry the switches.
-      if (typeof row.id !== 'string' || typeof row.name !== 'string' || row.group === true) continue
-      await maybeYield()
-      const active = live.get(row.id)
-      const entryId = active?.entryId
-      const base = active?.baseUrl ?? fallbackBase
-      const meta = this.metaOf(row.name, base)
-      rows.push({
-        rowId: row.id,
-        moduleName: row.name,
-        ...entryId === undefined ? {} : { entryId },
-        ...meta === undefined ? {} : { meta },
-      })
-    }
-    return { rows, overrides: [...snapshot.overrides] }
-  }
-
   /** Run one pnpm command in the profile, streaming its output as install-log chunks; `expected` is the package an `add` must install. */
   private async runPnpm(
     args: readonly string[], signal?: AbortSignal, requestId?: PluginInstallRequestId, expected?: InstallBundleOptions['expected'],
@@ -1412,7 +1223,7 @@ export class PluginManager extends TypertRemoteService {
     const info = bundleManifest(name, this.profile.dir, this.profile.installAnchor)
     if (info?.dsh?.bundle === undefined) return []
     const dir = resolveBundleDir('dsh', name, this.profile.installAnchor, this.profile.dir)
-    return [...this.patchCache.readBundle(dir, info).rows]
+    return [...this.inventory.readBundlePatch(dir, info).rows]
   }
 
   private marksManagementBundle(name: string, rows: readonly EntryOptions[]): boolean {
@@ -1518,9 +1329,7 @@ export class PluginManager extends TypertRemoteService {
         }
         if (result.application !== 'restart-required') delete result.restartReason
         result.changed = before !== this.diskState()
-        this.metas.clear()
-        this.patchCache.clear()
-        this.metaReader.clear()
+        this.inventory.invalidate()
         this.ownerContext.emit('plugin-manager/changed', { reason })
         return result
       }, { waitMs: this.lockWaitMs })

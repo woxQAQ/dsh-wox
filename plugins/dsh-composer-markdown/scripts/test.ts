@@ -1,12 +1,8 @@
-import { existsSync } from 'node:fs'
-import { dirname, join, resolve } from 'node:path'
-import { spawnSync } from 'node:child_process'
-import { fileURLToPath } from 'node:url'
-import { ensurePeerSymlinks } from '../../../scripts/peers.ts'
+import { pluginRootFrom, runPluginTests } from '../../../scripts/plugin-toolchain.ts'
 
-const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-ensurePeerSymlinks()
-if (!existsSync(join(root, 'lib', 'client.js'))) await import('./build.ts')
-
-const res = spawnSync('bun', ['test', join(root, 'tests')], { stdio: 'inherit', cwd: root })
-process.exit(res.status ?? 1)
+await runPluginTests({
+  root: pluginRootFrom(import.meta.url),
+  beforeTest: async () => {
+    await import('./build.ts')
+  },
+})

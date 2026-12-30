@@ -13,6 +13,7 @@ let
     fileset = lib.fileset.unions [
       ../../package.json
       ../../scripts/peers.ts
+      ../../scripts/plugin-toolchain.ts
       ../../plugins/dsh-file-icons/package.json
       ../../plugins/dsh-file-icons/cordis.patch.yml
       ../../plugins/dsh-file-icons/tsconfig.json

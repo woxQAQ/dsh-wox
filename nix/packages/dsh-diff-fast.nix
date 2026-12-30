@@ -11,6 +11,7 @@ let
     fileset = lib.fileset.unions [
       ../../package.json
       ../../scripts/peers.ts
+      ../../scripts/plugin-toolchain.ts
       ../../plugins/dsh-diff-fast/package.json
       ../../plugins/dsh-diff-fast/cordis.patch.yml
       ../../plugins/dsh-diff-fast/tsconfig.json

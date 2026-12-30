@@ -427,12 +427,13 @@ export const DIFF_FAST_CSS = /* css */ `
   box-sizing: border-box;
 }
 
+/* Positioned via layout top rather than transform so sticky file headers
+   inside cards resolve against their true scrollport offset. */
 .dsh-diff-window {
   position: absolute;
   top: 0;
   left: 0;
   right: 0;
-  will-change: transform;
 }
 
 .dsh-diff-slot {

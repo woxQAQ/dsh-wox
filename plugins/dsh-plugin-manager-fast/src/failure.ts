@@ -1,6 +1,6 @@
 /** Localizable rejections shared by profile management operations. */
 import type { PluginCompatibility } from '@deepseek-ai/dsh-app-boot'
-import type { IncompatiblePlugin, ManagementError } from './types.ts'
+import type { IncompatiblePlugin, ManagementError } from '@deepseek-ai/dsh-plugin-manager/types'
 
 /** Expected management rejection; presentation belongs to the caller's locale. */
 export class ManagementFailure extends Error {

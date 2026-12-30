@@ -3,9 +3,9 @@ import { mkdir, mkdtemp, open } from 'node:fs/promises'
 import { join } from 'node:path'
 import { execa } from 'execa'
 import { scrubbedParentEnv } from '@deepseek-ai/dsh-subprocess'
-import { classifyInstallFailure } from './install-failure.ts'
+import { classifyInstallFailure } from '@deepseek-ai/dsh-plugin-manager'
 import { HTTP_USER_INFO, type ParsedInstallSpec } from './install-spec.ts'
-import type { PackageResult } from './types.ts'
+import type { PackageResult } from '@deepseek-ai/dsh-plugin-manager/types'
 
 /**
  * A failed check, with the Git command line the install dialog shows as the installation's only run.

@@ -559,6 +559,8 @@ describe('Built browser bundle ModuleLoader, keyed-slot shadowing & PR Review br
     expect(cssText).toContain('.dsh-diff-row')
     expect(cssText).not.toMatch(/\.df-[a-z]/u)
     expect(cssText).not.toContain('minmax(max-content')
+    // Keep `.dsh-diff-window` free of `will-change: transform` so sticky card headers stay pinned to the viewport top.
+    expect(cssText).not.toMatch(/\.dsh-diff-window\s*\{[^}]*transform/u)
 
     const StockDiffBlock = (_p: Record<string, unknown>) => makeEl('stock-diff-block', _p)
     const primitivesTarget: Record<string, unknown> = {
@@ -781,9 +783,32 @@ describe('Built browser bundle ModuleLoader, keyed-slot shadowing & PR Review br
     })
     expect(nonDiffEl).toBe(fallbackChild)
 
-    // Verify rendered `InlineDiffCard` mounts `VirtualDiffView` with bounded viewport height.
+    // Verify rendered `InlineDiffCard` mounts `VirtualDiffView` with bounded viewport height
+    // and positions `.dsh-diff-window` via layout `top` (never `transform`, which offsets sticky card headers).
     const renderedCard = (toolDiffEl!.type as (p: Record<string, unknown>) => FakeEl)(toolDiffEl!.props)
     expect(renderedCard.props['data-diff-fast']).toBe('session-tool')
+    const cardChildren = renderedCard.props.children as readonly (FakeEl | false | null)[]
+    const viewportWrap = cardChildren.find((c): c is FakeEl => Boolean(c && c.props?.className === 'dsh-diff-inline-viewport'))!
+    const virtualDiffEl = viewportWrap.props.children as FakeEl
+    const renderedViewport = (virtualDiffEl.type as (p: Record<string, unknown>, ref: unknown) => FakeEl)(virtualDiffEl.props, null)
+    const findByClass = (node: unknown, cls: string): FakeEl | undefined => {
+      if (!fakeReact.isValidElement(node)) return undefined
+      if (node.props.className === cls) return node
+      const kids = node.props.children
+      if (Array.isArray(kids)) {
+        for (const kid of kids) {
+          const hit = findByClass(kid, cls)
+          if (hit !== undefined) return hit
+        }
+        return undefined
+      }
+      return findByClass(kids, cls)
+    }
+    const windowEl = findByClass(renderedViewport, 'dsh-diff-window')
+    expect(windowEl).toBeDefined()
+    const windowStyle = windowEl!.props.style as Record<string, unknown>
+    expect(windowStyle.top).toBe('0px')
+    expect(windowStyle.transform).toBeUndefined()
     expect(cssText).toContain('.dsh-diff-inline-card')
     expect(cssText).toContain('.dsh-diff-inline-viewport')
 

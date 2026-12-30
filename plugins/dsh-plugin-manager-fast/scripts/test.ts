@@ -1,32 +1,9 @@
-/**
- * Run behavioral tests for `dsh-plugin-manager-fast` using Node with
- * `--expose-internals` so real `PluginPackages` and ESM resource resolution run
- * identically to the live DSH Host.
- */
+import { pluginRootFrom, runPluginTests } from '../../../scripts/plugin-toolchain.ts'
 
-import { dirname, join, resolve } from 'node:path'
-import { spawnSync } from 'node:child_process'
-import { fileURLToPath } from 'node:url'
-import { ensurePeerSymlinks, resolveDshNodeModules } from '../../../scripts/peers.ts'
-
-const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const dshNm = ensurePeerSymlinks() ?? resolveDshNodeModules()
-
-const result = spawnSync(
-  process.execPath === 'bun' ? 'node' : 'node',
-  ['--expose-internals', '--test', join(root, 'tests', 'plugin-manager-fast.test.mjs')],
-  {
-    cwd: root,
-    stdio: 'inherit',
-    env: {
-      ...process.env,
-      ...(dshNm === undefined ? {} : { DSH_NODE_MODULES: dshNm }),
-    },
-  },
-)
-
-if (result.error) {
-  console.error(result.error)
-  process.exit(1)
-}
-process.exit(result.status ?? 1)
+await runPluginTests({
+  root: pluginRootFrom(import.meta.url),
+  steps: [
+    { runner: 'bun', targets: ['tests/bundle-inventory.test.ts'], forwardArgs: false },
+    { runner: 'node', nodeArgs: ['--expose-internals'], targets: ['tests/plugin-manager-fast.test.mjs'] },
+  ],
+})

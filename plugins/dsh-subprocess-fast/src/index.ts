@@ -1,24 +1,18 @@
 /**
- * Local Service Provider for the subprocess capability seam. Each spawn owns a
- * platform-selected managed range with the spec's per-stream stdio dispositions.
- * Normal disposal terminates and joins live ranges; Node's synchronous exit
- * phase force-stops any ranges the service still owns. It has no config: every
- * disposition and limit arrives on the spec, so deployment-varying choices
- * stay with the caller's config (the bash executor's, the LSP host's, …).
- * @module @deepseek-ai/dsh-subprocess-local
+ * Drop-in optimized LocalSubprocessRuntime bundle for DeepSeek Harness (dsh).
+ *
+ * Delegates environment scrubbing & PATH caching to {@link HostEnvironmentCache}
+ * and Linux transient-scope containment to {@link LinuxContainment}, removing
+ * module-global caches and scratch-field decision channels.
  */
 
-import { constants } from 'node:fs'
-import { access, stat } from 'node:fs/promises'
 import { userInfo } from 'node:os'
-import { delimiter, extname, isAbsolute, resolve } from 'node:path'
-import { performance } from 'node:perf_hooks'
 import type { Duplex } from 'node:stream'
 import { Context } from '@deepseek-ai/cordis'
 import type * as NodePty from 'node-pty'
 import type { IPtyForkOptions, IWindowsPtyForkOptions } from 'node-pty'
 import { createLazyRequire } from '@deepseek-ai/dsh-lazy-require'
-import { SubprocessRuntime, SubprocessError, SubprocessExecutableNotFoundError } from '@deepseek-ai/dsh-subprocess'
+import { SubprocessRuntime, SubprocessError } from '@deepseek-ai/dsh-subprocess'
 import type {
   SubprocessHandle,
   SubprocessSpawnSpec,
@@ -26,29 +20,24 @@ import type {
   SubprocessTerminalEnvironment,
   SubprocessTerminalSpawnSpec,
 } from '@deepseek-ai/dsh-subprocess'
+import { logSpillFailure, prepareManagedProcessBinding } from '@deepseek-ai/dsh-subprocess-local/output'
 import {
   bindManagedProcess,
   spawnSubprocess,
   validateSubprocessSpec,
+  type LocalSubprocessHandle,
+  type SpawnInternals,
 } from './spawn.ts'
-import { logSpillFailure, prepareManagedProcessBinding } from './output.ts'
-import type { LocalSubprocessHandle, SpawnInternals } from './spawn.ts'
+import { HostEnvironmentCache } from './host-env.ts'
 import {
-  confirmLinuxManager,
+  LinuxContainment,
   LinuxScopeNotStartedError,
-  launchLinuxScope,
-  linuxManagerListener,
-  prepareLinuxTerminalScope,
-  probeLinuxNative,
   signalLinuxDirectProcess,
-  systemdRunIdentity,
-} from './linux-scope.ts'
-import { LinuxScopeSelector } from './linux-scope-selector.ts'
-import type { LinuxScopeDecision } from './linux-scope-selector.ts'
+  type LinuxContainmentDecision,
+  type LinuxTerminalScopeLaunch,
+} from './linux-containment.ts'
 import { launchWindowsJob, probeWindowsJob } from './windows-job.ts'
-import { targetEnvironment } from './runner-launch.ts'
-import { createProcessInspector } from './process-inspector.ts'
-import type { ProcessInspector } from './process-inspector.ts'
+import { createProcessInspector, type ProcessInspector } from './process-inspector.ts'
 import { LocalTerminalHandle } from './terminal.ts'
 import { prepareShellActivity } from './shell-activity.ts'
 
@@ -67,39 +56,23 @@ function loadNodePty(): typeof NodePty {
   }
 }
 
+type ContainmentSelection =
+  | { readonly kind: 'linux-scope'; readonly decision: Extract<LinuxContainmentDecision, { kind: 'scope' }> }
+  | { readonly kind: 'windows-job' }
+  | { readonly kind: 'fallback' }
+
 /**
- * Local subprocess service: platform-selected managed ranges, Node-shaped stdio
- * dispositions (raw pipes, inherit, bounded tail-keep collection with spill
- * files), credential-scrubbed environment, and provider-owned range signalling.
- * POSIX paths stage TERM before KILL; Windows paths terminate immediately.
- * JavaScript-observable host exit also performs synchronous final termination.
+ * Local subprocess provider with instance-scoped environment/PATH caching and
+ * non-blocking Linux cgroup v2 / async `systemctl` containment.
  */
 export class LocalSubprocessRuntime extends SubprocessRuntime {
-  /** Live handles retained for normal disposal and synchronous host-exit finalization. */
   private live = new Set<LocalSubprocessHandle>()
-  /** Live terminals retained through normal quiescence or host-exit finalization. */
   private terminals = new Set<LocalTerminalHandle>()
-  /** Caller endpoints retained until close, independently of managed process lifetime. */
   private controlChannels = new Set<Duplex>()
-  /** Test hook: process, spill, and platform operations forwarded to spawnSubprocess. */
   internals: SpawnInternals = {}
-  /** Provider-lifetime latch suppressing repeated weaker-containment warnings. */
   private fallbackWarningIssued = false
-  /**
-   * Linux native containment decisions. Each probe is a spawnSync that blocks the event loop and forks the
-   * host, so the selector reruns it only after an event invalidates the previous verdict.
-   */
-  private readonly linuxScope = new LinuxScopeSelector({
-    probe: () => probeLinuxNative(),
-    managerListener: () => linuxManagerListener(),
-    confirmManager: () => confirmLinuxManager(),
-    launcherIdentity: () => systemdRunIdentity(),
-  })
-  /** Positive PATH resolution cache (short TTL, bounded size) to avoid scanning 50+ PATH dirs per command. */
-  private readonly executableCache = new Map<string, { readonly path: string; readonly expiresAt: number }>()
-  /** Scope decision of the launch in progress; selectContainmentMode sets it immediately before the launch reads it. */
-  private linuxScopeDecision: Extract<LinuxScopeDecision, { kind: 'scope' }> | undefined
-  /** Test hook for platform process inspection; production resolves lazily on terminal spawn. */
+  private readonly envCache = new HostEnvironmentCache()
+  private readonly linuxContainment = new LinuxContainment(this.envCache)
   terminalInspector: ProcessInspector | undefined
 
   constructor(ctx: Context) {
@@ -114,7 +87,6 @@ export class LocalSubprocessRuntime extends SubprocessRuntime {
     }, 'local subprocess teardown')
   }
 
-  /** Spill failures reach the plugin logger; the log line is the only trace of why a result has no spill path. */
   private readonly reportSpillFailure = logSpillFailure(this.ctx.logger, 'subprocess-local')
 
   private terminateForHostExit(): void {
@@ -135,15 +107,9 @@ export class LocalSubprocessRuntime extends SubprocessRuntime {
   }
 
   private async disposeManagedProcesses(): Promise<void> {
-    // Request termination, then await MANAGED-RANGE exit — not just the
-    // direct command's settlement — so even a surviving descendant cannot
-    // outlive the fiber. Keep both sets authoritative while these waits are
-    // pending so a shorter process-level exit bound can still force-kill them.
     const pending: Promise<unknown>[] = []
     for (const handle of this.live) {
       handle.terminate()
-      // Direct result and range observation are independent. Start both so an
-      // unreadable owner cannot hide behind a result that never settles.
       pending.push(Promise.all([
         handle.done.catch(() => {}),
         handle.waitForExit(),
@@ -167,102 +133,31 @@ export class LocalSubprocessRuntime extends SubprocessRuntime {
     if (failures.length > 1) throw new AggregateError(failures, 'local subprocess teardown failed')
   }
 
-  async resolveExecutable(
+  resolveExecutable(
     command: string,
     env?: Readonly<Record<string, string>>,
     signal?: AbortSignal,
   ): Promise<string> {
-    if (command.length === 0) throw new Error('subprocess-local: executable must be non-empty')
-    signal?.throwIfAborted()
-    const absolute = isAbsolute(command)
-    if (!absolute && (command.includes('/') || (process.platform === 'win32' && command.includes('\\')))) {
-      throw new Error(
-        `subprocess-local: command ${JSON.stringify(command)} is a relative path; use an absolute path or a bare PATH name`,
-      )
-    }
-    if (absolute) {
-      let executable = false
-      try {
-        executable = await isExecutableFile(command)
-      } catch (_unusableCandidate) {
-        // Unreadable or missing absolute path receives the stable not-found error below.
-      }
-      signal?.throwIfAborted()
-      if (executable) return command
-      throw new SubprocessExecutableNotFoundError(
-        `subprocess-local: command ${JSON.stringify(command)} is not an executable file`,
-      )
-    }
-
-    const pathValue = resolveEnvVar(env, 'PATH') ?? ''
-    const pathExtValue = process.platform === 'win32' && extname(command) === ''
-      ? (resolveEnvVar(env, 'PATHEXT') ?? '.COM;.EXE;.BAT;.CMD')
-      : ''
-    const hasRelativePathEntry = pathValue.split(delimiter).some(dir => dir === '' || !isAbsolute(dir))
-    const cacheKey = `${command}\0${pathValue}\0${pathExtValue}\0${hasRelativePathEntry ? process.cwd() : ''}`
-    const cached = this.executableCache.get(cacheKey)
-    if (cached !== undefined && performance.now() < cached.expiresAt) {
-      let stillExecutable = false
-      try {
-        stillExecutable = await isExecutableFile(cached.path)
-      } catch (_staleCacheEntry) {
-        // Evict and rescan PATH below if the cached executable disappeared or lost execute permission.
-      }
-      signal?.throwIfAborted()
-      if (stillExecutable) return cached.path
-      this.executableCache.delete(cacheKey)
-    }
-
-    const candidates = this.executableCandidates(command, pathValue, pathExtValue)
-    for (const candidate of candidates) {
-      signal?.throwIfAborted()
-      let executable = false
-      try {
-        executable = await isExecutableFile(candidate)
-      } catch (_unusableCandidate) {
-        // A missing or inaccessible candidate leaves the next PATH candidate to try;
-        // the final miss receives one stable error.
-      }
-      signal?.throwIfAborted()
-      if (executable) {
-        if (this.executableCache.size >= EXECUTABLE_CACHE_MAX_ENTRIES) {
-          const oldest = this.executableCache.keys().next().value
-          if (oldest !== undefined) this.executableCache.delete(oldest)
-        }
-        this.executableCache.set(cacheKey, { path: candidate, expiresAt: performance.now() + EXECUTABLE_CACHE_TTL_MS })
-        return candidate
-      }
-    }
-    signal?.throwIfAborted()
-    throw new SubprocessExecutableNotFoundError(
-      `subprocess-local: command ${JSON.stringify(command)} was not found on PATH`,
-    )
-  }
-
-  private executableCandidates(command: string, path: string, pathExt: string): string[] {
-    const extensions = pathExt.length > 0 ? pathExt.split(';') : ['']
-    return path.split(delimiter).flatMap(directory =>
-      extensions.map(extension => resolve(process.cwd(), directory, command + extension)))
+    return this.envCache.resolveExecutable(command, env, signal)
   }
 
   spawn(spec: SubprocessSpawnSpec): SubprocessHandle {
     validateSubprocessSpec(spec)
-    const env = targetEnvironment(spec)
-    const containmentMode = this.selectContainmentMode('ordinary')
+    const env = this.envCache.targetEnvironment(spec)
+    const containment = this.selectContainmentMode('ordinary')
     let handle: LocalSubprocessHandle
     const internals: SpawnInternals = { ...this.internals, onSpillFailure: this.reportSpillFailure }
-    if (containmentMode === 'fallback') {
-      handle = spawnSubprocess(spec, internals)
+    if (containment.kind === 'fallback') {
+      handle = spawnSubprocess(spec, this.envCache, internals)
     } else {
       const binding = prepareManagedProcessBinding(internals)
-      const linuxScope = containmentMode === 'linux-scope' ? this.linuxScopeDecision : undefined
-      const launch = linuxScope === undefined
-        ? launchWindowsJob(spec, env)
-        : launchLinuxScope(spec, env, linuxScope.literalArgv, {
-            ...linuxScope.cgroupParentDir === undefined ? {} : { cgroupParentDir: linuxScope.cgroupParentDir },
-          })
+      const launch = containment.kind === 'windows-job'
+        ? launchWindowsJob(spec, env, this.envCache)
+        : this.linuxContainment.launchOrdinary(spec, env, containment.decision)
       handle = bindManagedProcess(spec, launch, binding)
-      if (linuxScope !== undefined) this.watchLinuxScopeStart(handle.done, linuxScope.generation)
+      if (containment.kind === 'linux-scope') {
+        this.watchLinuxScopeStart(handle.done, containment.decision.generation)
+      }
     }
     this.live.add(handle)
     const control = handle.control
@@ -270,44 +165,37 @@ export class LocalSubprocessRuntime extends SubprocessRuntime {
       this.controlChannels.add(control)
       control.once('close', () => { this.controlChannels.delete(control) })
     }
-    // Release ownership only once the whole managed range is gone, not at direct-child
-    // settlement — a TERM-trapping helper that outlives the leader must stay
-    // owned so teardown can still escalate it. For the common no-survivor
-    // case waitForExit resolves immediately after settlement.
     const release = (): Promise<void> =>
       handle.waitForExit().then(() => { this.live.delete(handle) })
     void handle.done.then(release, release).catch(() => {})
     return handle
   }
 
-  /** Probe again before the next launch when a scope launched under generation never started its target. */
   private watchLinuxScopeStart(done: Promise<unknown>, generation: number): void {
     void done.catch((error: unknown) => {
-      if (error instanceof LinuxScopeNotStartedError) this.linuxScope.scopeNotStarted(generation)
+      if (error instanceof LinuxScopeNotStartedError) {
+        this.linuxContainment.reportStartFailure(generation)
+      }
     })
   }
 
-  private selectContainmentMode(
-    kind: 'ordinary' | 'terminal',
-  ): 'linux-scope' | 'windows-job' | 'fallback' {
+  private selectContainmentMode(kind: 'ordinary' | 'terminal'): ContainmentSelection {
     const platform = this.internals.platform ?? process.platform
     let fallbackReason: string | undefined
     if (platform === 'linux') {
-      const decision = this.linuxScope.select()
+      const decision = this.linuxContainment.select()
       const probe = decision.probe === undefined ? '' : `, probed after ${decision.probe}`
       this.ctx.logger.debug(`linux native containment: ${decision.kind} (${decision.reason}${probe})`)
       if (decision.kind === 'scope') {
-        this.linuxScopeDecision = decision
-        return 'linux-scope'
+        return { kind: 'linux-scope', decision }
       }
       fallbackReason = 'the current user-systemd scope or private bootstrap is unavailable'
     }
-    if (kind === 'ordinary' && platform === 'win32') {
-      const available = probeWindowsJob()
-      if (available) return 'windows-job'
+    if (kind === 'ordinary' && platform === 'win32' && probeWindowsJob()) {
+      return { kind: 'windows-job' }
     }
     this.warnFallback(platform, kind, fallbackReason)
-    return 'fallback'
+    return { kind: 'fallback' }
   }
 
   private warnFallback(
@@ -329,8 +217,6 @@ export class LocalSubprocessRuntime extends SubprocessRuntime {
     )
   }
 
-  /** @inheritdoc */
-  // oxlint-disable-next-line typescript/require-await -- Keep the provider promise rejection semantics for cancelled inspection.
   async terminalEnvironment(signal?: AbortSignal): Promise<SubprocessTerminalEnvironment> {
     signal?.throwIfAborted()
     const platform = process.platform === 'win32' ? 'windows' : 'posix'
@@ -338,8 +224,6 @@ export class LocalSubprocessRuntime extends SubprocessRuntime {
     return { platform, ...defaultShell === undefined ? {} : { defaultShell } }
   }
 
-  // Local PTY allocation is synchronous, but the provider contract permits remote asynchronous allocation.
-  // oxlint-disable-next-line typescript/require-await -- Preserve promise rejection semantics at the async provider contract.
   async spawnTerminal(spec: SubprocessTerminalSpawnSpec): Promise<SubprocessTerminalHandle> {
     const file = spec.argv[0]
     if (file === undefined || file.length === 0) {
@@ -347,8 +231,8 @@ export class LocalSubprocessRuntime extends SubprocessRuntime {
     }
     spec.signal?.throwIfAborted()
     const inspector = this.terminalInspector ?? createProcessInspector()
-    const containmentMode = this.selectContainmentMode('terminal')
-    const env = targetEnvironment(spec)
+    const containment = this.selectContainmentMode('terminal')
+    const env = this.envCache.targetEnvironment(spec)
     const platform = this.internals.platform ?? process.platform
     const activity = prepareShellActivity(spec, env, platform)
     const launch = activity === undefined ? spec : { ...spec, argv: activity.argv, env: activity.env }
@@ -358,23 +242,17 @@ export class LocalSubprocessRuntime extends SubprocessRuntime {
       cols: spec.cols,
       cwd: spec.cwd,
       env: { ...activity?.env ?? env, TERM: spec.terminalType },
-      // Windows' own console host (the standby pool runs Server 2022 and
-      // Windows 10 22H2) renders the persistent-pwsh prompt tail in a form the
-      // readiness path cannot match; the console host node-pty ships emits it
-      // verbatim, see [archived measurements](../../../../.agents/notes/archived/bug-fix/2026-09-28-pty-bundled-console-host.md).
       ...(platform === 'win32' ? { useConptyDll: true } : {}),
     }
-    const linuxScope = containmentMode === 'linux-scope' ? this.linuxScopeDecision : undefined
-    let scope: ReturnType<typeof prepareLinuxTerminalScope> | undefined
+    let scope: LinuxTerminalScopeLaunch | undefined
     let terminal: NodePty.IPty
     try {
-      scope = linuxScope === undefined
+      scope = containment.kind !== 'linux-scope'
         ? undefined
-        : prepareLinuxTerminalScope(
+        : this.linuxContainment.prepareTerminal(
             launch,
             { ...activity?.env ?? env, PWD: spec.cwd, TERM: spec.terminalType },
-            linuxScope.literalArgv,
-            { ...linuxScope.cgroupParentDir === undefined ? {} : { cgroupParentDir: linuxScope.cgroupParentDir } },
+            containment.decision,
           )
       if (scope !== undefined) { options.cwd = scope.cwd; options.env = scope.env }
       terminal = loadNodePty().spawn(
@@ -387,13 +265,11 @@ export class LocalSubprocessRuntime extends SubprocessRuntime {
       activity?.dispose()
       throw error
     }
-    // oxlint-disable-next-line eslint/prefer-const -- The owner can query readiness before the handle is published.
     let handle: LocalTerminalHandle | undefined
     const directSettlement = Promise.withResolvers<void>()
     const owner = scope?.bindOwner({
       running: () => handle?.running ?? true,
       settled: directSettlement.promise,
-      // node-pty swallows signal errors; the scope owner requires their delivery result.
       signal: signal => signalLinuxDirectProcess(terminal.pid, () => process.kill(terminal.pid, signal)),
     })
     handle = new LocalTerminalHandle(
@@ -408,9 +284,10 @@ export class LocalSubprocessRuntime extends SubprocessRuntime {
       spec.shellActivity === true,
     )
     this.terminals.add(handle)
-    if (linuxScope !== undefined) this.watchLinuxScopeStart(handle.done, linuxScope.generation)
+    if (containment.kind === 'linux-scope') {
+      this.watchLinuxScopeStart(handle.done, containment.decision.generation)
+    }
     const release = async (): Promise<void> => {
-      // terminate() can wait on this direct-exit promise.
       directSettlement.resolve()
       if (spec.shellActivity === true) return
       await handle.terminate()
@@ -419,35 +296,6 @@ export class LocalSubprocessRuntime extends SubprocessRuntime {
     void handle.done.then(release, release).catch(() => {})
     return handle
   }
-}
-
-const EXECUTABLE_CACHE_TTL_MS = 2_000
-const EXECUTABLE_CACHE_MAX_ENTRIES = 256
-
-/** Whether `path` is a regular file the current user may execute; rejects when `path` cannot be inspected. */
-async function isExecutableFile(path: string): Promise<boolean> {
-  if (!(await stat(path)).isFile()) return false
-  await access(path, constants.X_OK)
-  return true
-}
-
-/** Read a PATH/PATHEXT variable from explicit overrides or `process.env` without full env scrubbing. */
-function resolveEnvVar(
-  override: Readonly<Record<string, string>> | undefined,
-  name: 'PATH' | 'PATHEXT',
-): string | undefined {
-  if (override !== undefined) {
-    if (Object.hasOwn(override, name)) return override[name]
-    if (process.platform === 'win32') {
-      const normalized = name.toUpperCase()
-      const match = Object.entries(override).find(([key]) => key.toUpperCase() === normalized)
-      if (match !== undefined) return match[1]
-    }
-  }
-  const exact = process.env[name]
-  if (exact !== undefined || process.platform !== 'win32') return exact
-  const normalized = name.toUpperCase()
-  return Object.entries(process.env).find(([key]) => key.toUpperCase() === normalized)?.[1]
 }
 
 export default LocalSubprocessRuntime

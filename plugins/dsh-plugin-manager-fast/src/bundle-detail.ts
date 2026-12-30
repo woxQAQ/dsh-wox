@@ -11,7 +11,7 @@ import {
   type DetailFiles, type NpmFileSource,
 } from '@deepseek-ai/dsh-plugin-detail'
 import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
-import type { BundleDetail, BundleInfo } from './types.ts'
+import type { BundleDetail, BundleInfo } from '@deepseek-ai/dsh-plugin-manager/types'
 
 /** Limits and sources of bundle detail reads. */
 export interface BundleDetailOptions {
