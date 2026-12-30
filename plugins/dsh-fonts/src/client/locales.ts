@@ -24,6 +24,7 @@ export const zh = {
   "fontSize.unit": "px",
   "fontSize.more": "更多字体设置",
   "fontFamily.ui.title": "UI 字体",
+  "fontFamily.ui.saveError": "无法保存界面字体，请重试。",
   "fontFamily.ui.description": "用于侧栏、设置、按钮等界面元素。留空使用默认字体",
   "fontFamily.text.title": "正文字体",
   "fontFamily.text.description": "用于会话正文与 Markdown 内容。留空跟随 UI 字体或默认字体",
@@ -65,6 +66,7 @@ export const en = {
   "fontSize.unit": "px",
   "fontSize.more": "More font settings",
   "fontFamily.ui.title": "UI font",
+  "fontFamily.ui.saveError": "Could not save the UI font. Please try again.",
   "fontFamily.ui.description":
     "Used for sidebar, settings, buttons, and interface chrome. Leave empty for the default",
   "fontFamily.text.title": "Text font",
@@ -99,6 +101,7 @@ export const ja = {
   "fontSize.terminal.title": "ターミナルのフォントサイズ",
   "fontSize.more": "その他のフォント設定",
   "fontFamily.ui.title": "UI フォント",
+  "fontFamily.ui.saveError": "UI フォントを保存できませんでした。もう一度お試しください。",
   "fontFamily.ui.description":
     "サイドバー、設定、ボタンなどの UI 要素に使用します。空欄の場合はデフォルトを使用",
   "fontFamily.text.title": "テキストフォント",
@@ -123,13 +126,3 @@ export type FontsTranslator = (
   key: FontsLocaleKey,
   params?: Record<string, string | number>,
 ) => string;
-
-export function formatLocaleParams(
-  template: string,
-  params?: Record<string, string | number>,
-): string {
-  if (!params) return template;
-  return template.replace(/\{(\w+)\}/gu, (match, name: string) =>
-    Object.prototype.hasOwnProperty.call(params, name) ? String(params[name]) : match,
-  );
-}

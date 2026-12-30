@@ -17,21 +17,9 @@ import type {} from "@deepseek-ai/dsh-client-ui-settings/client";
 import type { FontRole, ThemeSnapshot } from "@deepseek-ai/dsh-client-ui-theme/client";
 import { FONTS_SETTINGS_NAMESPACE, FONTS_SLOT_PRIORITY, type FontsSettings } from "../shared.ts";
 import { createFontSettingsPanel } from "./FontSettingsPanel.tsx";
-import {
-  de,
-  en,
-  es,
-  FONTS_LOCALE_NS,
-  formatLocaleParams,
-  fr,
-  ja,
-  pt,
-  ru,
-  zh,
-  type FontsLocaleKey,
-} from "./locales.ts";
+import { de, en, es, FONTS_LOCALE_NS, fr, ja, pt, ru, zh } from "./locales.ts";
 import { FontSettingsViewStore, SystemFontsStore, UiFontController } from "./state.ts";
-import { buildClientStylesheet, installFontStyles } from "./styles.ts";
+import { installFontStyles } from "./styles.ts";
 
 export { createFontSettingsPanel } from "./FontSettingsPanel.tsx";
 export { FontFamilyPicker } from "./FontFamilyPicker.tsx";
@@ -39,17 +27,13 @@ export { FontSettingsViewStore, SystemFontsStore, UiFontController } from "./sta
 export { buildClientStylesheet, installFontStyles } from "./styles.ts";
 export { FONTS_LOCALE_NS, zh, en } from "./locales.ts";
 
-export const inject = ["slots", "locale", "remote", "configForms", "theme"];
+export const inject = ["slots", "locale", "configForms", "theme"];
 
 export function apply(ctx: ClientContext, config?: SyncedConfig<FontsHostConfig>): void {
   installFontStyles(ctx);
 
   const dictionaries = { zh, en, ja, es, fr, de, ru, pt };
   ctx.effect(() => ctx.locale.register(FONTS_LOCALE_NS, dictionaries), "dsh-fonts: locale");
-
-  const rawTranslate = ctx.locale.bind(FONTS_LOCALE_NS);
-  const translate = (key: FontsLocaleKey, params?: Record<string, string | number>): string =>
-    formatLocaleParams(rawTranslate(key as never, params), params);
 
   const form = ctx.configForms.get<FontsSettings>(FONTS_SETTINGS_NAMESPACE);
   const uiFont = new UiFontController({
@@ -81,7 +65,7 @@ export function apply(ctx: ClientContext, config?: SyncedConfig<FontsHostConfig>
   ctx.effect(
     () =>
       uiFont.subscribe(() => {
-        viewStore.syncUiFont(uiFont.getSnapshot());
+        viewStore.syncUiFont(uiFont.getSnapshot(), uiFont.saveFailed);
       }),
     "dsh-fonts: sync ui font",
   );
@@ -89,7 +73,6 @@ export function apply(ctx: ClientContext, config?: SyncedConfig<FontsHostConfig>
   const Panel = createFontSettingsPanel({
     viewStore,
     systemFonts,
-    t: translate,
     setUiFontFamily: (value: string) => {
       uiFont.setUiFontFamily(value);
     },
@@ -109,6 +92,7 @@ export function apply(ctx: ClientContext, config?: SyncedConfig<FontsHostConfig>
             name: "settings.general.item",
             id: "font-size",
             order: 11,
+            locale: FONTS_LOCALE_NS,
             priority: FONTS_SLOT_PRIORITY,
           },
           Panel,

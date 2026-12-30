@@ -16,7 +16,7 @@ const COMPONENT_CSS = `
 }
 
 .dsh-fonts-group > :only-child,
-.dsh-fonts-group > :nth-child(2) > :last-child {
+.dsh-fonts-group > :last-child > :last-child {
   border-bottom: 0;
 }
 

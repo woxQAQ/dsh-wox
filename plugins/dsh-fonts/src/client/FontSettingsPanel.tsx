@@ -14,7 +14,7 @@ import {
   IconChevronUpOutlineRegular,
 } from "@deepseek-ai/dsh-client-ui-primitives/client";
 import type { FontRole } from "@deepseek-ai/dsh-client-ui-theme/client";
-import type { PropsRuntime } from "@deepseek-ai/dsh-client-ui-slots/client";
+import type { PropsLocale, PropsRuntime } from "@deepseek-ai/dsh-client-ui-slots/client";
 import type {} from "@deepseek-ai/dsh-client-ui-settings/client";
 import { isMonospaceRole, ROLE_FONT_SIZE_BOUNDS, type ExtendedFontRole } from "../shared.ts";
 import { FontFamilyPicker } from "./FontFamilyPicker.tsx";
@@ -24,7 +24,6 @@ import type { FontSettingsViewStore, SystemFontsStore } from "./state.ts";
 export interface FontSettingsPanelDeps {
   readonly viewStore: FontSettingsViewStore;
   readonly systemFonts: SystemFontsStore;
-  readonly t: FontsTranslator;
   readonly setUiFontFamily: (value: string) => void;
   readonly setRoleFontFamily: (role: FontRole, value: string) => void;
   readonly setRoleFontSize: (role: FontRole, px: number) => void;
@@ -100,7 +99,10 @@ function FontSizeRow({ role, fontSize, t, onChange, expander }: SizeRowProps) {
 }
 
 export function createFontSettingsPanel(deps: FontSettingsPanelDeps) {
-  return function FontSettingsPanel(props: PropsRuntime<"settings.general.item">) {
+  return function FontSettingsPanel(
+    props: PropsRuntime<"settings.general.item"> & PropsLocale<"dsh-fonts">,
+  ) {
+    const { t } = props;
     const [open, setOpen] = useState(false);
     const regionId = useId();
     const Portal = props.useDocumentPortal();
@@ -132,7 +134,7 @@ export function createFontSettingsPanel(deps: FontSettingsPanelDeps) {
     }, []);
 
     const renderFamilyRow = (role: ExtendedFontRole) => {
-      const title = deps.t(`fontFamily.${role}.title`);
+      const title = t(`fontFamily.${role}.title`);
       const value = role === "ui" ? view.uiFontFamily : view.fontFamilies[role];
       const onChange =
         role === "ui"
@@ -147,17 +149,17 @@ export function createFontSettingsPanel(deps: FontSettingsPanelDeps) {
             <div className="dsh-fonts-title-line">
               <div className="dsh-fonts-title">{title}</div>
               {isMonospaceRole(role) && (
-                <span className="dsh-fonts-mono-tag">{deps.t("fontFamily.monoBadge")}</span>
+                <span className="dsh-fonts-mono-tag">{t("fontFamily.monoBadge")}</span>
               )}
             </div>
-            <div className="dsh-fonts-desc">{deps.t(`fontFamily.${role}.description`)}</div>
+            <div className="dsh-fonts-desc">{t(`fontFamily.${role}.description`)}</div>
           </div>
           <FontFamilyPicker
             role={role}
             value={value}
             ariaLabel={title}
             systemFonts={systemFontsState}
-            t={deps.t}
+            t={t}
             Portal={Portal}
             onEnsureLoaded={ensureLoaded}
             onRefresh={refreshFonts}
@@ -172,12 +174,17 @@ export function createFontSettingsPanel(deps: FontSettingsPanelDeps) {
         <FontSizeRow
           role="text"
           fontSize={view.fontSizes.text}
-          t={deps.t}
+          t={t}
           onChange={(px) => {
             deps.setRoleFontSize("text", px);
           }}
           expander={{ open, controls: regionId, onToggle: toggleOpen }}
         />
+        {view.uiFontSaveFailed && (
+          <div className="dsh-fonts-desc" role="alert">
+            {t("fontFamily.ui.saveError")}
+          </div>
+        )}
         {open && (
           <div id={regionId}>
             {renderFamilyRow("ui")}
@@ -186,7 +193,7 @@ export function createFontSettingsPanel(deps: FontSettingsPanelDeps) {
             <FontSizeRow
               role="code"
               fontSize={view.fontSizes.code}
-              t={deps.t}
+              t={t}
               onChange={(px) => {
                 deps.setRoleFontSize("code", px);
               }}
@@ -195,7 +202,7 @@ export function createFontSettingsPanel(deps: FontSettingsPanelDeps) {
             <FontSizeRow
               role="terminal"
               fontSize={view.fontSizes.terminal}
-              t={deps.t}
+              t={t}
               onChange={(px) => {
                 deps.setRoleFontSize("terminal", px);
               }}

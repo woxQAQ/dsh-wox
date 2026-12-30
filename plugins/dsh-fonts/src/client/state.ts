@@ -47,6 +47,8 @@ export class UiFontController {
   private readonly doc: Document | undefined;
   private uiFontFamily: string;
   private pendingWrites = 0;
+  private lastAccepted: string;
+  private failed = false;
   private readonly listeners = new Set<() => void>();
   private readonly unsubscribeForm: () => void;
   private disposed = false;
@@ -56,6 +58,7 @@ export class UiFontController {
     this.doc = options.doc ?? (typeof document !== "undefined" ? document : undefined);
     const boot = readBootUiFontFamily(this.doc);
     this.uiFontFamily = boot !== "" ? boot : normalizeFontFamily(options.fallbackInitial ?? "");
+    this.lastAccepted = this.uiFontFamily;
     this.applyToDom();
     this.unsubscribeForm = this.form.subscribe(() => {
       this.adopt();
@@ -72,26 +75,44 @@ export class UiFontController {
     };
   };
 
+  get saveFailed(): boolean {
+    return this.failed;
+  }
+
   setUiFontFamily(value: string): void {
+    if (this.disposed) return;
     const normalized = normalizeFontFamily(value);
-    if (this.uiFontFamily === normalized) return;
-    this.uiFontFamily = normalized;
-    this.applyToDom();
-    this.emit();
+    if (this.uiFontFamily === normalized && !this.failed) return;
     this.pendingWrites += 1;
-    void this.form.set(UI_FONT_FAMILY_FIELD, normalized).finally(() => {
-      this.pendingWrites -= 1;
-      if (!this.disposed) this.adopt();
-    });
+    this.update(normalized, false);
+    void this.save(normalized);
+  }
+
+  private async save(value: string): Promise<void> {
+    let accepted = false;
+    try {
+      accepted = await this.form.set(UI_FONT_FAMILY_FIELD, value);
+    } catch {
+      // Transport failures have no recovery read. Use the last accepted value.
+    }
+    this.pendingWrites -= 1;
+    if (this.disposed) return;
+    // ConfigForm serializes writes and only publishes the latest settlement.
+    if (accepted) this.lastAccepted = value;
+    if (this.pendingWrites === 0) this.update(this.lastAccepted, !accepted);
   }
 
   private adopt(): void {
-    if (this.pendingWrites > 0) return;
     const section = this.form.getSnapshot().value;
     if (section === undefined) return;
-    const durable = normalizeFontFamily(section.uiFontFamily);
-    if (durable === this.uiFontFamily) return;
-    this.uiFontFamily = durable;
+    this.lastAccepted = normalizeFontFamily(section.uiFontFamily);
+    if (this.pendingWrites === 0) this.update(this.lastAccepted, false);
+  }
+
+  private update(value: string, failed: boolean): void {
+    if (this.uiFontFamily === value && this.failed === failed) return;
+    this.uiFontFamily = value;
+    this.failed = failed;
     this.applyToDom();
     this.emit();
   }
@@ -271,6 +292,7 @@ export interface FontSettingsSnapshot {
   readonly fontSizes: FontSizes;
   readonly fontFamilies: FontFamilies;
   readonly uiFontFamily: string;
+  readonly uiFontSaveFailed: boolean;
 }
 
 /**
@@ -286,6 +308,7 @@ export class FontSettingsViewStore {
       fontSizes: initialTheme.fontSizes,
       fontFamilies: initialTheme.fontFamilies,
       uiFontFamily: initialUiFont,
+      uiFontSaveFailed: false,
     });
   }
 
@@ -313,11 +336,17 @@ export class FontSettingsViewStore {
     this.emit();
   }
 
-  syncUiFont(uiFontFamily: string): void {
-    if (this.snapshot.uiFontFamily === uiFontFamily) return;
+  syncUiFont(uiFontFamily: string, uiFontSaveFailed: boolean): void {
+    if (
+      this.snapshot.uiFontFamily === uiFontFamily &&
+      this.snapshot.uiFontSaveFailed === uiFontSaveFailed
+    ) {
+      return;
+    }
     this.snapshot = Object.freeze({
       ...this.snapshot,
       uiFontFamily,
+      uiFontSaveFailed,
     });
     this.emit();
   }

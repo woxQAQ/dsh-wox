@@ -12,6 +12,9 @@
  */
 
 import { describe, expect, it } from "bun:test";
+import * as React from "react";
+import * as jsxRuntime from "react/jsx-runtime";
+import { renderToStaticMarkup } from "react-dom/server";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -129,7 +132,7 @@ function createFakeConfigForm<T>(initialValue: T | undefined) {
     writes,
     pushRemote(next: T) {
       snapshot = { ...snapshot, status: "ready", value: next, revision: snapshot.revision + 1 };
-      for (const listener of [...listeners]) listener();
+      for (const listener of listeners) listener();
     },
     flushPendingWrites() {
       while (deferreds.length > 0) deferreds.shift()!();
@@ -153,7 +156,7 @@ function createFakeConfigForm<T>(initialValue: T | undefined) {
               value: { ...(snapshot.value as Record<string, unknown>), [field]: value } as T,
               revision: snapshot.revision + 1,
             };
-            for (const listener of [...listeners]) listener();
+            for (const listener of listeners) listener();
             resolvePromise(true);
           });
         });
@@ -182,6 +185,7 @@ describe("dsh-fonts bundle & Host contract", () => {
     expect(pkg.dsh.client.immediately).toBe(true);
     expect(pkg.dsh.client.inject).toContain("@deepseek-ai/dsh-client-ui-primitives");
     expect(pkg.dsh.client.inject).toContain("@deepseek-ai/dsh-client-ui-theme");
+    expect(pkg.dsh.client.inject).not.toContain("@deepseek-ai/dsh-api-remotes");
     expect(pkg.dsh.client.inject).toContain("@deepseek-ai/dsh-client-ui-settings");
 
     expect(existsSync(join(pluginRoot, "lib", "index.js"))).toBe(true);
@@ -461,19 +465,8 @@ describe("compiled Client bundle, UI font presenter, and slot shadowing", () => 
     const noopIcon = () => null;
     const clientExports = loaded!.factory((id: string) => {
       requestedExternals.push(id);
-      if (id === "react")
-        return {
-          useCallback: () => {},
-          useEffect: () => {},
-          useId: () => "",
-          useLayoutEffect: () => {},
-          useMemo: () => {},
-          useRef: () => ({ current: null }),
-          useState: () => [false, () => {}],
-          useSyncExternalStore: () => ({}),
-        };
-      if (id === "react/jsx-runtime")
-        return { jsx: () => null, jsxs: () => null, Fragment: Symbol("Fragment") };
+      if (id === "react") return React;
+      if (id === "react/jsx-runtime") return jsxRuntime;
       if (id === "@deepseek-ai/dsh-client-ui-primitives/client") {
         return {
           IconCheckOutlineRegular: noopIcon,
@@ -491,7 +484,7 @@ describe("compiled Client bundle, UI font presenter, and slot shadowing", () => 
       "react",
       "react/jsx-runtime",
     ]);
-    expect(clientExports.inject).toEqual(["slots", "locale", "remote", "configForms", "theme"]);
+    expect(clientExports.inject).toEqual(["slots", "locale", "configForms", "theme"]);
 
     // Install fake global document to test DOM/CSS lifecycle end-to-end.
     const fakeDoc = createFakeDocument();
@@ -501,6 +494,7 @@ describe("compiled Client bundle, UI font presenter, and slot shadowing", () => 
     const effects: Array<() => void> = [];
     const slotRegistrations: Array<{ options: Record<string, unknown>; component: unknown }> = [];
     const registeredLocales: string[] = [];
+    const dictionaries: Record<string, Record<string, string>> = {};
     const formHarness = createFakeConfigForm<{ uiFontFamily: string }>({
       uiFontFamily: '"Inter Noto Sans SC"',
     });
@@ -524,11 +518,11 @@ describe("compiled Client bundle, UI font presenter, and slot shadowing", () => 
           return () => {};
         },
         locale: {
-          register(ns: string) {
+          register(ns: string, translations: typeof dictionaries) {
+            Object.assign(dictionaries, translations);
             registeredLocales.push(ns);
             return () => {};
           },
-          bind: () => (key: string) => key,
         },
         configForms: {
           get: () => formHarness.form,
@@ -567,8 +561,26 @@ describe("compiled Client bundle, UI font presenter, and slot shadowing", () => 
         name: "settings.general.item",
         id: "font-size",
         order: 11,
+        locale: "dsh-fonts",
         priority: FONTS_SLOT_PRIORITY,
       });
+
+      // DSH passes an updated translator to the same slot on a language switch.
+      const Panel = slotRegistrations[0]!.component as React.ComponentType<{
+        t: (key: string) => string;
+        useDocumentPortal: () => null;
+      }>;
+      const render = (language: string) =>
+        renderToStaticMarkup(
+          React.createElement(Panel, {
+            t: (key) => dictionaries[language]![key]!,
+            useDocumentPortal: () => null,
+          }),
+        );
+      expect(render("zh")).toContain("更多字体设置");
+      expect(render("en")).toContain("More font settings");
+      expect(dictionaries.zh!["fontFamily.ui.saveError"]).toContain("无法保存");
+      expect(dictionaries.en!["fontFamily.ui.saveError"]).toContain("Could not save");
 
       // 3. Disposing all effects cleanly retracts stylesheet, active marker, and UI font variable.
       while (effects.length > 0) effects.pop()!();
@@ -578,6 +590,68 @@ describe("compiled Client bundle, UI font presenter, and slot shadowing", () => 
     } finally {
       (globalThis as unknown as { document: unknown }).document = prevDoc;
     }
+  });
+
+  it("rolls back refused and rejected writes, then clears the error on retry", async () => {
+    const fakeDoc = createFakeDocument();
+    const harness = createFakeConfigForm({ uiFontFamily: "Inter" });
+    const controller = new UiFontController({
+      form: harness.form,
+      doc: fakeDoc as unknown as Document,
+    });
+    const set = harness.form.set;
+    harness.form.set = async () => {
+      harness.pushRemote({ uiFontFamily: "Recovered" });
+      return false;
+    };
+    controller.setUiFontFamily("Refused");
+    await Promise.resolve();
+    expect(controller.saveFailed).toBe(true);
+    expect(controller.getSnapshot()).toBe('"Recovered"');
+    expect(fakeDoc.body.style.getPropertyValue(UI_FONT_FAMILY_VARIABLE)).toBe('"Recovered"');
+
+    harness.form.set = async () => {
+      throw new Error("offline");
+    };
+    controller.setUiFontFamily("Rejected");
+    await Promise.resolve();
+    expect(controller.saveFailed).toBe(true);
+    expect(controller.getSnapshot()).toBe('"Recovered"');
+
+    harness.form.set = set;
+    controller.setUiFontFamily("Retry");
+    harness.flushPendingWrites();
+    await Promise.resolve();
+    expect(controller.saveFailed).toBe(false);
+    expect(controller.getSnapshot()).toBe('"Retry"');
+    controller.dispose();
+  });
+
+  it("handles missing snapshots, superseded writes and late rejection after disposal", async () => {
+    const fakeDoc = createFakeDocument();
+    const harness = createFakeConfigForm<{ uiFontFamily: string }>(undefined);
+    harness.form.set = async (_field, value) => {
+      if (value === '"Accepted"') return true;
+      throw new Error("offline");
+    };
+    const controller = new UiFontController({
+      form: harness.form,
+      fallbackInitial: "Boot",
+      doc: fakeDoc as unknown as Document,
+    });
+    controller.setUiFontFamily("Rejected");
+    await Promise.resolve();
+    expect(controller.getSnapshot()).toBe('"Boot"');
+    controller.setUiFontFamily("Rejected");
+    controller.setUiFontFamily("Accepted");
+    await Promise.resolve();
+    expect(controller.saveFailed).toBe(false);
+    expect(controller.getSnapshot()).toBe('"Accepted"');
+    controller.setUiFontFamily("Rejected");
+    controller.dispose();
+    await Promise.resolve();
+    expect(fakeDoc.body.hasAttribute(FONTS_ACTIVE_ATTRIBUTE)).toBe(false);
+    expect(fakeDoc.body.style.getPropertyValue(UI_FONT_FAMILY_VARIABLE)).toBe("");
   });
 
   it("protects local UI font edits against stale Host write echoes and syncs system font fetches", async () => {
