@@ -38,6 +38,7 @@ import type {
   FilePickerSessionRequest,
 } from "./controller.ts";
 import { formatMessage, type FilePickerLocaleKey } from "./locales.ts";
+import { waitForParent } from "./navigation.ts";
 
 const SLOW_SCAN_DELAY_MS = 300;
 const PARENT_LEG_WAIT_MS = 200;
@@ -349,6 +350,7 @@ export function FilePickerDialog({
       requestSeq.current += 1;
       scanController.current?.abort();
       commitController.current?.abort();
+      commitController.current = null;
     },
     [],
   );
@@ -376,11 +378,11 @@ export function FilePickerDialog({
   );
 
   const continueScan = useCallback(
-    (path: string): Promise<FilePickerListing> => {
+    (path: string): Promise<FilePickerListing | null> => {
       const controller = new AbortController();
       scanController.current = controller;
       restartSlowScanWindow();
-      return listDirectory(path, controller.signal);
+      return waitForParent(listDirectory(path, controller.signal), controller, PARENT_LEG_WAIT_MS);
     },
     [restartSlowScanWindow, listDirectory],
   );
@@ -408,10 +410,7 @@ export function FilePickerDialog({
           if (!options.closeEditor && path !== undefined) {
             scanned.current = { directory: path, landed: target.path };
           }
-          let landed = false;
           const landSingle = (): void => {
-            if (landed || seq !== requestSeq.current) return;
-            landed = true;
             setParent(target);
             setActiveFolder(null);
             setChild(null);
@@ -426,29 +425,20 @@ export function FilePickerDialog({
             landSingle();
             return;
           }
-          continueScan(parentCrumb.path).then(
-            (parentLevel) => {
-              if (seq !== requestSeq.current) return;
-              const fold = (value: string): string =>
-                parentLevel.separator === "\\" ? value.toLowerCase() : value;
-              const match = parentLevel.entries.find(
-                (entry) => entry.kind === "directory" && fold(entry.path) === fold(target.path),
-              );
-              if (match === undefined) {
-                landSingle();
-                return;
-              }
-              landed = true;
-              setParent(parentLevel);
-              setActiveFolder(match);
-              setChild(target);
-              settle();
-            },
-            () => {
-              landSingle();
-            },
-          );
-          if (options.closeEditor) window.setTimeout(landSingle, PARENT_LEG_WAIT_MS);
+          continueScan(parentCrumb.path).then((parentLevel) => {
+            if (seq !== requestSeq.current) return;
+            if (parentLevel === null) return landSingle();
+            const fold = (value: string): string =>
+              parentLevel.separator === "\\" ? value.toLowerCase() : value;
+            const match = parentLevel.entries.find(
+              (entry) => entry.kind === "directory" && fold(entry.path) === fold(target.path),
+            );
+            if (match === undefined) return landSingle();
+            setParent(parentLevel);
+            setActiveFolder(match);
+            setChild(target);
+            settle();
+          });
         },
         (reason: unknown) => {
           if (seq !== requestSeq.current) return;
@@ -721,9 +711,11 @@ export function FilePickerDialog({
   );
 
   const dismiss = useCallback(() => {
-    if (committing) return;
+    supersede();
+    commitController.current?.abort();
+    commitController.current = null;
     onClose();
-  }, [committing, onClose]);
+  }, [supersede, onClose]);
 
   if (!open || request === null) return null;
 
@@ -1060,12 +1052,7 @@ export function FilePickerDialog({
           </button>
           {imagesOnly && <span className="dsh-fp-hint">{t("imagesOnlyHint")}</span>}
           <span className="dsh-fp-footer-gap" />
-          <Button
-            variant="outline"
-            className="dsh-fp-footer-action"
-            disabled={committing}
-            onClick={dismiss}
-          >
+          <Button variant="outline" className="dsh-fp-footer-action" onClick={dismiss}>
             {t("cancel")}
           </Button>
           <Button
@@ -1121,7 +1108,7 @@ export function FilePickerOverlay({ controller, translate }: FilePickerOverlayPr
       onCommit={(req, entries, signal) => controller.commit(req, entries, signal)}
       onCommitDirectory={(req, dirPath) => controller.commitDirectory(req, dirPath)}
       onClose={() => {
-        controller.close();
+        controller.close(request);
       }}
       t={translate}
     />

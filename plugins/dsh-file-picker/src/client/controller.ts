@@ -77,6 +77,8 @@ function isEnabledFileInput(target: EventTarget | null): target is HTMLInputElem
  */
 export class FilePickerController implements IFilePickerService {
   private active: FilePickerActiveRequest | null = null;
+  // A mixed selection can be retried after references succeeded but image delivery failed.
+  private readonly insertedRefs = new Set<string>();
   private readonly listeners = new Set<() => void>();
   private readonly listDir: (path?: string, signal?: AbortSignal) => Promise<FilePickerListing>;
   private readonly readImage: (entry: FilePickerEntry, signal?: AbortSignal) => Promise<File>;
@@ -130,6 +132,7 @@ export class FilePickerController implements IFilePickerService {
 
   open(request: FilePickerSessionRequest): void {
     this.cancelPendingDirectory();
+    this.insertedRefs.clear();
     this.active = { ...request, kind: "composer" };
     this.emit();
   }
@@ -147,8 +150,8 @@ export class FilePickerController implements IFilePickerService {
     });
   }
 
-  close(): void {
-    if (this.active === null) return;
+  close(expected = this.active): void {
+    if (this.active === null || this.active !== expected) return;
     const prev = this.active;
     this.active = null;
     this.emit();
@@ -182,6 +185,8 @@ export class FilePickerController implements IFilePickerService {
     entries: readonly FilePickerEntry[],
     signal?: AbortSignal,
   ): Promise<CommitResult> {
+    const isCurrent = () => this.active === request && !signal?.aborted;
+    if (!isCurrent()) return { ok: false };
     if (entries.length === 0) return { ok: true };
     const { images, references } = partitionSelection(entries);
 
@@ -207,7 +212,7 @@ export class FilePickerController implements IFilePickerService {
       try {
         imageFiles = await Promise.all(images.map((entry) => this.readImage(entry, signal)));
       } catch (error: unknown) {
-        if (signal?.aborted) return { ok: false };
+        if (!isCurrent()) return { ok: false };
         const message = error instanceof Error ? error.message : String(error);
         return {
           ok: false,
@@ -215,17 +220,21 @@ export class FilePickerController implements IFilePickerService {
         };
       }
     }
-    if (signal?.aborted) return { ok: false };
+    if (!isCurrent()) return { ok: false };
 
-    if (builtRefs.references.length > 0) {
+    const pendingRefs = builtRefs.references.filter(({ ref }) => !this.insertedRefs.has(ref));
+    if (pendingRefs.length > 0) {
       const input = this.deps.resolveSessionInput(request.sessionId);
       if (input === undefined) {
         return { ok: false, error: this.deps.t("errorSessionUnavailable") };
       }
       input.focus();
-      if (!input.addReferences(builtRefs.references)) {
+      if (!isCurrent()) return { ok: false };
+      if (!input.addReferences(pendingRefs)) {
         return { ok: false, error: this.deps.t("errorReferenceInsertFailed") };
       }
+      if (!isCurrent()) return { ok: false };
+      for (const { ref } of pendingRefs) this.insertedRefs.add(ref);
     }
 
     if (imageFiles.length > 0) {
@@ -234,9 +243,8 @@ export class FilePickerController implements IFilePickerService {
       }
     }
 
-    this.active = null;
-    this.emit();
-    this.deps.resolveSessionInput(request.sessionId)?.focus();
+    if (!isCurrent()) return { ok: false };
+    this.close();
     return { ok: true };
   }
 
