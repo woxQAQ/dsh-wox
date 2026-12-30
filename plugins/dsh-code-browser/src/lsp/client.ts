@@ -33,6 +33,8 @@ import { JsonRpcConnection } from "./jsonrpc.ts";
 import type { ResolvedLspServer } from "./presets.ts";
 import { sanitizeTypeOnlyImportHover } from "./ts-hover.ts";
 
+const MAX_IDLE_DOCUMENTS = 32;
+
 interface SyncedDocument {
   readonly uri: string;
   readonly version: number;
@@ -276,7 +278,10 @@ export class StdioLspClient {
   private stderrTail = "";
   private lastActivityMs = Date.now();
   private disposed = false;
+  private disposal: Promise<void> | null = null;
+  private readonly syncQueue = new Map<string, Promise<string>>();
   private readonly syncedDocs = new Map<string, SyncedDocument>();
+  private readonly documentUsers = new Map<string, number>();
   private capabilities: LspClientCapabilitiesSummary = {
     hover: true,
     definition: true,
@@ -326,31 +331,42 @@ export class StdioLspClient {
 
   async ensureStarted(signal?: AbortSignal): Promise<void> {
     this.touch();
-    if (this.disposed) {
-      throw new Error(`LSP client "${this.server.spec.id}" has been disposed`);
-    }
-    if (this.state === "ready" && this.rpc !== null && !this.rpc.isClosed) {
-      return;
-    }
-    if (this.initPromise !== null) {
-      return this.initPromise;
-    }
+    signal?.throwIfAborted();
+    this.checkActive();
+    if (this.state === "ready" && this.rpc !== null && !this.rpc.isClosed) return;
 
-    this.initPromise = this.startInternal(signal);
-    try {
-      await this.initPromise;
-    } finally {
+    // The client owns initialization. Each caller can abandon only its own wait.
+    const startup = (this.initPromise ??= this.startInternal().finally(() => {
       this.initPromise = null;
-    }
+    }));
+    if (!signal) return startup;
+    return new Promise<void>((resolve, reject) => {
+      const abort = () => reject(signal.reason);
+      signal.addEventListener("abort", abort, { once: true });
+      startup.then(resolve, reject).finally(() => signal.removeEventListener("abort", abort));
+    });
   }
 
-  private async startInternal(signal?: AbortSignal): Promise<void> {
+  private checkActive(): void {
+    if (this.disposed) throw new Error(`LSP client "${this.server.spec.id}" has been disposed`);
+  }
+
+  private requireConnection(expected = this.rpc): JsonRpcConnection {
+    this.checkActive();
+    if (!expected || expected !== this.rpc || expected.isClosed) {
+      throw new Error("LSP connection closed or replaced");
+    }
+    return expected;
+  }
+
+  private async startInternal(): Promise<void> {
     if (!this.server.available || this.server.binaryPath === null) {
       this.state = "unavailable";
       throw new Error(`LSP binary "${this.server.command}" is not available on PATH`);
     }
 
     await this.cleanupProcess();
+    this.checkActive();
     this.state = "starting";
     this.lastError = undefined;
     this.stderrTail = "";
@@ -371,6 +387,7 @@ export class StdioLspClient {
 
     this.child = child;
     child.stderr?.on("data", (chunk: Buffer) => {
+      if (this.child !== child) return;
       this.stderrTail = (this.stderrTail + chunk.toString("utf8")).slice(-MAX_STDERR_CHARS);
     });
 
@@ -387,26 +404,21 @@ export class StdioLspClient {
         }
         return null;
       },
-      onProtocolError: (err) => {
+      onClose: (err) => {
+        if (this.child !== child || this.disposed) return;
+        this.syncedDocs.clear();
         this.lastError = err.message;
         this.state = "error";
       },
     });
     this.rpc = rpc;
 
-    child.on("error", (err) => {
-      this.lastError = err.message;
-      this.state = "error";
-      rpc.close(err);
-    });
+    child.stderr?.on("error", (err) => rpc.close(err));
+    child.on("error", (err) => rpc.close(err));
     child.on("exit", (code, sig) => {
-      if (!this.disposed && this.child === child) {
-        const reason = `LSP server "${this.server.spec.id}" exited (code=${String(code)}, signal=${String(sig)})`;
-        this.lastError = reason;
-        this.state = "error";
-        this.syncedDocs.clear();
-        rpc.close(new Error(reason));
-      }
+      rpc.close(
+        new Error(`LSP server "${this.server.spec.id}" exited (code=${code}, signal=${sig})`),
+      );
     });
 
     try {
@@ -461,7 +473,6 @@ export class StdioLspClient {
           },
         },
         Math.max(this.requestTimeoutMs, 20_000),
-        signal,
       );
 
       const caps = initResult?.capabilities ?? {};
@@ -477,10 +488,12 @@ export class StdioLspClient {
         workspaceSymbol: Boolean(caps.workspaceSymbolProvider),
       };
 
-      rpc.sendNotification("initialized", {});
+      this.requireConnection(rpc).sendNotification("initialized", {});
+      this.requireConnection(rpc);
       this.state = "ready";
       this.lastError = undefined;
     } catch (err) {
+      if (this.child !== child) throw err;
       this.lastError = err instanceof Error ? err.message : String(err);
       this.state = "error";
       await this.cleanupProcess();
@@ -490,9 +503,71 @@ export class StdioLspClient {
 
   /** Synchronize a read-only file snapshot into the language server via `didOpen`. */
   async syncDocument(filePath: string, languageId: string, signal?: AbortSignal): Promise<string> {
+    return this.withDocument(filePath, languageId, signal, (uri) => uri);
+  }
+
+  private async withDocument<T>(
+    filePath: string,
+    languageId: string,
+    signal: AbortSignal | undefined,
+    use: (uri: string) => T | Promise<T>,
+  ): Promise<T> {
     await this.ensureStarted(signal);
+    const rpc = this.requireConnection();
     const uri = filePathToUri(filePath);
+    this.documentUsers.set(uri, (this.documentUsers.get(uri) ?? 0) + 1);
+    try {
+      await this.queueSync(rpc, uri, filePath, languageId, signal);
+      this.requireConnection(rpc);
+      return await use(uri);
+    } finally {
+      const users = this.documentUsers.get(uri)! - 1;
+      if (users) this.documentUsers.set(uri, users);
+      else this.documentUsers.delete(uri);
+      // Keep requests in flight alive even when a burst temporarily exceeds the limit.
+      if (this.syncedDocs.size > MAX_IDLE_DOCUMENTS) {
+        for (const oldest of this.syncedDocs.keys()) {
+          if (this.documentUsers.has(oldest)) continue;
+          this.syncedDocs.delete(oldest);
+          this.rpc?.sendNotification("textDocument/didClose", { textDocument: { uri: oldest } });
+          if (this.syncedDocs.size <= MAX_IDLE_DOCUMENTS) break;
+        }
+      }
+    }
+  }
+
+  private async queueSync(
+    rpc: JsonRpcConnection,
+    uri: string,
+    filePath: string,
+    languageId: string,
+    signal?: AbortSignal,
+  ) {
+    const previous = this.syncQueue.get(uri);
+    const sync = async () => {
+      this.requireConnection(rpc);
+      signal?.throwIfAborted();
+      return this.syncSnapshot(rpc, uri, filePath, languageId, signal);
+    };
+    const pending = previous ? previous.then(sync, sync) : sync();
+    this.syncQueue.set(uri, pending);
+    try {
+      return await pending;
+    } finally {
+      if (this.syncQueue.get(uri) === pending) this.syncQueue.delete(uri);
+    }
+  }
+
+  private async syncSnapshot(
+    rpc: JsonRpcConnection,
+    uri: string,
+    filePath: string,
+    languageId: string,
+    signal?: AbortSignal,
+  ): Promise<string> {
     const info = await stat(filePath);
+    this.requireConnection(rpc);
+    signal?.throwIfAborted();
     if (!info.isFile()) {
       throw new Error(`Cannot open non-regular file in LSP: ${filePath}`);
     }
@@ -503,18 +578,23 @@ export class StdioLspClient {
     const existing = this.syncedDocs.get(uri);
     if (
       existing !== undefined &&
+      existing.languageId === languageId &&
       existing.mtimeMs === info.mtimeMs &&
       existing.size === info.size
     ) {
+      this.syncedDocs.delete(uri);
+      this.syncedDocs.set(uri, existing);
       return uri;
     }
 
-    const text = await readFile(filePath, "utf8");
+    const text = await readFile(filePath, { encoding: "utf8", signal });
+    this.requireConnection(rpc);
+    signal?.throwIfAborted();
     const nextVersion = (existing?.version ?? 0) + 1;
     if (existing !== undefined) {
-      this.rpc?.sendNotification("textDocument/didClose", { textDocument: { uri } });
+      rpc.sendNotification("textDocument/didClose", { textDocument: { uri } });
     }
-    this.rpc?.sendNotification("textDocument/didOpen", {
+    rpc.sendNotification("textDocument/didOpen", {
       textDocument: {
         uri,
         languageId,
@@ -522,6 +602,8 @@ export class StdioLspClient {
         text,
       },
     });
+    this.requireConnection(rpc);
+    this.syncedDocs.delete(uri);
     this.syncedDocs.set(uri, {
       uri,
       version: nextVersion,
@@ -539,28 +621,29 @@ export class StdioLspClient {
     position: LspPosition,
     signal?: AbortSignal,
   ): Promise<BrowserHoverResult | null> {
-    const uri = await this.syncDocument(filePath, languageId, signal);
-    if (!this.capabilities.hover) return null;
-    const raw = await this.rpc!.sendRequest<RawHover | null>(
-      "textDocument/hover",
-      { textDocument: { uri }, position },
-      this.requestTimeoutMs,
-      signal,
-    );
-    if (raw === null || raw === undefined) return null;
-    let markdown = normalizeHoverContents(raw.contents);
-    if (markdown.length === 0) return null;
-    if (languageId === "typescript" || languageId === "typescriptreact") {
-      const synced = this.syncedDocs.get(uri);
-      if (synced !== undefined) {
-        markdown = sanitizeTypeOnlyImportHover(markdown, synced.text, position);
+    return this.withDocument(filePath, languageId, signal, async (uri) => {
+      if (!this.capabilities.hover) return null;
+      const raw = await this.requireConnection().sendRequest<RawHover | null>(
+        "textDocument/hover",
+        { textDocument: { uri }, position },
+        this.requestTimeoutMs,
+        signal,
+      );
+      if (raw === null || raw === undefined) return null;
+      let markdown = normalizeHoverContents(raw.contents);
+      if (markdown.length === 0) return null;
+      if (languageId === "typescript" || languageId === "typescriptreact") {
+        const synced = this.syncedDocs.get(uri);
+        if (synced !== undefined) {
+          markdown = sanitizeTypeOnlyImportHover(markdown, synced.text, position);
+        }
       }
-    }
-    return {
-      markdown,
-      ...(isValidRange(raw.range) ? { range: raw.range } : {}),
-      serverId: this.server.spec.id,
-    };
+      return {
+        markdown,
+        ...(isValidRange(raw.range) ? { range: raw.range } : {}),
+        serverId: this.server.spec.id,
+      };
+    });
   }
 
   async locations(
@@ -571,15 +654,21 @@ export class StdioLspClient {
     workspaceRootForRel: string,
     signal?: AbortSignal,
   ): Promise<BrowserLocation[]> {
-    const uri = await this.syncDocument(filePath, languageId, signal);
-    if (!this.capabilities[kind]) return [];
-    const method = `textDocument/${kind}`;
-    const params =
-      kind === "references"
-        ? { textDocument: { uri }, position, context: { includeDeclaration: true } }
-        : { textDocument: { uri }, position };
-    const raw = await this.rpc!.sendRequest<unknown>(method, params, this.requestTimeoutMs, signal);
-    return normalizeLocations(raw, workspaceRootForRel);
+    return this.withDocument(filePath, languageId, signal, async (uri) => {
+      if (!this.capabilities[kind]) return [];
+      const method = `textDocument/${kind}`;
+      const params =
+        kind === "references"
+          ? { textDocument: { uri }, position, context: { includeDeclaration: true } }
+          : { textDocument: { uri }, position };
+      const raw = await this.requireConnection().sendRequest<unknown>(
+        method,
+        params,
+        this.requestTimeoutMs,
+        signal,
+      );
+      return normalizeLocations(raw, workspaceRootForRel);
+    });
   }
 
   async documentHighlight(
@@ -588,21 +677,22 @@ export class StdioLspClient {
     position: LspPosition,
     signal?: AbortSignal,
   ): Promise<BrowserDocumentHighlight[]> {
-    const uri = await this.syncDocument(filePath, languageId, signal);
-    if (!this.capabilities.documentHighlight) return [];
-    const raw = await this.rpc!.sendRequest<RawDocumentHighlight[] | null>(
-      "textDocument/documentHighlight",
-      { textDocument: { uri }, position },
-      this.requestTimeoutMs,
-      signal,
-    );
-    if (!Array.isArray(raw)) return [];
-    return raw
-      .filter((item) => isValidRange(item?.range))
-      .map((item) => ({
-        range: item.range,
-        kind: mapHighlightKind(item.kind),
-      }));
+    return this.withDocument(filePath, languageId, signal, async (uri) => {
+      if (!this.capabilities.documentHighlight) return [];
+      const raw = await this.requireConnection().sendRequest<RawDocumentHighlight[] | null>(
+        "textDocument/documentHighlight",
+        { textDocument: { uri }, position },
+        this.requestTimeoutMs,
+        signal,
+      );
+      if (!Array.isArray(raw)) return [];
+      return raw
+        .filter((item) => isValidRange(item?.range))
+        .map((item) => ({
+          range: item.range,
+          kind: mapHighlightKind(item.kind),
+        }));
+    });
   }
 
   async documentSymbols(
@@ -610,15 +700,16 @@ export class StdioLspClient {
     languageId: string,
     signal?: AbortSignal,
   ): Promise<BrowserDocumentSymbol[] | null> {
-    const uri = await this.syncDocument(filePath, languageId, signal);
-    if (!this.capabilities.documentSymbol) return null;
-    const raw = await this.rpc!.sendRequest<unknown>(
-      "textDocument/documentSymbol",
-      { textDocument: { uri } },
-      this.requestTimeoutMs,
-      signal,
-    );
-    return normalizeDocumentSymbols(raw);
+    return this.withDocument(filePath, languageId, signal, async (uri) => {
+      if (!this.capabilities.documentSymbol) return null;
+      const raw = await this.requireConnection().sendRequest<unknown>(
+        "textDocument/documentSymbol",
+        { textDocument: { uri } },
+        this.requestTimeoutMs,
+        signal,
+      );
+      return normalizeDocumentSymbols(raw);
+    });
   }
 
   async workspaceSymbols(
@@ -628,7 +719,7 @@ export class StdioLspClient {
   ): Promise<BrowserWorkspaceSymbol[]> {
     await this.ensureStarted(signal);
     if (!this.capabilities.workspaceSymbol) return [];
-    const raw = await this.rpc!.sendRequest<unknown>(
+    const raw = await this.requireConnection().sendRequest<unknown>(
       "workspace/symbol",
       { query },
       this.requestTimeoutMs,
@@ -637,9 +728,12 @@ export class StdioLspClient {
     return normalizeWorkspaceSymbols(raw, workspaceRootForRel);
   }
 
-  async dispose(): Promise<void> {
+  dispose(): Promise<void> {
     this.disposed = true;
-    await this.cleanupProcess();
+    this.disposal ??= Promise.all([this.cleanupProcess(), this.initPromise?.catch(() => {})]).then(
+      () => undefined,
+    );
+    return this.disposal;
   }
 
   private async cleanupProcess(): Promise<void> {
@@ -648,7 +742,9 @@ export class StdioLspClient {
     this.child = null;
     this.rpc = null;
     this.syncedDocs.clear();
+    this.syncQueue.clear();
 
+    if (rpc !== null && this.state !== "ready") rpc.close(new Error("LSP client disposed"));
     if (rpc !== null && !rpc.isClosed) {
       try {
         await rpc.sendRequest("shutdown", null, 1_500);
@@ -659,7 +755,7 @@ export class StdioLspClient {
       rpc.close(new Error("LSP client disposed"));
     }
 
-    if (child !== null && child.exitCode === null && !child.killed) {
+    if (child !== null && child.exitCode === null && child.signalCode === null && !child.killed) {
       await new Promise<void>((resolve) => {
         const killTimer = setTimeout(() => {
           try {

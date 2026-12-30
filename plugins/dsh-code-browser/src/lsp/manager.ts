@@ -54,7 +54,8 @@ export class LspManager {
   private readonly maxDocumentBytes: number;
   private readonly pool = new Map<string, StdioLspClient>();
   private readonly sweepTimer: ReturnType<typeof setInterval>;
-  private disposed = false;
+  private disposal: Promise<void> | null = null;
+  private readonly draining = new Set<Promise<void>>();
 
   constructor(options: LspManagerOptions = {}) {
     this.catalog = buildServerCatalog(options.servers ?? [], options.envPath);
@@ -328,19 +329,30 @@ export class LspManager {
       if (serverId !== undefined && client.server.spec.id !== serverId) continue;
       targets.push([key, client]);
     }
-    for (const [key, client] of targets) {
-      this.pool.delete(key);
-      await client.dispose();
-    }
+    await this.retire(targets);
   }
 
-  async dispose(): Promise<void> {
-    if (this.disposed) return;
-    this.disposed = true;
+  dispose(): Promise<void> {
+    if (this.disposal) return this.disposal;
     clearInterval(this.sweepTimer);
-    const clients = [...this.pool.values()];
-    this.pool.clear();
-    await Promise.all(clients.map((client) => client.dispose()));
+    this.disposal = Promise.all([...this.draining, this.retire([...this.pool])]).then(
+      () => undefined,
+    );
+    return this.disposal;
+  }
+
+  private async retire(targets: Array<[string, StdioLspClient]>): Promise<void> {
+    // Remove every target before yielding so a later restart cannot evict a replacement.
+    for (const [key] of targets) this.pool.delete(key);
+    const pending = Promise.all(targets.map(([, client]) => client.dispose())).then(
+      () => undefined,
+    );
+    this.draining.add(pending);
+    try {
+      await pending;
+    } finally {
+      this.draining.delete(pending);
+    }
   }
 
   /** Acquire or lazily create a pooled stdio client for `(serverId, resolvedProjectRoot)`. */
@@ -349,6 +361,7 @@ export class LspManager {
     workspaceRoot: string,
     filePath: string,
   ): StdioLspClient {
+    if (this.disposal) throw new Error("LSP manager has been disposed");
     const projectRoot = resolveProjectRoot(workspaceRoot, filePath, server.spec.rootMarkers);
     const key = `${server.spec.id}::${projectRoot}`;
     let client = this.pool.get(key);
@@ -432,9 +445,6 @@ export class LspManager {
         stale.push([key, client]);
       }
     }
-    for (const [key, client] of stale) {
-      this.pool.delete(key);
-      await client.dispose();
-    }
+    if (stale.length) await this.retire(stale);
   }
 }

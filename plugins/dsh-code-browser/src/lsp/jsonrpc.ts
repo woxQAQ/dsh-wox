@@ -57,6 +57,7 @@ export interface JsonRpcTransportOptions {
   readonly onServerRequest?: ServerRequestHandler | undefined;
   readonly onNotification?: ServerNotificationHandler | undefined;
   readonly onProtocolError?: ((error: Error) => void) | undefined;
+  readonly onClose?: (reason: Error) => void;
 }
 
 const DEFAULT_MAX_MESSAGE_BYTES = 32 * 1024 * 1024;
@@ -75,6 +76,7 @@ export class JsonRpcConnection {
   private readonly onServerRequest: ServerRequestHandler | undefined;
   private readonly onNotification: ServerNotificationHandler | undefined;
   private readonly onProtocolError: ((error: Error) => void) | undefined;
+  private readonly onClose: JsonRpcTransportOptions["onClose"];
   private readonly pending = new Map<number, PendingRequest>();
   private nextId = 1;
   private buffer: Buffer<ArrayBufferLike> = Buffer.alloc(0);
@@ -87,6 +89,12 @@ export class JsonRpcConnection {
     this.onServerRequest = options.onServerRequest;
     this.onNotification = options.onNotification;
     this.onProtocolError = options.onProtocolError;
+    this.onClose = options.onClose;
+
+    // A failed write can trigger both its callback and a later EPIPE event.
+    this.output.on("error", (err) => this.close(err));
+    this.output.on("close", () => this.close(new Error("LSP stdin closed")));
+    options.input.on("close", () => this.close(new Error("LSP stdout closed")));
 
     options.input.on("data", (chunk: Buffer) => {
       this.onData(chunk);
@@ -155,24 +163,14 @@ export class JsonRpcConnection {
         },
       });
 
-      try {
-        this.writeFrame({ jsonrpc: "2.0", id, method, params });
-      } catch (err) {
-        cleanup();
-        reject(err instanceof Error ? err : new Error(String(err)));
-      }
+      this.writeFrame({ jsonrpc: "2.0", id, method, params });
     });
   }
 
   sendNotification(method: string, params?: unknown): void {
-    if (this.closed) return;
-    try {
-      this.writeFrame(
-        params === undefined ? { jsonrpc: "2.0", method } : { jsonrpc: "2.0", method, params },
-      );
-    } catch {
-      // Transport teardown will reject pending requests.
-    }
+    this.writeFrame(
+      params === undefined ? { jsonrpc: "2.0", method } : { jsonrpc: "2.0", method, params },
+    );
   }
 
   close(reason?: Error): void {
@@ -187,13 +185,21 @@ export class JsonRpcConnection {
     }
     this.buffer = Buffer.alloc(0);
     this.expectedLength = null;
+    this.onClose?.(err);
   }
 
   private writeFrame(payload: object): void {
-    if (this.closed || this.output.destroyed || !this.output.writable) {
-      throw new Error("LSP stdin is not writable");
+    if (this.closed) return;
+    try {
+      if (this.output.destroyed || !this.output.writable) {
+        throw new Error("LSP stdin is not writable");
+      }
+      this.output.write(encodeLspMessage(payload), (err) => {
+        if (err) this.close(err);
+      });
+    } catch (err) {
+      this.close(err instanceof Error ? err : new Error(String(err)));
     }
-    this.output.write(encodeLspMessage(payload));
   }
 
   private onData(chunk: Buffer): void {
