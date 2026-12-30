@@ -26,7 +26,7 @@ import {
 } from "@deepseek-ai/dsh-client-ui-primitives/client";
 import type { PropsRuntime } from "@deepseek-ai/dsh-client-ui-slots/client";
 import type { WorkspaceChangedFile } from "@deepseek-ai/dsh-workspace-changes/types";
-import type { DiffFastConfig } from "../../types.ts";
+import { useDiffConfig, type DiffViewDeps } from "../view-deps.ts";
 import { buildFlatDiffModel, type DiffFileSectionInput } from "../engine/diff-model.ts";
 import {
   VirtualDiffView,
@@ -54,11 +54,8 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-export interface DeliverablesReviewTabDeps {
+export interface DeliverablesReviewTabDeps extends DiffViewDeps {
   readonly cache: DeliverablesDataCache;
-  readonly getConfig: () => DiffFastConfig;
-  readonly subscribeConfig: (listener: () => void) => () => void;
-  readonly translate: DiffTranslate;
 }
 
 function FileCounts({
@@ -106,14 +103,7 @@ export function createDeliverablesReviewTab(deps: DeliverablesReviewTabDeps) {
       [],
     );
 
-    const [config, setConfig] = useState<DiffFastConfig>(() => deps.getConfig());
-    useEffect(
-      () =>
-        deps.subscribeConfig(() => {
-          setConfig(deps.getConfig());
-        }),
-      [],
-    );
+    const config = useDiffConfig(deps);
 
     const [selectedIndex, setSelectedIndex] = useState<number>(
       () => navigatedIndexOf(navigation.params) ?? 0,

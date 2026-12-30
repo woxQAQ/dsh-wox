@@ -600,6 +600,8 @@ describe("Built browser bundle ModuleLoader, keyed-slot shadowing & PR Review br
       key,
       props: props ?? {},
     });
+    type Subscribe = (listener: () => void) => () => void;
+    const subscriptions = new Set<Subscribe>();
     const fakeReact = {
       Fragment: Symbol("react.fragment"),
       createElement: (type: unknown, props: Record<string, unknown> | null) =>
@@ -617,7 +619,10 @@ describe("Built browser bundle ModuleLoader, keyed-slot shadowing & PR Review br
         typeof init === "function" ? (init as () => T)() : init,
         () => {},
       ],
-      useSyncExternalStore: <T>(_sub: unknown, get: () => T) => get(),
+      useSyncExternalStore: <T>(subscribe: Subscribe, get: () => T) => {
+        subscriptions.add(subscribe);
+        return get();
+      },
       useImperativeHandle: () => {},
       forwardRef: <T>(fn: T) => fn,
       memo: <T>(fn: T) => fn,
@@ -747,15 +752,25 @@ describe("Built browser bundle ModuleLoader, keyed-slot shadowing & PR Review br
           factoryRecord: () => reviewFactoryRecord,
           markFactoryDirty: (rec: typeof reviewFactoryRecord) => {
             rec.version += 1;
-            for (const listener of [...rec.listeners]) listener();
+            for (const listener of rec.listeners) listener();
           },
         },
       },
     });
 
-    const apply = clientExports.apply as (ctx: unknown) => void;
+    const apply = clientExports.apply as (ctx: unknown, config?: unknown) => void;
     const ctx = makeCtx(true);
-    apply(ctx);
+    let overscanRows = 24;
+    const watchers = new Set<() => void>();
+    apply(ctx, {
+      overscanRows: {
+        get: () => overscanRows,
+        subscribe: (refresh: () => void) => {
+          watchers.add(refresh);
+          return () => watchers.delete(refresh);
+        },
+      },
+    });
 
     // 1. Keyed-slot shadowing for Deliverables & Forge Changes tabs, plus hoc shadowing for Markdown diff/patch fences.
     const deliverablesEntry = registered.find((r) => r.key === DELIVERABLES_TAB_KEY);
@@ -896,6 +911,27 @@ describe("Built browser bundle ModuleLoader, keyed-slot shadowing & PR Review br
     });
     expect(fencePatchEl).not.toBeNull();
     expect(fencePatchEl!.props.variant).toBe("fence");
+    // Both session views share one stable subscription and cached config snapshot.
+    expect(subscriptions.size).toBe(1);
+    expect(fencePatchEl!.props.config).toBe(toolDiffEl!.props.config);
+    expect(toolDiffEl!.props.config).toMatchObject({ overscanRows: 24 });
+    let notifications = 0;
+    const [subscribe] = subscriptions;
+    const unsubscribe = subscribe!(() => notifications++);
+    const renderConfig = () => DiffFenceComp({ lang: "diff", code: gitPatch })!.props.config;
+    for (const refresh of watchers) refresh();
+    expect(notifications).toBe(0);
+    expect(renderConfig()).toBe(toolDiffEl!.props.config);
+    overscanRows = 32;
+    for (const refresh of watchers) refresh();
+    expect(notifications).toBe(1);
+    expect(renderConfig()).toMatchObject({ overscanRows: 32 });
+    expect(toolDiffEl!.props.config).toMatchObject({ overscanRows: 24 });
+    unsubscribe();
+    overscanRows = 40;
+    for (const refresh of watchers) refresh();
+    expect(notifications).toBe(1);
+
     const fenceSections = fencePatchEl!.props.sections as readonly DiffFileSectionInput[];
     expect(fenceSections.length).toBe(2);
     expect(fenceSections[0]!.path).toBe("src/a.ts");
@@ -1043,6 +1079,7 @@ describe("Built browser bundle ModuleLoader, keyed-slot shadowing & PR Review br
 
     // 4. Without Forge installed, Deliverables + in-session Markdown fences still register cleanly with zero errors.
     registered.length = 0;
+    expect(watchers.size).toBe(0);
     cleanups.length = 0;
     apply(makeCtx(false));
     expect(registered.map((r) => r.key)).toEqual([DELIVERABLES_TAB_KEY, ...DIFF_FENCE_KEYS]);

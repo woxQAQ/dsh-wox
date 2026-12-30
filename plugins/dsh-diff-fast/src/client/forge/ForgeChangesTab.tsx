@@ -9,9 +9,9 @@
 import { useMemo, type ReactNode } from "react";
 import type { PropsRuntime } from "@deepseek-ai/dsh-client-ui-slots/client";
 import type { SessionId } from "@deepseek-ai/dsh-session/types";
-import type { DiffFastConfig } from "../../types.ts";
+import type { DiffViewDeps } from "../view-deps.ts";
 import { fileAddressFor, resolveWorkspacePath, selectSessionDirectory } from "../paths.ts";
-import type { DiffTranslate, LineRangeSelection } from "../engine/VirtualDiffView.tsx";
+import type { LineRangeSelection } from "../engine/VirtualDiffView.tsx";
 import { ForgeChangesView, type ForgeChangesTransport } from "./ForgeChangesView.tsx";
 import {
   FORGE_CHANGES_TAB_KEY,
@@ -34,16 +34,13 @@ function viewedStorageKey(sessionId: SessionId, source: ForgeChangesSource): str
     : `dsh.diff-fast.viewed.v1.change.${source.url}`;
 }
 
-export interface ForgeChangesTabDeps {
+export interface ForgeChangesTabDeps extends DiffViewDeps {
   readonly remote: ForgePanelRemote;
   readonly quoteToSessionInput: (
     sessionId: SessionId,
     sel: LineRangeSelection,
     body: string,
   ) => boolean;
-  readonly getConfig: () => DiffFastConfig;
-  readonly subscribeConfig: (listener: () => void) => () => void;
-  readonly translate: DiffTranslate;
 }
 
 export function createForgeChangesTab(deps: ForgeChangesTabDeps) {

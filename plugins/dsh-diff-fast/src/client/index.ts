@@ -209,6 +209,11 @@ export function apply(ctx: ClientContext, config?: SyncedConfig<DiffFastHostConf
     rawTranslate(key as never, params);
 
   const configTracker = createConfigTracker(ctx, config);
+  const viewDeps = {
+    getConfig: configTracker.get,
+    subscribeConfig: configTracker.subscribe,
+    translate,
+  };
 
   // 1. Shadow Deliverables turn-review diff tab (`changes-review`).
   const deliverablesCache = new DeliverablesDataCache();
@@ -224,9 +229,7 @@ export function apply(ctx: ClientContext, config?: SyncedConfig<DiffFastHostConf
 
   const DeliverablesReviewTab = createDeliverablesReviewTab({
     cache: deliverablesCache,
-    getConfig: configTracker.get,
-    subscribeConfig: configTracker.subscribe,
-    translate,
+    ...viewDeps,
   });
 
   ctx.effect(
@@ -253,9 +256,7 @@ export function apply(ctx: ClientContext, config?: SyncedConfig<DiffFastHostConf
     const ForgeChangesTab = createForgeChangesTab({
       remote,
       quoteToSessionInput: (sid, sel, body) => quoteToSessionInput(subCtx, sid, sel, body),
-      getConfig: configTracker.get,
-      subscribeConfig: configTracker.subscribe,
-      translate,
+      ...viewDeps,
     });
 
     subCtx.effect(
@@ -278,12 +279,7 @@ export function apply(ctx: ClientContext, config?: SyncedConfig<DiffFastHostConf
   // both the PR Review main page (`forge-review`) and right-sidebar PR review tabs
   // (`dsh-resource://forge-review/<url>`) render their Changes tab via `ForgeChangesView`.
   ctx.effect(
-    () =>
-      installForgeReviewBridge(ctx.slots, {
-        getConfig: configTracker.get,
-        subscribeConfig: configTracker.subscribe,
-        translate,
-      }),
+    () => installForgeReviewBridge(ctx.slots, viewDeps),
     "dsh-diff-fast: bridge forge review detail changes view",
   );
 
@@ -291,22 +287,13 @@ export function apply(ctx: ClientContext, config?: SyncedConfig<DiffFastHostConf
   // every in-session file-mutation tool call (`edit`, `write`, `apply_patch`,
   // `str_replace_editor`) renders through our virtualized `InlineDiffCard`.
   ctx.effect(
-    () =>
-      installDiffBlockBridge({
-        getConfig: configTracker.get,
-        subscribeConfig: configTracker.subscribe,
-        translate,
-      }),
+    () => installDiffBlockBridge(viewDeps),
     "dsh-diff-fast: bridge session tool DiffBlock",
   );
 
   // 5. Shadow Chat Markdown `diff` and `patch` fenced code blocks so in-session
   // unified diffs also render with `VirtualDiffView`.
-  const FastDiffFenceLayer = createFastDiffFenceLayer({
-    getConfig: configTracker.get,
-    subscribeConfig: configTracker.subscribe,
-    translate,
-  });
+  const FastDiffFenceLayer = createFastDiffFenceLayer(viewDeps);
   for (const key of DIFF_FENCE_KEYS) {
     ctx.effect(
       () =>

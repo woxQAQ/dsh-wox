@@ -26,50 +26,17 @@ import {
   type ReactElement,
   type ReactNode,
 } from "react";
-import type { RemoteResult } from "@deepseek-ai/dsh-typert-protocol";
-import type { DiffFastConfig } from "../../types.ts";
-import type { DiffTranslate } from "../engine/VirtualDiffView.tsx";
+import type { DiffViewDeps } from "../view-deps.ts";
 import {
   ForgeChangesView,
   type ForgeChangesTransport,
   type ForgeQuoteContext,
 } from "./ForgeChangesView.tsx";
-import type {
-  ForgeChangeRequestDiff,
-  ForgeCommitList,
-  ForgeCommitRange,
-  ForgeDiffFile,
-  ForgeViewedFiles,
-} from "./protocol.ts";
+import type { ForgeReviewRpc, ForgeCommitRange, ForgeDiffFile } from "./protocol.ts";
 
 export const FORGE_REVIEW_DETAIL_FACTORY = "forge.review.detail";
 
-interface ReviewDetailChangesFace {
-  readonly changeRequestDiff: (
-    url: string,
-    commits: ForgeCommitRange | null,
-    signal?: AbortSignal,
-  ) => Promise<RemoteResult<ForgeChangeRequestDiff>>;
-  readonly changeRequestCommits: (
-    url: string,
-    signal?: AbortSignal,
-  ) => Promise<RemoteResult<ForgeCommitList | null>>;
-  readonly changeRequestText: (
-    url: string,
-    commit: string,
-    path: string,
-  ) => Promise<RemoteResult<string>>;
-  readonly changeRequestViewed: (
-    url: string,
-    headSha: string,
-    fresh: boolean,
-    signal?: AbortSignal,
-  ) => Promise<RemoteResult<ForgeViewedFiles | null>>;
-  readonly setFileViewed: (
-    url: string,
-    request: { readonly path: string; readonly viewed: boolean; readonly headSha: string },
-  ) => Promise<RemoteResult<void>>;
-  readonly submitReview: (url: string, request: unknown) => Promise<RemoteResult<unknown>>;
+interface ReviewDetailChangesFace extends ForgeReviewRpc {
   readonly addReviewToInput?: (selection: unknown) => boolean | Promise<boolean>;
   readonly openLink?: (url: string) => void;
   readonly copyPath?: (path: string) => void;
@@ -93,12 +60,6 @@ interface ReviewChangesElementProps {
   readonly changes: ReviewDetailChangesFace;
   readonly useStore: <R>(selector: (state: ReviewPageStoreSlice) => R) => R;
   readonly actions: ReviewPageStoreActions;
-}
-
-interface ReviewDetailBridgeDeps {
-  readonly getConfig: () => DiffFastConfig;
-  readonly subscribeConfig: (listener: () => void) => () => void;
-  readonly translate: DiffTranslate;
 }
 
 function buildHunkMarkdown(
@@ -129,7 +90,7 @@ function FastReviewChanges({
   useStore,
   actions,
   deps,
-}: ReviewChangesElementProps & { readonly deps: ReviewDetailBridgeDeps }): ReactNode {
+}: ReviewChangesElementProps & { readonly deps: DiffViewDeps }): ReactNode {
   const { url } = frame;
   const tabId = `review:${url}`;
 
@@ -225,7 +186,7 @@ function isRenderChangesFn(value: unknown): value is (frame: unknown) => ReactNo
  */
 export function createWrappedReviewDetailPane(
   OriginalReviewDetailPane: AnyFnComponent,
-  deps: ReviewDetailBridgeDeps,
+  deps: DiffViewDeps,
 ): AnyFnComponent {
   function WrappedReviewDetailView({
     origType,
@@ -365,7 +326,7 @@ function notifyFactoryUpdated(core: SlotCoreFactoryBridge): void {
  * Install a reversible wrapper on `forge.review.detail` inside `ctx.slots`.
  * Works regardless of whether `dsh-diff-fast` loads before or after `forge-panel`.
  */
-export function installForgeReviewBridge(slots: unknown, deps: ReviewDetailBridgeDeps): () => void {
+export function installForgeReviewBridge(slots: unknown, deps: DiffViewDeps): () => void {
   const core = resolveSlotCore(slots);
   if (core === undefined) return () => {};
 

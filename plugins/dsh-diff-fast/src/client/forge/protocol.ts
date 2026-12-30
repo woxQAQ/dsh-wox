@@ -109,6 +109,34 @@ export interface ForgeLocalWriteResult {
   readonly undo: string | null;
 }
 
+export interface ForgeReviewRpc {
+  readonly changeRequestDiff: (
+    url: string,
+    commits: ForgeCommitRange | null,
+    signal?: AbortSignal,
+  ) => Promise<RemoteResult<ForgeChangeRequestDiff>>;
+  readonly changeRequestCommits: (
+    url: string,
+    signal?: AbortSignal,
+  ) => Promise<RemoteResult<ForgeCommitList | null>>;
+  readonly changeRequestText: (
+    url: string,
+    commit: string,
+    path: string,
+  ) => Promise<RemoteResult<string>>;
+  readonly changeRequestViewed: (
+    url: string,
+    headSha: string,
+    fresh: boolean,
+    signal?: AbortSignal,
+  ) => Promise<RemoteResult<ForgeViewedFiles | null>>;
+  readonly setFileViewed: (
+    url: string,
+    request: { readonly path: string; readonly viewed: boolean; readonly headSha: string },
+  ) => Promise<RemoteResult<void>>;
+  readonly submitReview: (url: string, request: unknown) => Promise<RemoteResult<unknown>>;
+}
+
 /** Structural contract of `ctx.remote.forgePanel` methods used by the diff tab. */
 export interface ForgePanelRemote {
   localDiff(

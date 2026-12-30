@@ -40,7 +40,7 @@ import {
   languageForPath,
 } from "@deepseek-ai/dsh-client-ui-primitives/client";
 import type { RemoteResult } from "@deepseek-ai/dsh-typert-protocol";
-import type { DiffFastConfig } from "../../types.ts";
+import { useDiffConfig, type DiffViewDeps } from "../view-deps.ts";
 import {
   buildFlatDiffModel,
   matchesHunks,
@@ -54,17 +54,15 @@ import { buildFileTree, filesInTreeOrder } from "../engine/file-tree.ts";
 import { FileTree } from "../engine/FileTree.tsx";
 import {
   VirtualDiffView,
-  type DiffTranslate,
   type LineRangeSelection,
   type VirtualDiffHandle,
 } from "../engine/VirtualDiffView.tsx";
 import type {
   ForgeBaseBranch,
   ForgeBaseBranches,
-  ForgeChangeRequestDiff,
+  ForgeReviewRpc,
   ForgeChangesSource,
   ForgeCommit,
-  ForgeCommitList,
   ForgeCommitRange,
   ForgeDiffFile,
   ForgeLayerFilter,
@@ -74,7 +72,6 @@ import type {
   ForgeLocalWrite,
   ForgeLocalWriteResult,
   ForgeScopeKind,
-  ForgeViewedFiles,
 } from "./protocol.ts";
 
 const GROUPED = new Intl.NumberFormat("en-US");
@@ -122,7 +119,7 @@ export interface ForgeQuoteContext {
 }
 
 /** Transport abstraction separating Session-bound RPC from PR Review detail RPC. */
-export interface ForgeChangesTransport {
+export interface ForgeChangesTransport extends ForgeReviewRpc {
   readonly localDiff?: (
     scope: ForgeLocalScope,
     signal?: AbortSignal,
@@ -141,38 +138,12 @@ export interface ForgeChangesTransport {
   ) => Promise<RemoteResult<ForgeLocalCommits>>;
   readonly openLocalFile?: (path: string, worktree: string | null) => void;
 
-  readonly changeRequestDiff: (
-    url: string,
-    commits: ForgeCommitRange | null,
-    signal?: AbortSignal,
-  ) => Promise<RemoteResult<ForgeChangeRequestDiff>>;
-  readonly changeRequestCommits: (
-    url: string,
-    signal?: AbortSignal,
-  ) => Promise<RemoteResult<ForgeCommitList | null>>;
-  readonly changeRequestText: (
-    url: string,
-    commit: string,
-    path: string,
-  ) => Promise<RemoteResult<string>>;
-  readonly changeRequestViewed: (
-    url: string,
-    headSha: string,
-    fresh: boolean,
-    signal?: AbortSignal,
-  ) => Promise<RemoteResult<ForgeViewedFiles | null>>;
-  readonly setFileViewed: (
-    url: string,
-    request: { readonly path: string; readonly viewed: boolean; readonly headSha: string },
-  ) => Promise<RemoteResult<void>>;
-  readonly submitReview: (url: string, request: unknown) => Promise<RemoteResult<unknown>>;
-
   readonly quoteComment: (ctx: ForgeQuoteContext) => boolean | Promise<boolean>;
   readonly openLink: (url: string) => void;
   readonly copyPath?: ((path: string) => void) | undefined;
 }
 
-export interface ForgeChangesViewProps {
+export interface ForgeChangesViewProps extends DiffViewDeps {
   readonly source: ForgeChangesSource;
   readonly transport: ForgeChangesTransport;
   readonly storageKey: string;
@@ -184,9 +155,6 @@ export interface ForgeChangesViewProps {
   readonly controlledCommits?: ForgeCommitRange | null | undefined;
   readonly onControlledCommitsChange?: ((commits: ForgeCommitRange | null) => void) | undefined;
   readonly bindCommands?: ((commands: { readonly refresh: () => void }) => () => void) | undefined;
-  readonly getConfig: () => DiffFastConfig;
-  readonly subscribeConfig: (listener: () => void) => () => void;
-  readonly translate: DiffTranslate;
 }
 
 type LoadedData =
@@ -211,32 +179,23 @@ interface ToastState {
   readonly undo?: (() => void) | undefined;
 }
 
-export function ForgeChangesView({
-  source,
-  transport,
-  storageKey,
-  dataVariant,
-  visible = true,
-  toolbarRefresh = true,
-  navPath,
-  navRevision,
-  controlledCommits,
-  onControlledCommitsChange,
-  bindCommands,
-  getConfig,
-  subscribeConfig,
-  translate: t,
-}: ForgeChangesViewProps): ReactNode {
+export function ForgeChangesView(props: ForgeChangesViewProps): ReactNode {
+  const {
+    source,
+    transport,
+    storageKey,
+    dataVariant,
+    visible = true,
+    toolbarRefresh = true,
+    navPath,
+    navRevision,
+    controlledCommits,
+    onControlledCommitsChange,
+    bindCommands,
+    translate: t,
+  } = props;
   const diffRef = useRef<VirtualDiffHandle>(null);
-
-  const [config, setConfig] = useState<DiffFastConfig>(() => getConfig());
-  useEffect(
-    () =>
-      subscribeConfig(() => {
-        setConfig(getConfig());
-      }),
-    [getConfig, subscribeConfig],
-  );
+  const config = useDiffConfig(props);
 
   // Defer initial fetch while hidden (e.g. PR Review starts on Summary tab).
   const [activated, setActivated] = useState(visible);

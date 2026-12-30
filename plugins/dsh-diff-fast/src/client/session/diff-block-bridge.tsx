@@ -11,18 +11,13 @@
  * Disposing the bridge cleanly restores the original stock `DiffBlock`.
  */
 
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useMemo, type ReactNode } from "react";
 import { languageForPath, type DiffBlockProps } from "@deepseek-ai/dsh-client-ui-primitives/client";
-import type { DiffFastConfig } from "../../types.ts";
-import type { DiffTranslate } from "../engine/VirtualDiffView.tsx";
+import { useDiffConfig, type DiffViewDeps } from "../view-deps.ts";
 import { buildSectionsFromDiffHunks } from "./diff-parser.ts";
 import { InlineDiffCard } from "./InlineDiffCard.tsx";
 
-export interface SessionDiffBridgeDeps {
-  readonly getConfig: () => DiffFastConfig;
-  readonly subscribeConfig: (listener: () => void) => () => void;
-  readonly translate: DiffTranslate;
-}
+export type SessionDiffBridgeDeps = DiffViewDeps;
 
 export interface PrimitivesDiffModule {
   DiffBlock?: ((props: DiffBlockProps) => ReactNode) | undefined;
@@ -44,14 +39,7 @@ function resolvePrimitivesModule(): PrimitivesDiffModule | undefined {
 
 export function createFastDiffBlock(deps: SessionDiffBridgeDeps) {
   return function FastDiffBlock({ diffs, maxLines, className }: DiffBlockProps): ReactNode {
-    const [config, setConfig] = useState<DiffFastConfig>(() => deps.getConfig());
-    useEffect(
-      () =>
-        deps.subscribeConfig(() => {
-          setConfig(deps.getConfig());
-        }),
-      [],
-    );
+    const config = useDiffConfig(deps);
 
     const sections = useMemo(() => buildSectionsFromDiffHunks(diffs, languageForPath), [diffs]);
     if (sections.length === 0) return null;
