@@ -1,0 +1,5 @@
+# Register the Antigravity (`agy acp`) adapter with the `dsh-acp` core service.
+- insert:
+    - id: acp-agy
+      name: dsh-acp-agy
+      config: {}

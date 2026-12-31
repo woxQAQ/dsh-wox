@@ -123,8 +123,18 @@ in
     '';
   };
 
-  agy-acp-test = mkPluginCheck {
-    plugin = "dsh-llm-agy-acp";
+  dsh-acp-test = mkPluginCheck {
+    plugin = "dsh-acp";
+    verifyComposition = true;
+    disabledStockId = "agent-loop";
+  };
+
+  dsh-acp-agy-test = mkPluginCheck {
+    plugin = "dsh-acp-agy";
+    extraFiles = [
+      (repoRoot + "/plugins/dsh-acp")
+    ];
+    verifyComposition = true;
   };
 
   sidebar-enhance-test = mkPluginCheck {

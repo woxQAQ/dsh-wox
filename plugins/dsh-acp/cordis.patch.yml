@@ -1,0 +1,10 @@
+# Wrap stock agent-loop inside the multi-driver ACP router so ordinary DSH
+# presets keep running on ReactLoopAgent while ACP agent presets run on
+# AcpAgentDriver. Removing or disabling this bundle restores stock agent-loop.
+- id: agent-loop
+  disabled: true
+
+- insert:
+    - id: acp
+      name: dsh-acp
+      config: {}

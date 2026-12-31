@@ -3,7 +3,8 @@
 Personal [DeepSeek Harness (`dsh`)](https://github.com/deepseek-ai/deepseek-harness) distribution following DSH's _everything is a plugin_ architecture:
 
 - `plugins/dsh-shell/` — Electron desktop shell plugin for **Linux** (native Wayland / X11) and **macOS**
-- `plugins/dsh-llm-agy-acp/` — Local `agy acp` LLM provider plugin bundle
+- `plugins/dsh-acp/` — Generic Agent Client Protocol (ACP) runtime driver and `ctx.acp` plugin registry
+- `plugins/dsh-acp-agy/` — Thin Antigravity (`agy acp`) adapter plugin for `dsh-acp`
 - `plugins/dsh-sidebar-enhance/` — Two-level extensible left sidebar plugin (fixed L1 activity icon rail + pluggable L2 section panels)
 - `plugins/dsh-code-browser/` — VS Code-style read-only IDE file browser mounted as an L1 section in `dsh-sidebar-enhance` with pooled stdio LSP hover, definition/reference jumps, line and range comments for chat drafts, document/workspace symbol indexing, and native `ctx.lsp` bridging
 - `plugins/dsh-file-icons/` — File and folder icons for `@` suggestions, file trees, preview tabs, deliverables, and attachments
@@ -32,7 +33,8 @@ Build outputs:
 nix build .#dsh-shell          # default: Electron desktop shell DSH plugin bundle (references dsh-shell-viewer)
 nix build .#dsh-shell-viewer   # packaged Electron desktop viewer binary
 nix build .#dsh-desktop-entry  # optional .desktop entry & `dsh-desktop` wrapper exec'ing `dsh web`
-nix build .#dsh-llm-agy-acp    # local `agy acp` LLM provider plugin bundle
+nix build .#dsh-acp            # generic ACP runtime driver & plugin registry bundle
+nix build .#dsh-acp-agy        # thin Antigravity (`agy acp`) adapter plugin bundle
 nix build .#dsh-sidebar-enhance # two-level extensible left sidebar plugin bundle
 nix build .#dsh-code-browser    # VS Code-style read-only IDE file browser & LSP bundle
 nix build .#dsh-file-icons      # file and folder icons
@@ -98,7 +100,8 @@ in
       pruneRemoved = true;
       plugins = [
         dshWox.dsh-shell
-        dshWox.dsh-llm-agy-acp
+        dshWox.dsh-acp
+        dshWox.dsh-acp-agy
         dshWox.dsh-sidebar-enhance
         dshWox.dsh-code-browser
         dshWox.dsh-file-icons

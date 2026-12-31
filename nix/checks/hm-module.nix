@@ -44,7 +44,8 @@ let
           desktopEntry.enable = true;
           profiles.web.plugins = [
             selfPkgs.dsh-shell
-            selfPkgs.dsh-llm-agy-acp
+            selfPkgs.dsh-acp
+            selfPkgs.dsh-acp-agy
           ];
         };
       }
@@ -65,7 +66,8 @@ pkgs.runCommand "dsh-wox-hm-module-test" {
   export HOME="$(mktemp -d)"
   export DSH_HOME="$HOME/.dsh"
   shell_plugin="${selfPkgs.dsh-shell}"
-  agy_v1="${selfPkgs.dsh-llm-agy-acp}"
+  acp_plugin="${selfPkgs.dsh-acp}"
+  agy_v1="${selfPkgs.dsh-acp-agy}"
   agy_v2="$HOME/agy-v2"
   manual_plugin="$HOME/manual-plugin"
 
@@ -87,17 +89,19 @@ pkgs.runCommand "dsh-wox-hm-module-test" {
 
   # 1. Dry-run must not mutate DSH_HOME.
   cat > "$HOME/m1.json" <<EOF
-  {"homeDir":"$DSH_HOME","profiles":{"web":{"pruneRemoved":true,"plugins":["file:$shell_plugin","file:$agy_v1"]}}}
+  {"homeDir":"$DSH_HOME","profiles":{"web":{"pruneRemoved":true,"plugins":["file:$shell_plugin","file:$acp_plugin","file:$agy_v1"]}}}
   EOF
   node "${syncScript}" --dry-run "${dsh}/bin/dsh" "$HOME/m1.json"
   test ! -e "$DSH_HOME/profiles/web/package.json"
 
-  # 2. Real install puts both plugins in Layer 1 and records managed manifest.
+  # 2. Real install puts all plugins in Layer 1 and records managed manifest.
   node "${syncScript}" "${dsh}/bin/dsh" "$HOME/m1.json"
   grep -Fq "file:$shell_plugin" "$DSH_HOME/profiles/web/package.json"
+  grep -Fq "file:$acp_plugin" "$DSH_HOME/profiles/web/package.json"
   grep -Fq "file:$agy_v1" "$DSH_HOME/profiles/web/package.json"
   grep -Fq '"dsh-shell"' "$DSH_HOME/profiles/web/.dsh-wox-managed.json"
-  grep -Fq '"dsh-llm-agy-acp"' "$DSH_HOME/profiles/web/.dsh-wox-managed.json"
+  grep -Fq '"dsh-acp"' "$DSH_HOME/profiles/web/.dsh-wox-managed.json"
+  grep -Fq '"dsh-acp-agy"' "$DSH_HOME/profiles/web/.dsh-wox-managed.json"
 
   # 2b. Verify dsh composes the profile cleanly with dsh-shell overriding web-runtime.openBrowser.
   dsh --profile web --dump-config > "$HOME/dumped-config.yml"
@@ -123,9 +127,9 @@ pkgs.runCommand "dsh-wox-hm-module-test" {
       args:
         - "$HOME/fake-viewer.mjs"
         - "$HOME/viewer-report.json"
-  - id: llm-agy-acp
+  - id: acp-agy
     config:
-      warmup: false
+      displayName: Antigravity
   EOF
   boot_log="$HOME/dsh-boot.log"
   timeout 20s dsh --profile web --port 0 >"$boot_log" 2>&1
@@ -143,15 +147,16 @@ pkgs.runCommand "dsh-wox-hm-module-test" {
   # 4. Simulate manual plugin + user settings, then upgrade managed plugin.
   dsh plugin --profile web add "file:$manual_plugin"
   cat > "$DSH_HOME/profiles/web/cordis.patch.yml" <<'EOF'
-  - id: llm-agy-acp
+  - id: acp-agy
     config:
       displayName: My Agy
   EOF
   cat > "$HOME/m2.json" <<EOF
-  {"homeDir":"$DSH_HOME","profiles":{"web":{"pruneRemoved":true,"plugins":["file:$shell_plugin","file:$agy_v2"]}}}
+  {"homeDir":"$DSH_HOME","profiles":{"web":{"pruneRemoved":true,"plugins":["file:$shell_plugin","file:$acp_plugin","file:$agy_v2"]}}}
   EOF
   node "${syncScript}" "${dsh}/bin/dsh" "$HOME/m2.json"
   grep -Fq "file:$shell_plugin" "$DSH_HOME/profiles/web/package.json"
+  grep -Fq "file:$acp_plugin" "$DSH_HOME/profiles/web/package.json"
   grep -Fq "file:$agy_v2" "$DSH_HOME/profiles/web/package.json"
   grep -Fq "dsh-manual-dummy" "$DSH_HOME/profiles/web/package.json"
   grep -Fq "My Agy" "$DSH_HOME/profiles/web/cordis.patch.yml"
@@ -162,7 +167,8 @@ pkgs.runCommand "dsh-wox-hm-module-test" {
   EOF
   node "${syncScript}" "${dsh}/bin/dsh" "$HOME/m3.json"
   ! grep -Fq "dsh-shell" "$DSH_HOME/profiles/web/package.json"
-  ! grep -Fq "dsh-llm-agy-acp" "$DSH_HOME/profiles/web/package.json"
+  ! grep -Fq "dsh-acp" "$DSH_HOME/profiles/web/package.json"
+  ! grep -Fq "dsh-acp-agy" "$DSH_HOME/profiles/web/package.json"
   grep -Fq "dsh-manual-dummy" "$DSH_HOME/profiles/web/package.json"
   grep -Fq "My Agy" "$DSH_HOME/profiles/web/cordis.patch.yml"
 

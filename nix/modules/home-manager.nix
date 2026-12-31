@@ -128,7 +128,8 @@ in
         {
           web.plugins = [
             inputs.dsh-wox.packages.''${pkgs.stdenv.hostPlatform.system}.dsh-shell
-            inputs.dsh-wox.packages.''${pkgs.stdenv.hostPlatform.system}.dsh-llm-agy-acp
+            inputs.dsh-wox.packages.''${pkgs.stdenv.hostPlatform.system}.dsh-acp
+            inputs.dsh-wox.packages.''${pkgs.stdenv.hostPlatform.system}.dsh-acp-agy
           ];
         }
       '';

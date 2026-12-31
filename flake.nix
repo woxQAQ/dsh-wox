@@ -50,6 +50,16 @@
           dsh-shell-viewer = pkgs.callPackage ./nix/packages/dsh-shell-viewer.nix { };
           lobeFileiconAssets = pkgs.callPackage ./nix/packages/lobe-fileicon-assets.nix { };
           plugins = pkgs.lib.mapAttrs mkDshPlugin {
+            dsh-acp = {
+              description = "Generic Agent Client Protocol (ACP) runtime driver and plugin registry for DeepSeek Harness (dsh)";
+            };
+            dsh-acp-agy = {
+              extraFiles = [
+                ./plugins/dsh-acp/src/types.ts
+                ./plugins/dsh-acp/src/shared.ts
+              ];
+              description = "Antigravity (agy acp) adapter plugin for dsh-acp";
+            };
             dsh-code-browser = {
               extraFiles = [ ./plugins/_shared/fs.ts ];
               description = "VS Code-style read-only IDE file browser with stdio LSP navigation for DeepSeek Harness (dsh)";
@@ -74,9 +84,6 @@
             };
             dsh-fonts = {
               description = "System font picker, monospace-only code/terminal filtering, and independent UI font settings for DeepSeek Harness (dsh)";
-            };
-            dsh-llm-agy-acp = {
-              description = "Minimal DeepSeek Harness LLM provider driving local agy acp from PATH";
             };
             dsh-mermaid = {
               description = "Zero-dependency native Mermaid SVG renderer plugin bundle for DeepSeek Harness (dsh)";
