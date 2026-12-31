@@ -14,6 +14,7 @@ import { AcpComposerControls } from "./AcpComposerControls.tsx";
 import { AcpPermissionPanel, PendingAcpPermissionInteraction } from "./AcpPermissionPanel.tsx";
 import { AcpSessionClientStore, type AcpClientTransport } from "./store.ts";
 import { AcpToolView } from "./AcpToolView.tsx";
+import { connectWorkbench } from "./workbench.ts";
 
 export const name = "acp";
 export const inject = ["connection", "slots", "uiSession"];
@@ -30,6 +31,9 @@ export function apply(ctx: ClientContext): void {
   };
 
   const stores = new Map<string, AcpSessionClientStore>();
+  ctx.inject(["workbench", "uiWorkspace", "sessions"], (child) => {
+    child.effect(() => connectWorkbench(child, transport), "dsh-acp: workbench launchers");
+  });
   const pendingRemovers = new Map<string, { requestId: string; remove: () => void }>();
 
   const uiSession = ctx.get("uiSession") as

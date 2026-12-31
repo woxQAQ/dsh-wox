@@ -5,34 +5,6 @@
   "description": "Personal DeepSeek Harness (dsh) distribution — plugins and Electron desktop shell workspace.",
   "license": "Apache-2.0",
   "type": "module",
-  "engines": {
-    "node": ">=22.19",
-    "dsh": ">=0.4.0-rc.1 <0.5.0-0"
-  },
-  "dshPeers": [
-    "@deepseek-ai",
-    "@types",
-    "koffi",
-    "node-pty",
-    "execa",
-    "hosted-git-info",
-    "semver",
-    "yaml",
-    "zod"
-  ],
-  "devDependencies": {
-    "@deepseek-ai/dsh-client-config": "0.4.0-rc.1",
-    "@deepseek-ai/dsh-client-store": "0.4.0-rc.1",
-    "@lobehub/assets-fileicon": "1.0.0",
-    "@types/hosted-git-info": "^10.1.0",
-    "@types/react": "^19.3.4",
-    "@types/react-dom": "^19.3.0",
-    "@types/semver": "^7.8.0",
-    "react": "^19.3.1",
-    "react-dom": "^19.3.1",
-    "oxfmt": "^0.85.0",
-    "oxlint": "^1.100.0"
-  },
   "scripts": {
     "sync:peers": "bun scripts/peers.ts",
     "postinstall": "bun scripts/peers.ts",
@@ -48,5 +20,33 @@
     "fmt": "oxfmt",
     "lint": "oxlint",
     "lint:fix": "oxlint --fix"
-  }
+  },
+  "devDependencies": {
+    "@deepseek-ai/dsh-client-config": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-client-store": "0.4.0-rc.1",
+    "@lobehub/assets-fileicon": "1.0.0",
+    "@types/hosted-git-info": "^10.1.0",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@types/semver": "^7.8.0",
+    "oxfmt": "^0.85.0",
+    "oxlint": "^1.100.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "engines": {
+    "dsh": ">=0.4.0-rc.1 <0.5.0-0",
+    "node": ">=22.19"
+  },
+  "dshPeers": [
+    "@deepseek-ai",
+    "@types",
+    "koffi",
+    "node-pty",
+    "execa",
+    "hosted-git-info",
+    "semver",
+    "yaml",
+    "zod"
+  ]
 }

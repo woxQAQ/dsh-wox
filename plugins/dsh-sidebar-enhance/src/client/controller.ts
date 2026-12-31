@@ -32,6 +32,7 @@ export interface SlotEntryMetadata {
 }
 
 export interface LeftSidebarHostBridge {
+  workbenchEnabled?(): boolean;
   /** Read current slot entries for a given slot name. */
   getSlotEntries(slotName: string): readonly SlotEntryMetadata[];
   /** Read the currently active main-area panel id (`null` = Conversation). */
@@ -186,6 +187,12 @@ export class LeftSidebarController implements ILeftSidebarService {
     // Ignore synchronous re-entrant notifications caused by our own `selectMainPanel()` call.
     if (this.selectingMainPanel) return;
     const sections = this.sectionsStore.getSnapshot();
+    if (
+      this.bridge.workbenchEnabled?.() &&
+      sections.some((s) => s.id === this.activeId && s.hasPanel) &&
+      (panelId === null || sections.some((s) => s.hasPanel && s.mainPanelId === panelId))
+    )
+      return;
     if (panelId !== null) {
       const target = sections.find((s) => s.id === panelId || s.mainPanelId === panelId);
       if (target) {
@@ -228,7 +235,9 @@ export class LeftSidebarController implements ILeftSidebarService {
     const currentMain = this.bridge.getActiveMainPanelId();
 
     const mainAlreadyMatches =
-      section.mainPanelId === undefined || currentMain === section.mainPanelId;
+      (section.hasPanel && this.bridge.workbenchEnabled?.()) ||
+      section.mainPanelId === undefined ||
+      currentMain === section.mainPanelId;
     if (section.hasPanel && this.activeId === id && mainAlreadyMatches) {
       this.requestToggleSidebar();
       return;
@@ -241,7 +250,8 @@ export class LeftSidebarController implements ILeftSidebarService {
     const section = sections.find((s) => s.id === id);
     if (section === undefined) return;
 
-    const syncMain = options?.syncMainPanel ?? true;
+    const syncMain =
+      options?.syncMainPanel ?? !(section.hasPanel && this.bridge.workbenchEnabled?.());
     const shouldExpand = options?.expand ?? true;
     const currentMain = this.bridge.getActiveMainPanelId();
 

@@ -23,7 +23,6 @@ import type {} from "@deepseek-ai/dsh-client-ui-renderer/client";
 import type {} from "@deepseek-ai/dsh-client-ui-session/client";
 import type {} from "@deepseek-ai/dsh-client-shortcuts/client";
 import type {} from "@deepseek-ai/dsh-client-product-analytics/client";
-import type { SidebarEnhanceConfig } from "../types.ts";
 import type { SidebarEnhancedInjected } from "./contract.ts";
 import { LeftSidebarController, type SlotEntryMetadata } from "./controller.ts";
 import { HeaderLeadingControls } from "./HeaderLeadingControls.tsx";
@@ -223,6 +222,7 @@ export function apply(ctx: ClientContext, config?: SyncedConfig<SidebarEnhanceHo
   const controller = new LeftSidebarController(
     {
       getSlotEntries: readSlotMeta,
+      workbenchEnabled: () => Boolean(ctx.get("workbench" as never)),
       getActiveMainPanelId: () => ctx.layout.panelInfo.getSnapshot().activePanelId,
       selectMainPanel: (id) => {
         ctx.layout.selectPanel(id);

@@ -38,7 +38,8 @@ import {
   formatQuoteMarkdown,
   type ForgePanelRemote,
 } from "./forge/protocol.ts";
-import { createForgeChangesTab } from "./forge/ForgeChangesTab.tsx";
+import { createForgeChangesTab, type ForgeChangesTabDeps } from "./forge/ForgeChangesTab.tsx";
+import { registerWorkbenchDiff } from "./forge/WorkbenchDiff.tsx";
 import {
   FORGE_REVIEW_DETAIL_FACTORY,
   createWrappedReviewDetailPane,
@@ -253,10 +254,14 @@ export function apply(ctx: ClientContext, config?: SyncedConfig<DiffFastHostConf
       ?.forgePanel;
     if (remote === undefined) return;
 
-    const ForgeChangesTab = createForgeChangesTab({
+    const forgeDeps: ForgeChangesTabDeps = {
       remote,
       quoteToSessionInput: (sid, sel, body) => quoteToSessionInput(subCtx, sid, sel, body),
       ...viewDeps,
+    };
+    const ForgeChangesTab = createForgeChangesTab(forgeDeps);
+    subCtx.inject(["workbench" as never, "layout"], (workbenchCtx) => {
+      registerWorkbenchDiff(workbenchCtx, forgeDeps);
     });
 
     subCtx.effect(

@@ -45,6 +45,7 @@ interface FakeHarness {
 
 function createHarness(options?: {
   defaultSection?: string;
+  workbench?: boolean;
   deferredGeometrySync?: boolean;
 }): FakeHarness {
   const slots = new Map<string, SlotEntryMetadata[]>();
@@ -61,6 +62,7 @@ function createHarness(options?: {
   let controller!: LeftSidebarController;
 
   const bridge = {
+    workbenchEnabled: () => options?.workbench ?? false,
     getSlotEntries: (slotName: string) => slots.get(slotName) ?? [],
     getActiveMainPanelId: () => state.activeMainPanel,
     selectMainPanel: (id: MainPanelId | null) => {
@@ -131,6 +133,24 @@ function createHarness(options?: {
 }
 
 describe("LeftSidebarController two-level navigation behavior", () => {
+  it("keeps the current workspace tab when switching between explorer and sessions", () => {
+    const h = createHarness({ workbench: true });
+    const editor = "code-browser" as MainPanelId;
+    h.controller.registerSection({
+      id: editor,
+      mainPanelId: editor,
+      label: "Explorer",
+      hasPanel: true,
+    });
+    h.controller.activateSection(editor);
+    expect(h.state.activeMainPanel).toBeNull();
+    h.setMainPanelExternally(editor);
+    h.controller.activateSection(WORKSPACES_SECTION_ID);
+    expect(h.state.activeMainPanel).toBe(editor);
+    h.controller.activateSection(editor);
+    h.setMainPanelExternally(null);
+    expect(h.controller.activeSectionId).toBe(editor);
+  });
   for (const deferredGeometrySync of [false, true]) {
     it(`publishes direct collapse and expand once each (deferred=${deferredGeometrySync})`, () => {
       const h = createHarness({ deferredGeometrySync });

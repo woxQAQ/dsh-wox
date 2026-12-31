@@ -51,6 +51,7 @@
           lobeFileiconAssets = pkgs.callPackage ./nix/packages/lobe-fileicon-assets.nix { };
           plugins = pkgs.lib.mapAttrs mkDshPlugin {
             dsh-acp = {
+              extraFiles = [ ./plugins/_shared/workbench.ts ];
               description = "Generic Agent Client Protocol (ACP) runtime driver and plugin registry for DeepSeek Harness (dsh)";
             };
             dsh-acp-agy = {
@@ -61,13 +62,17 @@
               description = "Antigravity (agy acp) adapter plugin for dsh-acp";
             };
             dsh-code-browser = {
-              extraFiles = [ ./plugins/_shared/fs.ts ];
+              extraFiles = [
+                ./plugins/_shared/fs.ts
+                ./plugins/_shared/workbench.ts
+              ];
               description = "VS Code-style read-only IDE file browser with stdio LSP navigation for DeepSeek Harness (dsh)";
             };
             dsh-composer-markdown = {
               description = "Inline Markdown editing for DeepSeek Harness (dsh)";
             };
             dsh-diff-fast = {
+              extraFiles = [ ./plugins/_shared/workbench.ts ];
               description = "Virtualized, non-blocking diff viewer plugin bundle for DeepSeek Harness (dsh)";
             };
             dsh-file-icons = {
@@ -107,10 +112,15 @@
               '';
             };
             dsh-sidebar-enhance = {
+              extraFiles = [ ./plugins/_shared/workbench.ts ];
               description = "Two-level extensible left sidebar plugin bundle for DeepSeek Harness (dsh)";
             };
             dsh-subprocess-fast = {
               description = "Non-blocking, cached Linux-scope LocalSubprocessRuntime bundle for DeepSeek Harness (dsh)";
+            };
+            dsh-workbench = {
+              extraFiles = [ ./plugins/_shared/workbench.ts ];
+              description = "Per-workspace session and file tabs for DeepSeek Harness (dsh)";
             };
           };
         in

@@ -261,6 +261,10 @@ export class AcpAgentDriver {
           assertLive();
           const setupCommit = await raceAbort(setup?.(agent.ctx, agent), abort.signal, id);
           assertLive();
+          // A direct launch records its runtime during setup. Persist it before
+          // publishing the Agent so even an untouched blank can be restored.
+          if (setup !== undefined) await data.flush();
+          assertLive();
           setupCommit?.commit();
           assertLive();
           detachAgent = hostCtx.agents.enter(agent);

@@ -16,12 +16,13 @@ import AgentLoop from "@deepseek-ai/dsh-agent-loop";
 import type { Session } from "@deepseek-ai/dsh-session";
 import type { SubprocessRuntime } from "@deepseek-ai/dsh-subprocess";
 import type { ContentBlock } from "@deepseek-ai/dsh-llm";
+import { z } from "zod";
 import { Config } from "./config.ts";
 import { AcpAgentDriver } from "./driver/acp-driver.ts";
 import type { InboxProjectionLike } from "./driver/inbox.ts";
 import { registerAcpHttpRoutes } from "./http-api.ts";
 import { createNodeSpawner, createSubprocessSpawner } from "./protocol/spawner.ts";
-import { AgentFactoryRouter } from "./router.ts";
+import { AgentFactoryRouter, runtimeFromLog } from "./router.ts";
 import {
   ACP_PLUGIN_NAME,
   acpAgentIdFromPreset,
@@ -43,6 +44,12 @@ export { normalizeSessionOptions, inferOptionRole } from "./capabilities.ts";
 export { AcpAgent } from "./driver/acp-agent.ts";
 export { AcpAgentDriver } from "./driver/acp-driver.ts";
 export { AgentFactoryRouter } from "./router.ts";
+
+declare module "@deepseek-ai/dsh-session-projection/types" {
+  interface SessionProjectionMap {
+    acpRuntime: string | null;
+  }
+}
 
 interface ImageStoreLike {
   readImageRequest(
@@ -138,6 +145,16 @@ export class AcpRuntimeService extends Service implements AcpService {
 
     const storageDomain = ctx.get("storageDomain") as Parameters<typeof openAcpStore>[0];
     this.store = await openAcpStore(storageDomain, (msg) => ctx.logger.warn(msg));
+
+    const runtimeSchema = z.string().nullable();
+    await ctx.sessionProjections.register({
+      key: "acpRuntime",
+      stateVersion: 1,
+      stateSchema: runtimeSchema,
+      init: () => null,
+      apply: (state, event) => (event.ignorable ? (runtimeFromLog([event]) ?? state) : state),
+      wire: { viewSchema: runtimeSchema, view: (state) => state },
+    });
 
     const subprocess = ctx.get("subprocess") as SubprocessRuntime | undefined;
     const spawner =
@@ -316,6 +333,10 @@ export class AcpRuntimeService extends Service implements AcpService {
 
   getAgent(id: string): AcpAgentRegistration | undefined {
     return this.registrations.get(id)?.registration;
+  }
+
+  createSession(agentId: string, workspaceId: string): Promise<string> {
+    return this.router.createSession(agentId, workspaceId);
   }
 
   agentIdForPreset(presetId: string | null | undefined): string | undefined {

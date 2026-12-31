@@ -16,6 +16,10 @@ import type { SessionId } from "@deepseek-ai/dsh-session";
 import SessionDataPersisted from "@deepseek-ai/dsh-session-data-persisted";
 import SessionProjectionRegistry from "@deepseek-ai/dsh-session-projection";
 import SessionStore from "@deepseek-ai/dsh-session-store";
+import { runtimeFromLog } from "../src/router.ts";
+import { registerAcpHttpRoutes } from "../src/http-api.ts";
+import { connectWorkbench } from "../src/client/workbench.ts";
+import type { LauncherItem } from "../../_shared/workbench.ts";
 import SystemPrompt from "@deepseek-ai/dsh-system-prompt";
 import ToolRegistry from "@deepseek-ai/dsh-tools";
 import * as ToolRegistryNative from "@deepseek-ai/dsh-tool-registry-native";
@@ -81,6 +85,119 @@ function userMsg(text: string) {
 }
 
 describe("dsh-acp integration", () => {
+  test("launches through the Workspace controller, persists the driver and does not redirect late results", async () => {
+    const { ctx, mockLlm } = await createTestHarness();
+    const client = new Context();
+    const routes = new Map<string, (request: Request) => Promise<Response>>();
+    const handles: Awaited<ReturnType<typeof ctx.agents.create>>[] = [];
+    const items = new Map<string, LauncherItem>();
+    let workspace = { id: "project", path: process.cwd() };
+    let selected = "";
+    let label: ((id: string) => string | undefined) | undefined;
+    const ready = Promise.withResolvers<void>();
+    ctx.provide("connection", {
+      fetch: {
+        register(route: { path: string; fetch: (request: Request) => Promise<Response> }) {
+          routes.set(route.path, route.fetch);
+          return async () => {
+            routes.delete(route.path);
+          };
+        },
+      },
+    } as never);
+    ctx.provide("sessionController", {
+      async create({ sessionId, workspaceId }: { sessionId: SessionId; workspaceId: string }) {
+        expect(workspaceId).toBe("project");
+        handles.push(
+          await ctx.agents.create({
+            sessionId,
+            meta: { cwd: process.cwd(), agentPreset: "standard" },
+            setup: () => {
+              throw new Error("native preset mounted");
+            },
+          }),
+        );
+        return { sessionId };
+      },
+    } as never);
+    const disposeRoutes = registerAcpHttpRoutes(ctx, ctx.acp);
+    client.provide("sessions", {
+      refresh: async () => {},
+      list: { getSnapshot: () => ({ byId: {} }) },
+    } as never);
+    client.provide("uiWorkspace", {
+      openSession(id: string) {
+        selected = id;
+      },
+    } as never);
+    client.provide("workbench", {
+      getWorkspace: () => workspace,
+      registerSessionLabel(fn: typeof label) {
+        label = fn;
+        return () => {
+          label = undefined;
+        };
+      },
+      registerLauncher(item: LauncherItem) {
+        items.set(item.id, item);
+        ready.resolve();
+        return () => items.delete(item.id);
+      },
+    } as never);
+    const unregister = ctx.acp.registerAgent({
+      spec: { id: "fake", name: "Fake", command: process.execPath, args: [FAKE_AGENT_SCRIPT] },
+    });
+    const disposeClient = connectWorkbench(client, {
+      fetch: async (path, init) => {
+        const request = new Request(`http://localhost${path}`, init);
+        return routes.get(path)!(request);
+      },
+    });
+    try {
+      await ready.promise;
+      const launch = items.get("acp:fake")!;
+      await launch.create(workspace);
+      const session = handles[0]!.agent.session;
+      expect(selected).toBe(session.id);
+      expect(label?.(selected)).toBe("Fake");
+      expect(session.header.agentPreset).toBeUndefined();
+      expect(runtimeFromLog(session.snapshotEvents())).toBe("fake");
+      expect(ctx.sessionProjections.getProjections(session).values.acpRuntime).toBe("fake");
+      session.append("agent-preset/selected", { agentPreset: "standard" });
+      await Promise.resolve();
+      expect(ctx.acp.getSessionSnapshot(session.id).isAcp).toBe(true);
+      const late = launch.create(workspace);
+      workspace = { ...workspace, id: "other" };
+      await late;
+      expect(selected).toBe(session.id);
+      expect(handles.length).toBe(2);
+      expect(mockLlm.calls).toBe(0);
+      const copy = (id: string) =>
+        ctx.sessionData.create(
+          brandString<SessionId>(id),
+          { cwd: process.cwd() },
+          { seed: session.snapshotEvents() },
+        );
+      const fork = await ctx.agents.createFromData(await copy("copied-acp"));
+      handles.push(fork);
+      expect(ctx.acp.getSessionSnapshot(fork.agent.id).agentId).toBe("fake");
+      unregister();
+      await expect(ctx.agents.createFromData(await copy("missing-acp"))).rejects.toThrow(
+        "is not registered",
+      );
+      await expect(ctx.acp.createSession("missing", "project")).rejects.toThrow(
+        "is not registered",
+      );
+    } finally {
+      disposeClient();
+      expect(items.size).toBe(0);
+      await disposeRoutes();
+      for (const handle of handles) await handle.dispose();
+      await client.fiber.dispose();
+      await ctx.fiber.dispose();
+    }
+  });
+
   test("negotiates ACP v2 with automatic v1 fallback and normalizes config options on probe", async () => {
     const { ctx } = await createTestHarness();
     try {

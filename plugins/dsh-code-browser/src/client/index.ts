@@ -8,7 +8,8 @@
  * - `main` (`key: 'code-browser'`, VS Code-like read-only IDE view)
  */
 
-import { createElement } from "react";
+import { createElement, useEffect, useState } from "react";
+import type { Workbench, WorkspaceRef } from "../../../_shared/workbench.ts";
 import type { Context as ClientContext } from "@deepseek-ai/cordis";
 import type {} from "@deepseek-ai/dsh-api-workspace-controller/client";
 import type {} from "@deepseek-ai/dsh-client-ui-workspace/client";
@@ -16,7 +17,7 @@ import type {} from "@deepseek-ai/dsh-client-ui-session/client";
 import type {} from "@deepseek-ai/dsh-client-ui-conversation/client";
 import type { SessionId } from "@deepseek-ai/dsh-session/types";
 import type {} from "@deepseek-ai/dsh-client-locale/client";
-import type {} from "@deepseek-ai/dsh-client-ui-layout/client";
+import type { MainPanelId } from "@deepseek-ai/dsh-client-ui-layout/client";
 import type {} from "@deepseek-ai/dsh-client-ui-renderer/client";
 import type { PropsRuntime } from "@deepseek-ai/dsh-client-ui-slots/client";
 import { CODE_BROWSER_SECTION_ID } from "../shared.ts";
@@ -29,6 +30,8 @@ import {
   type CodeBrowserLocaleKey,
 } from "./locales.ts";
 import { CodeBrowserStore } from "./state.ts";
+import { bindFileTabs } from "./workbench.ts";
+import { QuickPicker } from "./QuickPicker.tsx";
 
 export * from "./api.ts";
 export * from "./state.ts";
@@ -64,7 +67,7 @@ interface FilePickerServiceLike {
   }) => Promise<string | null>;
 }
 
-export const inject = ["slots", "locale", "uiSession", "sessions", "conversation"];
+export const inject = ["slots", "locale", "uiSession", "sessions", "conversation", "layout"];
 
 export function apply(ctx: ClientContext): void {
   ctx.effect(
@@ -76,6 +79,66 @@ export function apply(ctx: ClientContext): void {
   const translate = (key: CodeBrowserLocaleKey): string => rawTranslate(key as never);
 
   const store = new CodeBrowserStore();
+  ctx.inject(["workbench" as never], (subCtx) => {
+    const workbench = subCtx.get("workbench" as never) as Workbench | undefined;
+    if (!workbench) return;
+    subCtx.effect(
+      () =>
+        bindFileTabs(store, workbench, () => {
+          ctx.layout.selectPanel(CODE_BROWSER_SECTION_ID as MainPanelId);
+        }),
+      "dsh-code-browser: bind workspace file tabs",
+    );
+
+    // Canceling the launcher must leave the current conversation or panel in place.
+    const FileLauncher = () => {
+      const [workspace, setWorkspace] = useState<WorkspaceRef | null>(null);
+      useEffect(
+        () =>
+          workbench.registerLauncher({
+            id: "code-browser.open-file",
+            group: "tools",
+            title: translate("welcome.quickOpen"),
+            create: (target) => setWorkspace(target),
+          }),
+        [],
+      );
+      useEffect(
+        () =>
+          workbench.subscribe(() => {
+            if (workbench.getWorkspace()?.id !== workspace?.id) setWorkspace(null);
+          }),
+        [workspace],
+      );
+      if (!workspace) return null;
+      const active = store.getSnapshot();
+      const file = active.tabs.find((tab) => tab.path === active.activeTabPath);
+      return createElement(QuickPicker, {
+        mode: "files",
+        root: workspace.path,
+        activeFilePath: file?.path ?? null,
+        activeLineCount: file?.doc?.lineCount ?? 1,
+        documentSymbols: file?.symbols ?? [],
+        t: translate,
+        onClose: () => setWorkspace(null),
+        onOpenFile: (path) => void store.openFile(path, { pinned: true }),
+        onJumpToLocation: (path, range) => store.jumpToRange(path, range),
+        onGoToLine: (line) => {
+          if (file) void store.openFile(file.path, { line, pinned: true });
+        },
+      });
+    };
+    subCtx.effect(
+      () =>
+        subCtx.slots.inject("shell.overlay", () =>
+          subCtx.slots.register(
+            { name: "shell.overlay", id: "code-browser.open-file" },
+            FileLauncher,
+          ),
+        ),
+      "dsh-code-browser: register workbench file launcher",
+    );
+  });
   ctx.effect(
     () => () => {
       store.dispose();
@@ -119,6 +182,8 @@ export function apply(ctx: ClientContext): void {
   // Main Panel VS Code-like Read-Only IDE (`main`, key `'code-browser'`)
   const resolveInput = () => {
     const key = ctx.uiSession.adapter.current.getSnapshot().key;
+    const workbench = ctx.get("workbench" as never) as Workbench | undefined;
+    if (workbench?.getWorkspace() && workbench.getTargetSessionId() !== key) return undefined;
     const binding = key && ctx.sessions.binding(key as SessionId);
     return binding ? ctx.conversation.input.for(binding.ctx) : undefined;
   };

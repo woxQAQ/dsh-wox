@@ -5,6 +5,7 @@ Personal [DeepSeek Harness (`dsh`)](https://github.com/deepseek-ai/deepseek-harn
 - `plugins/dsh-shell/` — Electron desktop shell plugin for **Linux** (native Wayland / X11) and **macOS**
 - `plugins/dsh-acp/` — Generic Agent Client Protocol (ACP) runtime driver and `ctx.acp` plugin registry
 - `plugins/dsh-acp-agy/` — Thin Antigravity (`agy acp`) adapter plugin for `dsh-acp`
+- [dsh-workbench](plugins/dsh-workbench/) — Workspace tabs for conversations, files, local changes and native terminal access, with a shared launcher for DSH and ACP agents
 - `plugins/dsh-sidebar-enhance/` — Two-level extensible left sidebar plugin (fixed L1 activity icon rail + pluggable L2 section panels)
 - `plugins/dsh-code-browser/` — VS Code-style read-only IDE file browser mounted as an L1 section in `dsh-sidebar-enhance` with pooled stdio LSP hover, definition/reference jumps, line and range comments for chat drafts, document/workspace symbol indexing, and native `ctx.lsp` bridging
 - `plugins/dsh-file-icons/` — File and folder icons for `@` suggestions, file trees, preview tabs, deliverables, and attachments
@@ -35,6 +36,7 @@ nix build .#dsh-shell-viewer   # packaged Electron desktop viewer binary
 nix build .#dsh-desktop-entry  # optional .desktop entry & `dsh-desktop` wrapper exec'ing `dsh web`
 nix build .#dsh-acp            # generic ACP runtime driver & plugin registry bundle
 nix build .#dsh-acp-agy        # thin Antigravity (`agy acp`) adapter plugin bundle
+nix build .#dsh-workbench      # workspace tabs and agent launcher
 nix build .#dsh-sidebar-enhance # two-level extensible left sidebar plugin bundle
 nix build .#dsh-code-browser    # VS Code-style read-only IDE file browser & LSP bundle
 nix build .#dsh-file-icons      # file and folder icons

@@ -43,6 +43,34 @@ export interface ForgeChangesTabDeps extends DiffViewDeps {
   ) => boolean;
 }
 
+export function sessionTransport(
+  deps: ForgeChangesTabDeps,
+  sessionId: SessionId,
+  openLocalFile: NonNullable<ForgeChangesTransport["openLocalFile"]>,
+): ForgeChangesTransport {
+  return {
+    localDiff: (scope, signal) => deps.remote.localDiff(sessionId, scope, signal),
+    localWrite: (write) => deps.remote.localWrite(sessionId, write),
+    diffBases: (head, query, signal) => deps.remote.diffBases(sessionId, head, query, signal),
+    localText: (scope, path) => deps.remote.localText(sessionId, scope, path),
+    localCommits: (head, base, signal) => deps.remote.localCommits(sessionId, head, base, signal),
+    openLocalFile,
+    changeRequestDiff: (url, commits, signal) =>
+      deps.remote.changeRequestDiff(sessionId, url, commits, signal),
+    changeRequestCommits: (url, signal) => deps.remote.changeRequestCommits(sessionId, url, signal),
+    changeRequestText: (url, commit, path) =>
+      deps.remote.changeRequestText(sessionId, url, commit, path),
+    changeRequestViewed: (url, headSha, fresh, signal) =>
+      deps.remote.changeRequestViewed(sessionId, url, headSha, fresh, signal),
+    setFileViewed: (url, request) => deps.remote.setFileViewed(sessionId, url, request),
+    submitReview: (url, request) => deps.remote.submitReview(sessionId, url, request),
+    quoteComment: ({ selection, body }) => deps.quoteToSessionInput(sessionId, selection, body),
+    openLink: (url) => {
+      window.open(url, "_blank", "noopener,noreferrer");
+    },
+  };
+}
+
 export function createForgeChangesTab(deps: ForgeChangesTabDeps) {
   return function ForgeChangesTab({
     useTabInfo,
@@ -52,36 +80,14 @@ export function createForgeChangesTab(deps: ForgeChangesTabDeps) {
     const { tab } = useTabInfo();
     const target = useMemo(() => parseForgeChangesAddress(tab.contentId), [tab.contentId]);
     const cwd = useSessions((sessions) => selectSessionDirectory(sessions, sessionId));
-
-    const transport = useMemo<ForgeChangesTransport>(
-      () => ({
-        localDiff: (scope, signal) => deps.remote.localDiff(sessionId, scope, signal),
-        localWrite: (write) => deps.remote.localWrite(sessionId, write),
-        diffBases: (head, query, signal) => deps.remote.diffBases(sessionId, head, query, signal),
-        localText: (scope, path) => deps.remote.localText(sessionId, scope, path),
-        localCommits: (head, base, signal) =>
-          deps.remote.localCommits(sessionId, head, base, signal),
-        openLocalFile: (path, worktree) => {
-          const baseRoot = worktree !== null ? worktree : cwd;
+    const transport = useMemo(
+      () =>
+        sessionTransport(deps, sessionId, (path, worktree) => {
+          const baseRoot = worktree ?? cwd;
           tab.actions.openResource(
             fileAddressFor(sessionId, baseRoot, resolveWorkspacePath(baseRoot, path)),
           );
-        },
-        changeRequestDiff: (url, commits, signal) =>
-          deps.remote.changeRequestDiff(sessionId, url, commits, signal),
-        changeRequestCommits: (url, signal) =>
-          deps.remote.changeRequestCommits(sessionId, url, signal),
-        changeRequestText: (url, commit, path) =>
-          deps.remote.changeRequestText(sessionId, url, commit, path),
-        changeRequestViewed: (url, headSha, fresh, signal) =>
-          deps.remote.changeRequestViewed(sessionId, url, headSha, fresh, signal),
-        setFileViewed: (url, request) => deps.remote.setFileViewed(sessionId, url, request),
-        submitReview: (url, request) => deps.remote.submitReview(sessionId, url, request),
-        quoteComment: ({ selection, body }) => deps.quoteToSessionInput(sessionId, selection, body),
-        openLink: (url) => {
-          window.open(url, "_blank", "noopener,noreferrer");
-        },
-      }),
+        }),
       [sessionId, cwd, tab.actions],
     );
 

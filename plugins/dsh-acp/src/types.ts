@@ -166,6 +166,8 @@ export interface AcpAgentRegistration {
 }
 
 export interface AcpService {
+  /** Create a fresh workspace Session directly on the selected ACP driver. */
+  createSession(agentId: string, workspaceId: string): Promise<string>;
   /** Register an ACP agent adapter; returns an idempotent disposer. */
   registerAgent(registration: AcpAgentRegistration): () => void;
   /** List all registered ACP agents (plugin-registered and custom-configured). */

@@ -143,6 +143,12 @@ in
     disabledStockId = "ui-sidebar";
   };
 
+  workbench-test = mkPluginCheck {
+    plugin = "dsh-workbench";
+    preBuild = withReact;
+    verifyComposition = true;
+  };
+
   code-browser-test = mkPluginCheck {
     plugin = "dsh-code-browser";
     extraBuildInputs = [ pkgs.git ];

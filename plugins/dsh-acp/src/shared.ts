@@ -8,6 +8,7 @@ export const ACP_PRESET_PREFIX = "acp:";
 export const ACP_TOOL_NAME = "acp_tool";
 
 export const ACP_AGENTS_PATH = "/api/acp.agents";
+export const ACP_CREATE_PATH = "/api/acp.create";
 export const ACP_PROBE_PATH = "/api/acp.probe";
 export const ACP_SESSION_PATH = "/api/acp.session";
 export const ACP_EVENTS_PATH = "/api/acp.events";

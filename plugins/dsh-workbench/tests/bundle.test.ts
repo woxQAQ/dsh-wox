@@ -1,0 +1,54 @@
+import { expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { runInNewContext } from "node:vm";
+import { Context } from "@deepseek-ai/cordis";
+
+test("the built client provides the workbench without optional providers and disposes its own slots", async () => {
+  const ctx = new Context();
+  const slots = new Set<string>();
+  const registrations: Record<string, unknown> = {};
+  const require = createRequire(import.meta.url);
+  const window = {
+    __ModuleLoader__: {
+      load(entry: { id: string; factory: (req: NodeRequire) => unknown }) {
+        registrations[entry.id] = entry.factory(require);
+      },
+    },
+  };
+  runInNewContext(readFileSync(new URL("../lib/client.js", import.meta.url), "utf8"), { window });
+  const plugin = registrations["dsh-workbench"] as { apply(ctx: Context): void };
+  expect(typeof plugin.apply).toBe("function");
+  const services = {
+    slots: {
+      inject(_name: string, register: () => () => void) {
+        return register();
+      },
+      register({ name, id, key }: { name: string; id?: string; key?: string }) {
+        const label = `${name}/${id ?? key}`;
+        slots.add(label);
+        return () => {
+          slots.delete(label);
+        };
+      },
+    },
+    locale: { register: () => () => {}, bind: () => (key: string) => key },
+    uiSession: { adapter: { current: {} } },
+    sessions: {},
+    layout: {},
+    uiWorkspace: {},
+  };
+  for (const [name, value] of Object.entries(services))
+    ctx.reflect.provide(name as never, value as never);
+  const fiber = ctx.plugin(plugin);
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  try {
+    expect(slots).toEqual(new Set(["main/workbench.home", "shell.overlay/dsh-workbench"]));
+    expect(ctx.get("workbench")?.getTabs()).toEqual([]);
+    await fiber.dispose();
+    expect(ctx.get("workbench")).toBeUndefined();
+    expect(slots.size).toBe(0);
+  } finally {
+    await ctx.fiber.dispose();
+  }
+});

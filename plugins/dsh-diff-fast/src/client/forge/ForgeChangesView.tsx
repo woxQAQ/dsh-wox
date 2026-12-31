@@ -150,6 +150,7 @@ export interface ForgeChangesTransport extends ForgeReviewRpc {
 }
 
 export interface ForgeChangesViewProps extends DiffViewDeps {
+  readonly initialScope?: ForgeScopeKind;
   readonly source: ForgeChangesSource;
   readonly transport: ForgeChangesTransport;
   readonly storageKey: string;
@@ -193,7 +194,7 @@ export function ForgeChangesView(props: ForgeChangesViewProps): ReactNode {
   }, [visible]);
 
   // View controls
-  const [scopeKind, setScopeKind] = useState<ForgeScopeKind>("branch");
+  const [scopeKind, setScopeKind] = useState<ForgeScopeKind>(props.initialScope ?? "branch");
   const [chosenBase, setChosenBase] = useState<ForgeBaseBranch | null>(null);
   const [internalCommits, setInternalCommits] = useState<ForgeCommitRange | null>(null);
   const chosenCommits = controlledCommits !== undefined ? controlledCommits : internalCommits;

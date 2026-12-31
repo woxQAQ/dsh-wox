@@ -56,6 +56,11 @@ export interface NavigationEntry {
   readonly character: number;
 }
 
+export interface FileNavigation {
+  opened(tab: OpenEditorTab, previousPath?: string): void;
+  savedView(path: string): Partial<Pick<OpenEditorTab, "pinned" | "cursor" | "scrollTop">>;
+}
+
 export interface DirectoryCacheEntry {
   readonly loading: boolean;
   readonly entries: readonly BrowserTreeEntry[];
@@ -65,6 +70,7 @@ export interface DirectoryCacheEntry {
 
 export interface CodeBrowserSnapshot {
   readonly root: string | null;
+  readonly sharedTabs: boolean;
   readonly sidebarMode: SidebarMode;
   readonly treeFilter: string;
   readonly outlineOpen: boolean;
@@ -121,6 +127,7 @@ function writeStorage(key: string, value: string): void {
 
 export class CodeBrowserStore {
   private readonly listeners = new Set<() => void>();
+  private navigation: FileNavigation | undefined;
   private readonly doFetch: FetchLike | undefined;
   private toastTimer: ReturnType<typeof setTimeout> | null = null;
   private jumpToken = 1;
@@ -133,6 +140,7 @@ export class CodeBrowserStore {
 
   private state: CodeBrowserSnapshot = {
     root: readStorage(STORAGE_ROOT_KEY),
+    sharedTabs: false,
     sidebarMode: "explorer",
     treeFilter: "",
     outlineOpen: true,
@@ -172,6 +180,11 @@ export class CodeBrowserStore {
   };
 
   getSnapshot = (): CodeBrowserSnapshot => this.state;
+
+  setFileNavigation(navigation: FileNavigation | undefined): void {
+    this.navigation = navigation;
+    this.setState((s) => ({ ...s, sharedTabs: navigation !== undefined }));
+  }
 
   private setState(updater: (prev: CodeBrowserSnapshot) => CodeBrowserSnapshot): void {
     const next = updater(this.state);
@@ -254,7 +267,7 @@ export class CodeBrowserStore {
   }
 
   /** Select a workspace root, resetting tree cache and loading its top-level entries & LSP status. */
-  async setRoot(nextRoot: string): Promise<void> {
+  async setRoot(nextRoot: string, load = true): Promise<void> {
     const trimmed = nextRoot.trim().replace(/\/+$/, "") || "/";
     const changed = this.state.root !== trimmed;
     writeStorage(STORAGE_ROOT_KEY, trimmed);
@@ -270,6 +283,7 @@ export class CodeBrowserStore {
         dirCache: new Map<string, DirectoryCacheEntry>(),
         tabs: [],
         activeTabPath: null,
+        pickerMode: null,
         navHistory: [],
         navIndex: -1,
         jumpTarget: null,
@@ -283,7 +297,7 @@ export class CodeBrowserStore {
       return;
     }
 
-    await Promise.all([this.loadDirectory(trimmed), this.refreshLspStatus()]);
+    if (load) await Promise.all([this.loadDirectory(trimmed), this.refreshLspStatus()]);
   }
 
   /** Seed the workspace root automatically if none is selected yet. */
@@ -437,6 +451,7 @@ export class CodeBrowserStore {
       readonly range?: LspRange;
       readonly recordHistory?: boolean;
       readonly forceReload?: boolean;
+      readonly fromWorkbench?: boolean;
     },
   ): Promise<void> {
     const root = this.state.root ?? dirnameOfPath(filePath);
@@ -461,6 +476,7 @@ export class CodeBrowserStore {
         : undefined);
 
     const existing = this.state.tabs.find((tab) => tab.path === filePath);
+    const restored = existing ? undefined : this.navigation?.savedView(filePath);
     const rel = toRelativePath(root, filePath);
 
     if (recordHistory) {
@@ -501,13 +517,13 @@ export class CodeBrowserStore {
           name: basenameOfPath(filePath),
           relativePath: rel.relativePath,
           external: rel.external,
-          pinned: options?.pinned ?? false,
+          pinned: options?.pinned || restored?.pinned || false,
           loading: true,
           symbols: [],
           symbolsSource: null,
           symbolsLoading: true,
-          scrollTop: 0,
-          cursor: targetRange?.start ?? { line: 0, character: 0 },
+          scrollTop: restored?.scrollTop ?? 0,
+          cursor: targetRange?.start ?? restored?.cursor ?? { line: 0, character: 0 },
         };
         // Replace an existing unpinned preview tab when opening another preview tab (VS Code behavior).
         const previewIdx = !newTab.pinned ? s.tabs.findIndex((t) => !t.pinned) : -1;
@@ -530,6 +546,11 @@ export class CodeBrowserStore {
             : s.jumpTarget,
       };
     });
+
+    if (this.navigation && !options?.fromWorkbench) {
+      const opened = this.state.tabs.find((tab) => tab.path === filePath);
+      if (opened) this.navigation.opened(opened);
+    }
 
     if (shouldLoad) {
       const isCurrent = () => this.state.tabs.some((tab) => tab.fileRequest === fileRequest);
@@ -570,6 +591,10 @@ export class CodeBrowserStore {
               s.jumpTarget?.path === filePath ? { ...s.jumpTarget, path: doc.path } : s.jumpTarget,
           };
         });
+        if (doc.path !== filePath) {
+          const resolved = this.state.tabs.find((tab) => tab.path === doc.path);
+          if (resolved) this.navigation?.opened(resolved, filePath);
+        }
         if (!isCurrent()) return;
         if (doc.kind === "text") {
           void this.loadDocumentSymbols(doc.path);

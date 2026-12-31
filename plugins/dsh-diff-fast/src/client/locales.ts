@@ -106,6 +106,7 @@ export const en = {
 
   "review.title": "Turn {turn} changes",
   "forge.localTitle": "Local changes",
+  "forge.sessionRequired": "Open a session in this workspace to view its local changes.",
   "forge.changeTitle": "Change request",
   "forge.noForkPoint": "No fork point found for this branch.",
   "forge.baseMissing": "Selected base branch no longer exists.",
@@ -210,6 +211,7 @@ export const zh: Record<DiffFastLocaleKey, string> = {
 
   "review.title": "第 {turn} 轮变更",
   "forge.localTitle": "本地变更",
+  "forge.sessionRequired": "请先打开此工作区的会话，再查看本地变更。",
   "forge.changeTitle": "变更请求",
   "forge.noForkPoint": "当前分支未找到分叉点。",
   "forge.baseMissing": "所选基准分支已不存在。",

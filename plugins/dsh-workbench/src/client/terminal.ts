@@ -1,0 +1,188 @@
+import type { Context } from "@deepseek-ai/cordis";
+import type {} from "@deepseek-ai/dsh-api-workspace-controller/client";
+import type {} from "@deepseek-ai/dsh-client-ui-sidebar-right/client";
+import type {} from "@deepseek-ai/dsh-client-ui-workspace/client";
+import type {} from "@deepseek-ai/dsh-client-locale/client";
+import type { SessionId } from "@deepseek-ai/dsh-session/types";
+import type { Workbench, WorkbenchResource } from "../../../_shared/workbench.ts";
+
+declare module "@deepseek-ai/dsh-client-ui-slots/client" {
+  interface LocaleNamespaceMap {
+    "workbench.terminal": "create" | "missing" | "session";
+  }
+}
+
+// The native sidebar owns the terminal view, process binding and window hold.
+// Store its durable content address, never a layout-local tab id or a command.
+function resource(sessionId: string, contentId: string, title: string): WorkbenchResource {
+  return {
+    kind: "terminal",
+    key: JSON.stringify([sessionId, contentId]),
+    title: `${title} · ${contentId.slice(-5)}`,
+    params: { sessionId, contentId },
+  };
+}
+
+export function setupTerminal(ctx: Context, wb: Workbench): () => void {
+  const fiber = ctx.inject(["sidebarRight", "sidebarRightTabs", "workspaces"], (child) => {
+    child.effect(() => connect(child, wb), "workbench: native terminal navigation");
+  });
+  return () => {
+    void fiber.dispose();
+  };
+}
+
+function connect(ctx: Context, wb: Workbench): () => void {
+  const { sidebarRight: right, sidebarRightTabs: types, workspaces, locale } = ctx;
+  const copy = locale.register("workbench.terminal", {
+    en: {
+      create: "New terminal",
+      missing: "Terminal unavailable",
+      session: "Open a session in this workspace first.",
+    },
+    zh: { create: "新建终端", missing: "终端不可用", session: "请先打开此工作区的会话。" },
+  });
+  const text = locale.bind("workbench.terminal");
+  const members = () => {
+    const id = wb.getWorkspace()?.id;
+    const list = workspaces.list.getSnapshot();
+    return (
+      list.items
+        .find((w) => w.workspaceId === id)
+        ?.sessionIds.filter((s) => !list.archivedSessionIds.includes(s)) ?? []
+    );
+  };
+  let pending: AbortController | undefined;
+  const retain = async (
+    sessionId: SessionId,
+    operation: (signal: AbortSignal) => void | Promise<void>,
+  ) => {
+    pending?.abort();
+    const request = (pending = new AbortController());
+    const workspaceId = wb.getWorkspace()?.id;
+    const signal = AbortSignal.any([request.signal, AbortSignal.timeout(10000)]);
+    try {
+      const release = await right.retain(sessionId, signal);
+      try {
+        if (
+          !signal.aborted &&
+          wb.getWorkspace()?.id === workspaceId &&
+          members().includes(sessionId)
+        )
+          await operation(signal);
+      } finally {
+        release();
+      }
+    } catch (error) {
+      if (!request.signal.aborted) throw error;
+    } finally {
+      if (pending === request) pending = undefined;
+    }
+  };
+  const removeProvider = wb.registerProvider({
+    kind: "terminal",
+    async activate(tab) {
+      const sessionId = members().find((s) => s === tab.params.sessionId);
+      if (!sessionId || !types.get("terminal")) throw new Error(text("missing"));
+      await retain(sessionId, async (signal) => {
+        if (wb.getActive()?.key !== tab.key) return;
+        const found = right
+          .tabsIn(sessionId)
+          .find((t) => t.kind === "terminal" && t.contentId === tab.params.contentId);
+        // Never create a new process to replace an expired or explicitly closed one.
+        if (!found) throw new Error(text("missing"));
+        if (right.mounted.getSnapshot() !== sessionId) ctx.uiWorkspace.openSession(sessionId);
+        if (right.mounted.getSnapshot() !== sessionId) {
+          await new Promise<void>((resolve, reject) => {
+            const finish = () => {
+              if (!signal.aborted && right.mounted.getSnapshot() !== sessionId) return;
+              off();
+              signal.removeEventListener("abort", finish);
+              if (signal.aborted) reject(new Error(text("missing")));
+              else resolve();
+            };
+            const off = right.mounted.subscribe(finish);
+            signal.addEventListener("abort", finish, { once: true });
+            finish();
+          });
+          if (signal.aborted || wb.getActive()?.key !== tab.key || !members().includes(sessionId))
+            return;
+        }
+        right.focus(found.id, { reveal: true });
+      });
+    },
+    close(tab) {
+      // close(), closeIn() and even hide() on floating tabs can kill the PTY.
+      if (
+        right.mounted.getSnapshot() === tab.params.sessionId &&
+        right.active()?.contentId === tab.params.contentId &&
+        right.isExpanded()
+      )
+        right.toggleExpanded();
+    },
+  });
+  let launchers: (() => void)[] = [];
+  let lastWorkspace: string | undefined;
+  function refresh() {
+    lastWorkspace = wb.getWorkspace()?.id;
+    for (const remove of launchers.splice(0)) remove();
+    const type = types.get("terminal");
+    if (!type) return;
+    launchers.push(
+      wb.registerLauncher({
+        id: "terminal.new",
+        group: "tools",
+        title: text("create"),
+        async create(workspace) {
+          const sessionId = members().find((id) => id === wb.getTargetSessionId());
+          if (workspace.id !== wb.getWorkspace()?.id || !sessionId)
+            throw new Error(text("session"));
+          const active = wb.getActive();
+          await retain(sessionId, () => {
+            if (wb.getActive()?.key !== active?.key || sessionId !== wb.getTargetSessionId())
+              return;
+            const id = right.openTabIn(sessionId, "terminal");
+            const tab = right.tabsIn(sessionId).find((t) => t.id === id && t.kind === "terminal");
+            if (!tab) throw new Error(text("missing"));
+            wb.open(resource(sessionId, tab.contentId, type.title(tab.contentId)));
+          });
+        },
+      }),
+    );
+    const sessions = new Set(members());
+    for (const tab of right.openTabs.getSnapshot()) {
+      if (tab.kind !== "terminal" || !sessions.has(tab.sessionId)) continue;
+      const entry = resource(tab.sessionId, tab.contentId, type.title(tab.contentId));
+      launchers.push(
+        wb.registerLauncher({
+          id: `terminal:${entry.key}`,
+          group: "tools",
+          title: entry.title,
+          create() {
+            if (members().includes(tab.sessionId)) wb.open(entry);
+          },
+        }),
+      );
+    }
+  }
+  const releases = [
+    types.subscribe(refresh),
+    right.openTabs.subscribe(refresh),
+    workspaces.list.subscribe(refresh),
+    locale.subscribe(refresh),
+    wb.subscribe(() => {
+      if (wb.getWorkspace()?.id !== lastWorkspace) {
+        pending?.abort();
+        refresh();
+      }
+    }),
+  ];
+  refresh();
+  return () => {
+    pending?.abort();
+    for (const off of releases) off();
+    for (const remove of launchers) remove();
+    removeProvider();
+    copy();
+  };
+}

@@ -444,7 +444,7 @@ export const ExplorerPane = memo(function ExplorerPane({
     if (workspaces.length > 0) {
       store.ensureDefaultRoot(workspaces.map((w) => w.path));
     }
-  }, [store, workspaces]);
+  }, [store, workspaces, snap.root]);
 
   // Debounced full-text workspace search.
   useEffect(() => {
@@ -541,18 +541,24 @@ export const ExplorerPane = memo(function ExplorerPane({
     <div className="dcb-sidebar" data-code-browser-sidebar="">
       {/* Workspace dropdown row */}
       <div className="dcb-ws-picker">
-        <WorkspaceDropdown
-          root={snap.root}
-          workspaces={workspaces}
-          t={t}
-          onSelectRoot={(nextPath) => {
-            setCustomOpen(false);
-            void store.setRoot(nextPath);
-          }}
-          onOpenFolder={handleOpenFolder}
-        />
+        {snap.sharedTabs && snap.root ? (
+          <span className="dcb-ws-trigger-label" title={snap.root}>
+            {compactDisplayPath(snap.root)}
+          </span>
+        ) : (
+          <WorkspaceDropdown
+            root={snap.root}
+            workspaces={workspaces}
+            t={t}
+            onSelectRoot={(nextPath) => {
+              setCustomOpen(false);
+              void store.setRoot(nextPath);
+            }}
+            onOpenFolder={handleOpenFolder}
+          />
+        )}
 
-        {customOpen && (
+        {!snap.sharedTabs && customOpen && (
           <form
             className="dcb-ws-custom-form"
             onSubmit={(e) => {

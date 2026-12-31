@@ -110,7 +110,7 @@ export const IdeMainPanel = memo(function IdeMainPanel({
     if (workspacePaths.length > 0) {
       store.ensureDefaultRoot(workspacePaths);
     }
-  }, [store, workspacePaths]);
+  }, [store, workspacePaths, snap.root]);
 
   const activeTab: OpenEditorTab | null = useMemo(
     () => snap.tabs.find((tab) => tab.path === snap.activeTabPath) ?? null,
@@ -448,47 +448,48 @@ export const IdeMainPanel = memo(function IdeMainPanel({
           </button>
         </div>
 
-        <div className="dcb-tabs-strip" role="tablist">
-          {snap.tabs.map((tab) => {
-            const isActive = tab.path === snap.activeTabPath;
-            return (
-              <div
-                key={tab.path}
-                role="tab"
-                aria-selected={isActive}
-                className={`dcb-tab${isActive ? " active" : ""}${!tab.pinned ? " preview" : ""}`}
-                title={tab.path}
-                onClick={() => {
-                  store.selectTab(tab.path);
-                }}
-                onDoubleClick={() => {
-                  store.pinTab(tab.path);
-                }}
-                onMouseDown={(e) => {
-                  if (e.button === 1) {
-                    e.preventDefault();
-                    store.closeTab(tab.path);
-                  }
-                }}
-              >
-                <BrowserFileIcon path={tab.path} size={14} />
-                <span className="dcb-tab-label">{tab.name}</span>
-                {tab.external && <span className="dcb-pill-ext">{t("tabs.external")}</span>}
-                <button
-                  type="button"
-                  className="dcb-tab-close"
-                  title={t("tabs.close")}
-                  aria-label={t("tabs.close")}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    store.closeTab(tab.path);
+        <div className="dcb-tabs-strip" role={snap.sharedTabs ? undefined : "tablist"}>
+          {!snap.sharedTabs &&
+            snap.tabs.map((tab) => {
+              const isActive = tab.path === snap.activeTabPath;
+              return (
+                <div
+                  key={tab.path}
+                  role="tab"
+                  aria-selected={isActive}
+                  className={`dcb-tab${isActive ? " active" : ""}${!tab.pinned ? " preview" : ""}`}
+                  title={tab.path}
+                  onClick={() => {
+                    store.selectTab(tab.path);
+                  }}
+                  onDoubleClick={() => {
+                    store.pinTab(tab.path);
+                  }}
+                  onMouseDown={(e) => {
+                    if (e.button === 1) {
+                      e.preventDefault();
+                      store.closeTab(tab.path);
+                    }
                   }}
                 >
-                  <CloseIcon size={11} />
-                </button>
-              </div>
-            );
-          })}
+                  <BrowserFileIcon path={tab.path} size={14} />
+                  <span className="dcb-tab-label">{tab.name}</span>
+                  {tab.external && <span className="dcb-pill-ext">{t("tabs.external")}</span>}
+                  <button
+                    type="button"
+                    className="dcb-tab-close"
+                    title={t("tabs.close")}
+                    aria-label={t("tabs.close")}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      store.closeTab(tab.path);
+                    }}
+                  >
+                    <CloseIcon size={11} />
+                  </button>
+                </div>
+              );
+            })}
         </div>
 
         <div className="dcb-tabbar-actions">

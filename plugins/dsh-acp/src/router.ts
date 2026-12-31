@@ -13,7 +13,10 @@
  *   their first turn starts.
  */
 
+import { randomUUID } from "node:crypto";
 import type {} from "@deepseek-ai/dsh-agent-preset-registry";
+import { brandString } from "@deepseek-ai/dsh-brand";
+import { appendPluginRecord, pluginRecordOf } from "@deepseek-ai/dsh-session-store";
 import type { Context } from "@deepseek-ai/cordis";
 import type {
   AgentFactory,
@@ -27,6 +30,31 @@ import type { SessionData } from "@deepseek-ai/dsh-session-data";
 import { acpAgentIdFromPreset } from "./shared.ts";
 import type { AcpStore } from "./storage.ts";
 import type { AcpAgentDriver } from "./driver/acp-driver.ts";
+
+const RUNTIME_RECORD = "plugin:acp/runtime-selected";
+
+declare module "@deepseek-ai/dsh-session" {
+  interface PluginRecordMap {
+    [RUNTIME_RECORD]: { version: 1; agentId: string };
+  }
+}
+
+export function runtimeFromLog(events: readonly SessionEvent[]): string | undefined {
+  for (let i = events.length - 1; i >= 0; i--) {
+    const record = pluginRecordOf(events[i]!);
+    if (record?.type !== RUNTIME_RECORD) continue;
+    const data = record.data as { version?: unknown; agentId?: unknown } | null;
+    if (
+      data?.version !== 1 ||
+      typeof data.agentId !== "string" ||
+      !/^[a-z0-9][a-z0-9-]*$/.test(data.agentId)
+    ) {
+      throw new Error("dsh-acp: invalid or unsupported runtime binding");
+    }
+    return data.agentId;
+  }
+  return undefined;
+}
 
 interface LiveHandleRecord {
   readonly driverKind: "native" | "acp";
@@ -50,6 +78,7 @@ function readLatestPresetFromEvents(
 }
 
 export class AgentFactoryRouter {
+  private readonly creating = new Map<SessionId, string>();
   private readonly liveHandles = new Map<SessionId, LiveHandleRecord>();
   private readonly swapping = new Set<SessionId>();
   private nativeFactory: AgentFactory | undefined;
@@ -60,6 +89,33 @@ export class AgentFactoryRouter {
     private readonly store: AcpStore,
     private readonly hasAgent: (agentId: string) => boolean,
   ) {}
+
+  async createSession(agentId: string, workspaceId: string): Promise<SessionId> {
+    this.requireAgent(agentId);
+    const controller = this.ctx.get("sessionController") as
+      | {
+          create(input: {
+            sessionId: SessionId;
+            workspaceId: string;
+          }): Promise<{ sessionId: SessionId }>;
+        }
+      | undefined;
+    if (!controller || !workspaceId)
+      throw new Error("ACP requires a Workspace and Session controller");
+    // Reserve an unguessable identity only for this call. The stock controller
+    // still validates the workspace, resolves cwd and attaches the Session.
+    const id = brandString<SessionId>(`session-${randomUUID()}`);
+    this.creating.set(id, agentId);
+    try {
+      const created = await controller.create({ sessionId: id, workspaceId });
+      if (created.sessionId !== id || this.driver.getLiveAgent(id)?.currentAgentId !== agentId) {
+        throw new Error("DSH did not create the requested ACP session");
+      }
+      return id;
+    } finally {
+      this.creating.delete(id);
+    }
+  }
 
   /** Capture the factory registered by stock `@deepseek-ai/dsh-agent-loop`. */
   captureNativeFactory(factory: AgentFactory): () => void {
@@ -86,6 +142,8 @@ export class AgentFactoryRouter {
     if (this.swapping.has(id)) return;
     const record = this.liveHandles.get(id);
     if (record === undefined) return;
+    if (record.driverKind === "acp" && runtimeFromLog(session.snapshotEvents()) !== undefined)
+      return;
     const boundary = this.ctx.agents.turnBoundaryOf(session);
     if (boundary.lastTurn > 0 || boundary.openTurnStartSeq !== null) return;
     if (record.handle.agent.status !== "idle") return;
@@ -145,6 +203,31 @@ export class AgentFactoryRouter {
 
   private async start(ownerCtx: Context, request: AgentStartRequest): Promise<AgentHandle> {
     if (request.kind === "create") {
+      const requested = this.creating.get(request.sessionId);
+      if (requested !== undefined) {
+        this.requireAgent(requested);
+        // Replace only the controller's native preset composition on direct
+        // launches. The unannounced Agent cannot receive input before setup.
+        const { agentPreset: _preset, ...meta } = request.meta ?? {};
+        const direct: AgentStartRequest = {
+          ...request,
+          meta,
+          setup: async (_ctx, agent) => {
+            appendPluginRecord(agent.session, RUNTIME_RECORD, { version: 1, agentId: requested });
+            await this.store.putSession(agent.id, {
+              agentId: requested,
+              selectedOptions: {},
+              updatedAt: Date.now(),
+            });
+          },
+        };
+        return this.track(
+          ownerCtx,
+          direct,
+          "acp",
+          await this.driver.startFromRequest(ownerCtx, direct, requested),
+        );
+      }
       const acpId = this.resolveRegisteredAcpId(request.meta?.agentPreset);
       if (acpId !== undefined) {
         return this.track(
@@ -181,17 +264,7 @@ export class AgentFactoryRouter {
       );
     }
 
-    // `resume`: check persisted ACP binding first, then inspect stored preset events.
-    const saved = this.store.getSession(request.sessionId);
-    if (saved !== undefined && this.hasAgent(saved.agentId)) {
-      return this.track(
-        ownerCtx,
-        request,
-        "acp",
-        await this.driver.startFromRequest(ownerCtx, request, saved.agentId),
-      );
-    }
-
+    // A copied or forked log can exist without its original sidecar.
     let data: SessionData | undefined;
     try {
       data = await this.ctx.sessionData.open(request.sessionId, {
@@ -227,21 +300,21 @@ export class AgentFactoryRouter {
   }
 
   private async detectAcpIdFromData(data: SessionData): Promise<string | undefined> {
-    const saved = this.store.getSession(data.header.id);
-    if (saved !== undefined && this.hasAgent(saved.agentId)) return saved.agentId;
-    try {
-      const events = await data.readEvents();
-      const preset = readLatestPresetFromEvents(data.header.agentPreset, events);
-      return this.resolveRegisteredAcpId(preset);
-    } catch {
-      return this.resolveRegisteredAcpId(data.header.agentPreset);
-    }
+    const events = await data.readEvents();
+    const binding = runtimeFromLog(events) ?? this.store.getSession(data.header.id)?.agentId;
+    if (binding !== undefined) return this.requireAgent(binding);
+    return this.resolveRegisteredAcpId(readLatestPresetFromEvents(data.header.agentPreset, events));
+  }
+
+  private requireAgent(id: string): string {
+    if (!this.hasAgent(id)) throw new Error(`ACP agent "${id}" is not registered`);
+    return id;
   }
 
   private resolveRegisteredAcpId(presetId: string | undefined): string | undefined {
     const candidate = acpAgentIdFromPreset(presetId);
     if (candidate === undefined) return undefined;
-    return this.hasAgent(candidate) ? candidate : undefined;
+    return this.requireAgent(candidate);
   }
 
   private requireNativeFactory(): AgentFactory {

@@ -10,6 +10,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import type { LauncherItem, TabProvider, WorkbenchResource } from "../../_shared/workbench.ts";
 import {
   buildFlatDiffModel,
   commentAnchor,
@@ -709,7 +710,43 @@ describe("Built browser bundle ModuleLoader, keyed-slot shadowing & PR Review br
       listeners: factoryListeners,
     };
 
+    let launched: WorkbenchResource | null = null;
+    let provider: TabProvider | undefined;
+    let launcher: LauncherItem | undefined;
+    let panel = "";
+    let targetSession: string | null = null;
+    const workspace = { id: "workspace-a", path: "/repo" };
+    const workbench = {
+      getWorkspace: () => workspace,
+      getTargetSessionId: () => targetSession,
+      getActive: () => launched,
+      open: (resource: WorkbenchResource) => {
+        launched = resource;
+      },
+      registerProvider: (value: TabProvider) => {
+        provider = value;
+        return () => {
+          provider = undefined;
+        };
+      },
+      registerLauncher: (value: LauncherItem) => {
+        launcher = value;
+        return () => {
+          launcher = undefined;
+        };
+      },
+    };
+    const calls: string[] = [];
+    const forgePanel = {
+      localDiff: (id: string) => calls.push(`read ${id}`),
+      localWrite: (id: string) => calls.push(`write ${id}`),
+    };
     const makeCtx = (hasForge: boolean) => ({
+      layout: {
+        selectPanel: (id: string) => {
+          panel = id;
+        },
+      },
       locale: {
         register: () => () => {},
         bind: () => (k: string) => k,
@@ -722,9 +759,10 @@ describe("Built browser bundle ModuleLoader, keyed-slot shadowing & PR Review br
           if (typeof dispose === "function") dispose();
         };
       },
-      get: (key: string) => (key === "remote" && hasForge ? { forgePanel: {} } : undefined),
+      get: (key: string) =>
+        key === "workbench" ? workbench : key === "remote" && hasForge ? { forgePanel } : undefined,
       inject: (deps: string[], cb: (subCtx: unknown) => void) => {
-        if (hasForge && deps.includes("remote:forgePanel")) {
+        if (hasForge && (deps.includes("remote:forgePanel") || deps.includes("workbench"))) {
           cb(makeCtx(true));
         }
       },
@@ -781,6 +819,45 @@ describe("Built browser bundle ModuleLoader, keyed-slot shadowing & PR Review br
     expect(forgeEntry?.name).toBe("sidebar.right.pane.tab");
     expect(forgeEntry?.priority).toBe(DIFF_FAST_SLOT_PRIORITY);
     expect(forgeEntry?.priority).toBeLessThan(0);
+
+    // A workspace diff retains its launching Session even after another chat receives focus.
+    expect(launcher?.group).toBe("tools");
+    expect(() => launcher!.create(workspace)).toThrow("forge.sessionRequired");
+    targetSession = "owner";
+    launcher!.create({ id: "stale-workspace", path: "/stale" });
+    expect(launched).toBeNull();
+    launcher!.create(workspace);
+    const diff = workbench.getActive()!;
+    expect(diff.kind).toBe("diff");
+    expect(diff.params.sessionId).toBe("owner");
+    provider!.activate(diff);
+    const renderMain = registered.find((r) => r.name === "main" && r.key === panel)!.component as (
+      p: Record<string, unknown>,
+    ) => FakeEl;
+    const renderDiff = (cwd: string) =>
+      renderMain({
+        useSessions: (pick: (state: unknown) => unknown) => pick({ byId: { owner: { cwd } } }),
+      });
+    targetSession = "different";
+    expect(renderDiff("/foreign").props.transport).toBeUndefined();
+    const local = renderDiff("/repo");
+    expect(local.props.initialScope).toBe("uncommitted");
+    const transport = local.props.transport as {
+      localDiff(): void;
+      localWrite(): void;
+      openLocalFile(path: string, worktree: string): void;
+    };
+    transport.localDiff();
+    transport.localWrite();
+    expect(calls).toEqual(["read owner", "write owner"]);
+    transport.openLocalFile("src/view.ts", "/repo");
+    expect(workbench.getActive()?.params).toEqual({
+      root: "/repo",
+      path: "/repo/src/view.ts",
+      pinned: "1",
+    });
+    expect(subscriptions.size).toBe(1);
+    subscriptions.clear(); // Measure the chat renderers' shared config subscription independently.
 
     for (const key of DIFF_FENCE_KEYS) {
       const fenceEntry = registered.find((r) => r.name === DIFF_FENCE_SLOT_NAME && r.key === key);
@@ -1073,6 +1150,8 @@ describe("Built browser bundle ModuleLoader, keyed-slot shadowing & PR Review br
     const versionBeforeDispose = reviewFactoryRecord.version;
     for (const dispose of cleanups) dispose();
     expect(registered.every((r) => !r.active)).toBe(true);
+    expect(provider).toBeUndefined();
+    expect(launcher).toBeUndefined();
     expect(reviewFactoryRecord.definition.component).toBe(StockReviewDetailPane);
     expect(reviewFactoryRecord.version).toBe(versionBeforeDispose + 1);
     expect(primitivesTarget.DiffBlock).toBe(StockDiffBlock);

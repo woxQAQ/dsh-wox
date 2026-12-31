@@ -3,6 +3,7 @@
  *
  * Exposes:
  * - `GET  /api/acp.agents`               — registered ACP agents & cached capabilities
+ * - `POST /api/acp.create`              — workspace-scoped ACP Session
  * - `POST /api/acp.probe`                — probe an agent's live capabilities/options
  * - `GET  /api/acp.session?sessionId=…`  — current ACP state snapshot for a session
  * - `GET  /api/acp.events?sessionId=…`   — SSE stream of live option & permission updates
@@ -11,8 +12,10 @@
  */
 
 import type { Context } from "@deepseek-ai/cordis";
+import type {} from "@deepseek-ai/dsh-client-connection";
 import {
   ACP_AGENTS_PATH,
+  ACP_CREATE_PATH,
   ACP_EVENTS_PATH,
   ACP_PERMISSION_PATH,
   ACP_PROBE_PATH,
@@ -21,14 +24,6 @@ import {
   type AcpPermissionOutcome,
 } from "./shared.ts";
 import type { AcpService } from "./types.ts";
-
-interface WebServerLike {
-  route(
-    method: string,
-    path: string,
-    handler: (req: Request, url: URL) => Response | Promise<Response>,
-  ): () => void;
-}
 
 const NO_STORE_HEADERS = { "cache-control": "no-store" } as const;
 
@@ -48,31 +43,45 @@ async function readJsonBody(req: Request): Promise<Record<string, unknown>> {
   return parsed as Record<string, unknown>;
 }
 
-export function registerAcpHttpRoutes(ctx: Context, acp: AcpService): () => void {
-  const connection = ctx.get("connection") as
-    | { fetch?: WebServerLike; registerRoute?: WebServerLike["route"] }
-    | undefined;
-  const webServer = ctx.get("webServer") as WebServerLike | undefined;
-  const router: WebServerLike | undefined =
-    connection?.fetch !== undefined && typeof connection.fetch.route === "function"
-      ? connection.fetch
-      : webServer;
-
-  if (router === undefined) {
-    return () => undefined;
-  }
+export function registerAcpHttpRoutes(ctx: Context, acp: AcpService): () => Promise<void> {
+  const route = (
+    method: "GET" | "POST",
+    path: string,
+    handler: (req: Request, url: URL) => Response | Promise<Response>,
+  ) =>
+    ctx.connection.fetch.register({
+      path,
+      methods: [method],
+      requestBody: "buffered",
+      fetch: async (req) => handler(req, new URL(req.url)),
+    });
 
   const encoder = new TextEncoder();
-  const offs: Array<() => void> = [];
+  const offs: Array<() => Promise<void>> = [];
 
   offs.push(
-    router.route("GET", ACP_AGENTS_PATH, () => {
+    route("GET", ACP_AGENTS_PATH, () => {
       return jsonOk({ agents: acp.listAgents() });
     }),
   );
 
   offs.push(
-    router.route("POST", ACP_PROBE_PATH, async (req) => {
+    route("POST", ACP_CREATE_PATH, async (req) => {
+      try {
+        const { agentId, workspaceId } = await readJsonBody(req);
+        if (typeof agentId !== "string" || typeof workspaceId !== "string" || !workspaceId.trim()) {
+          return jsonError("Missing agentId or workspaceId");
+        }
+        if (!acp.getAgent(agentId)) return jsonError("Unknown ACP agent", 404);
+        return jsonOk({ sessionId: await acp.createSession(agentId, workspaceId) });
+      } catch (error) {
+        return jsonError(error instanceof Error ? error.message : String(error));
+      }
+    }),
+  );
+
+  offs.push(
+    route("POST", ACP_PROBE_PATH, async (req) => {
       try {
         const body = await readJsonBody(req);
         const agentId = typeof body.agentId === "string" ? body.agentId.trim() : "";
@@ -87,7 +96,7 @@ export function registerAcpHttpRoutes(ctx: Context, acp: AcpService): () => void
   );
 
   offs.push(
-    router.route("GET", ACP_SESSION_PATH, (_req, url) => {
+    route("GET", ACP_SESSION_PATH, (_req, url) => {
       const sessionId = url.searchParams.get("sessionId")?.trim() ?? "";
       if (sessionId.length === 0) return jsonError("Missing sessionId");
       return jsonOk(acp.getSessionSnapshot(sessionId));
@@ -95,7 +104,7 @@ export function registerAcpHttpRoutes(ctx: Context, acp: AcpService): () => void
   );
 
   offs.push(
-    router.route("POST", ACP_SET_OPTION_PATH, async (req) => {
+    route("POST", ACP_SET_OPTION_PATH, async (req) => {
       try {
         const body = await readJsonBody(req);
         const sessionId = typeof body.sessionId === "string" ? body.sessionId.trim() : "";
@@ -111,7 +120,7 @@ export function registerAcpHttpRoutes(ctx: Context, acp: AcpService): () => void
   );
 
   offs.push(
-    router.route("POST", ACP_PERMISSION_PATH, async (req) => {
+    route("POST", ACP_PERMISSION_PATH, async (req) => {
       try {
         const body = await readJsonBody(req);
         const sessionId = typeof body.sessionId === "string" ? body.sessionId.trim() : "";
@@ -138,7 +147,7 @@ export function registerAcpHttpRoutes(ctx: Context, acp: AcpService): () => void
   );
 
   offs.push(
-    router.route("GET", ACP_EVENTS_PATH, (req, url) => {
+    route("GET", ACP_EVENTS_PATH, (req, url) => {
       const sessionId = url.searchParams.get("sessionId")?.trim() ?? "";
       if (sessionId.length === 0) return jsonError("Missing sessionId");
 
@@ -190,13 +199,7 @@ export function registerAcpHttpRoutes(ctx: Context, acp: AcpService): () => void
     }),
   );
 
-  return () => {
-    for (const off of offs) {
-      try {
-        off();
-      } catch {
-        // Ignore teardown errors.
-      }
-    }
+  return async () => {
+    await Promise.allSettled(offs.map((off) => off()));
   };
 }
