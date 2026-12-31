@@ -56,7 +56,13 @@ import {
   type UnifiedLineItem,
 } from "./diff-model.ts";
 import { AsyncHighlightController } from "./highlighter.ts";
-import { CODE_LINE_HEIGHT, FILE_CARD_GAP, FILE_HEADER_HEIGHT, HeightIndex } from "./virtualizer.ts";
+import {
+  CODE_LINE_HEIGHT,
+  FILE_CARD_GAP,
+  FILE_HEADER_HEIGHT,
+  HeightIndex,
+  MeasuredHeightCache,
+} from "./virtualizer.ts";
 import type { DiffFastLocaleKey } from "../locales.ts";
 
 export type DiffTranslate = (key: DiffFastLocaleKey, params?: Record<string, unknown>) => string;
@@ -531,17 +537,34 @@ export const VirtualDiffView = forwardRef<VirtualDiffHandle, VirtualDiffViewProp
       return Math.max(16, Math.floor(colPx / 7.8));
     }, [model.split, viewportWidth, gutterPx]);
 
+    // Retain measured wrap heights across model rebuilds when wrapping geometry
+    // stays unchanged, so unchanged rows keep their exact heights and offsets.
+    const measuredCacheRef = useRef<MeasuredHeightCache | null>(null);
+    if (measuredCacheRef.current === null) {
+      measuredCacheRef.current = new MeasuredHeightCache();
+    }
+    const wrapLayoutKey = `${wrap ? 1 : 0}:${cards ? 1 : 0}:${model.split ? 1 : 0}:${viewportWidth}:${charWidth}`;
+    measuredCacheRef.current.syncLayout(wrapLayoutKey);
+
     // Build prefix-sum height index whenever the model or wrap mode changes.
-    const heightIndex = useMemo(
-      () => new HeightIndex(model.items, wrap, charsPerColumn, cards),
+    const heightIndex = useMemo(() => {
+      const cache = measuredCacheRef.current;
+      return new HeightIndex(model.items, wrap, charsPerColumn, cards, (item) => {
+        const anchor = model.fileAnchors[item.fileIndex];
+        return cache?.get(
+          item,
+          anchor?.gutterDigits ?? model.gutterDigits,
+          anchor?.singleSide ?? null,
+        );
+      });
       // eslint-disable-next-line react-hooks/exhaustive-deps -- width updates use `reestimateUnmeasured` below.
-      [model, wrap, cards],
-    );
+    }, [model, wrap, cards]);
 
     useEffect(() => {
       if (!wrap) return;
-      heightIndex.reestimateUnmeasured(model.items, true, charsPerColumn);
-      setMeasureVersion((v) => v + 1);
+      if (heightIndex.reestimateUnmeasured(model.items, true, charsPerColumn)) {
+        setMeasureVersion((v) => v + 1);
+      }
     }, [heightIndex, model.items, wrap, charsPerColumn]);
 
     // Track scroll container dimensions via one ResizeObserver.
@@ -568,6 +591,8 @@ export const VirtualDiffView = forwardRef<VirtualDiffHandle, VirtualDiffViewProp
     const rowObserverRef = useRef<ResizeObserver | null>(null);
     const scrollTopRef = useRef(scrollTop);
     scrollTopRef.current = scrollTop;
+    const spaceRef = useRef(space);
+    spaceRef.current = space;
 
     useEffect(() => {
       if (!wrap || typeof ResizeObserver === "undefined") {
@@ -576,15 +601,32 @@ export const VirtualDiffView = forwardRef<VirtualDiffHandle, VirtualDiffViewProp
         mountedEls.current.clear();
         return;
       }
+      const cache = measuredCacheRef.current;
       const observer = new ResizeObserver((entries) => {
         let changed = false;
         let anchorDelta = 0;
         const currentTop = scrollTopRef.current;
+        const currentSpace = spaceRef.current;
         for (const entry of entries) {
           const index = mountedEls.current.get(entry.target);
           if (index === undefined) continue;
           const rectHeight = entry.contentRect.height;
-          const offsetBefore = heightIndex.offsetOf(index, space);
+          const item = model.items[index];
+          if (
+            item !== undefined &&
+            cache !== null &&
+            Number.isFinite(rectHeight) &&
+            rectHeight > 0
+          ) {
+            const anchor = model.fileAnchors[item.fileIndex];
+            cache.set(
+              item,
+              anchor?.gutterDigits ?? model.gutterDigits,
+              anchor?.singleSide ?? null,
+              rectHeight,
+            );
+          }
+          const offsetBefore = heightIndex.offsetOf(index, currentSpace);
           const delta = heightIndex.setMeasuredHeight(index, rectHeight);
           if (delta !== 0) {
             changed = true;
@@ -596,6 +638,7 @@ export const VirtualDiffView = forwardRef<VirtualDiffHandle, VirtualDiffViewProp
         if (anchorDelta !== 0 && scrollerRef.current !== null) {
           scrollerRef.current.scrollTop += anchorDelta;
           scrollTopRef.current = scrollerRef.current.scrollTop;
+          setScrollTop(scrollerRef.current.scrollTop);
         }
         if (changed) {
           setMeasureVersion((v) => v + 1);
@@ -607,7 +650,7 @@ export const VirtualDiffView = forwardRef<VirtualDiffHandle, VirtualDiffViewProp
         observer.disconnect();
         rowObserverRef.current = null;
       };
-    }, [wrap, heightIndex, space]);
+    }, [wrap, heightIndex, model]);
 
     const handleRowElement = useCallback((index: number, el: HTMLDivElement | null) => {
       const observer = rowObserverRef.current;

@@ -30,6 +30,89 @@ export interface WindowRange {
   readonly totalHeight: number;
 }
 
+interface MeasuredHeightEntry {
+  readonly left: string | null;
+  readonly right: string | null;
+  readonly height: number;
+}
+
+const DEFAULT_MAX_MEASURED_ENTRIES = 10_000;
+
+function measuredKeyFor(
+  item: VirtualItem,
+  gutterDigits: number,
+  singleSide: "L" | "R" | null,
+): string {
+  switch (item.type) {
+    case "unified-line":
+      return `u\0${item.fileKey}\0${gutterDigits}\0${singleSide ?? ""}\0${item.kind}\0${item.oldNo ?? ""}\0${item.newNo ?? ""}`;
+    case "split-line":
+      return `s\0${item.fileKey}\0${gutterDigits}\0${item.left?.no ?? ""}\0${item.right?.no ?? ""}`;
+    default:
+      return item.key;
+  }
+}
+
+function measuredTextPair(item: VirtualItem): {
+  readonly left: string | null;
+  readonly right: string | null;
+} {
+  switch (item.type) {
+    case "unified-line":
+      return { left: item.text, right: null };
+    case "split-line":
+      return { left: item.left?.text ?? null, right: item.right?.text ?? null };
+    default:
+      return { left: null, right: null };
+  }
+}
+
+/**
+ * Bounded cache of measured wrap-mode row heights keyed by item identity and
+ * text. Allows `HeightIndex` rebuilds (refreshes, gap expansions, file folding)
+ * to retain known DOM heights whenever wrapping geometry has not changed,
+ * preventing `ResizeObserver` scroll-anchor drift on already-measured rows.
+ */
+export class MeasuredHeightCache {
+  private readonly entries = new Map<string, MeasuredHeightEntry>();
+  private layoutKey = "";
+
+  constructor(private readonly maxEntries = DEFAULT_MAX_MEASURED_ENTRIES) {}
+
+  syncLayout(layoutKey: string): void {
+    if (this.layoutKey === layoutKey) return;
+    this.layoutKey = layoutKey;
+    this.entries.clear();
+  }
+
+  get(item: VirtualItem, gutterDigits: number, singleSide: "L" | "R" | null): number | undefined {
+    const key = measuredKeyFor(item, gutterDigits, singleSide);
+    const hit = this.entries.get(key);
+    if (hit === undefined) return undefined;
+    const { left, right } = measuredTextPair(item);
+    if (hit.left !== left || hit.right !== right) return undefined;
+    return hit.height;
+  }
+
+  set(item: VirtualItem, gutterDigits: number, singleSide: "L" | "R" | null, height: number): void {
+    if (!Number.isFinite(height) || height <= 0) return;
+    const key = measuredKeyFor(item, gutterDigits, singleSide);
+    const { left, right } = measuredTextPair(item);
+    const rounded = Math.ceil(height);
+    this.entries.delete(key);
+    this.entries.set(key, { left, right, height: rounded });
+    while (this.entries.size > this.maxEntries) {
+      const oldest = this.entries.keys().next().value;
+      if (oldest === undefined) break;
+      this.entries.delete(oldest);
+    }
+  }
+
+  clear(): void {
+    this.entries.clear();
+  }
+}
+
 export function estimateItemHeight(
   item: VirtualItem,
   wrap: boolean,
@@ -74,6 +157,7 @@ export class HeightIndex {
     wrap: boolean,
     charsPerColumn: number,
     private readonly fileCards = false,
+    lookupMeasured?: (item: VirtualItem, index: number) => number | undefined,
   ) {
     this.count = items.length;
     this.heights = new Float64Array(this.count);
@@ -81,7 +165,15 @@ export class HeightIndex {
     this.measured = new Uint8Array(this.count);
     let acc = 0;
     for (let i = 0; i < this.count; i += 1) {
-      const h = estimateItemHeight(items[i]!, wrap, charsPerColumn, this.fileCards);
+      const item = items[i]!;
+      const cached = wrap ? lookupMeasured?.(item, i) : undefined;
+      let h: number;
+      if (cached !== undefined && Number.isFinite(cached) && cached > 0) {
+        h = Math.ceil(cached);
+        this.measured[i] = 1;
+      } else {
+        h = estimateItemHeight(item, wrap, charsPerColumn, this.fileCards);
+      }
       this.heights[i] = h;
       this.offsets[i] = acc;
       acc += h;
@@ -127,16 +219,24 @@ export class HeightIndex {
 
   /**
    * Re-estimate unmeasured items when container width changes in wrap mode.
+   * Returns `true` when at least one unmeasured row height changed.
    */
-  reestimateUnmeasured(items: readonly VirtualItem[], wrap: boolean, charsPerColumn: number): void {
+  reestimateUnmeasured(
+    items: readonly VirtualItem[],
+    wrap: boolean,
+    charsPerColumn: number,
+  ): boolean {
+    let changed = false;
     for (let i = 0; i < this.count; i += 1) {
       if (this.measured[i] === 1) continue;
       const next = estimateItemHeight(items[i]!, wrap, charsPerColumn, this.fileCards);
       if (this.heights[i] !== next) {
         this.heights[i] = next;
         if (i < this.dirtyFrom) this.dirtyFrom = i;
+        changed = true;
       }
     }
+    return changed;
   }
 
   /**

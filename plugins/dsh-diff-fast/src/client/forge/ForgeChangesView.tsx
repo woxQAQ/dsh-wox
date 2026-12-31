@@ -48,7 +48,6 @@ import {
   textLines,
   type DiffFileSectionInput,
   type GapExpansion,
-  type GapReveal,
 } from "../engine/diff-model.ts";
 import { buildFileTree, filesInTreeOrder } from "../engine/file-tree.ts";
 import { FileTree } from "../engine/FileTree.tsx";
@@ -73,6 +72,13 @@ import type {
   ForgeLocalWriteResult,
   ForgeScopeKind,
 } from "./protocol.ts";
+import {
+  EMPTY_DIFF_SNAPSHOT,
+  mergeViewedMarks,
+  reconcileDiffSnapshot,
+  type ForgeDiffSnapshot,
+  type LoadedDiffData,
+} from "./snapshot.ts";
 
 const GROUPED = new Intl.NumberFormat("en-US");
 
@@ -157,23 +163,6 @@ export interface ForgeChangesViewProps extends DiffViewDeps {
   readonly bindCommands?: ((commands: { readonly refresh: () => void }) => () => void) | undefined;
 }
 
-type LoadedData =
-  | {
-      readonly kind: "local";
-      readonly files: readonly ForgeDiffFile[];
-      readonly base: string | null;
-      readonly omitted: number;
-      readonly scope: ForgeLocalScope;
-      readonly worktree: string | null;
-    }
-  | {
-      readonly kind: "change";
-      readonly files: readonly ForgeDiffFile[];
-      readonly headSha: string;
-      readonly localAhead: number | null;
-      readonly fileUrls: Readonly<Record<string, string>>;
-    };
-
 interface ToastState {
   readonly message: string;
   readonly undo?: (() => void) | undefined;
@@ -243,22 +232,21 @@ export function ForgeChangesView(props: ForgeChangesViewProps): ReactNode {
   const [toast, setToast] = useState<ToastState | null>(null);
   const [writing, setWriting] = useState(false);
 
-  // Data state
-  const [data, setData] = useState<LoadedData | null>(null);
+  // Data state (payload + expanded gaps + fetched full texts reconciled as one snapshot)
+  const [snapshot, setSnapshot] = useState<ForgeDiffSnapshot>(EMPTY_DIFF_SNAPSHOT);
+  const { data, openGaps, fileTexts } = snapshot;
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [bases, setBases] = useState<ForgeBaseBranches | null>(null);
   const [commitsList, setCommitsList] = useState<readonly ForgeCommit[]>([]);
 
-  // Per-file state (collapse, gap reveals, fetched full file lines, viewed marks)
+  // Per-file state (collapse, viewed marks, active file)
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set());
-  const [openGaps, setOpenGaps] = useState<
-    Readonly<Record<string, ReadonlyMap<number, GapReveal>>>
-  >({});
-  const [fileTexts, setFileTexts] = useState<
-    Readonly<Record<string, readonly string[] | "loading">>
-  >({});
   const [activeFilePath, setActiveFilePath] = useState<string | undefined>(undefined);
+  const handledNavRef = useRef<{
+    readonly revision: number | undefined;
+    readonly path: string;
+  } | null>(null);
 
   const [viewedMarks, setViewedMarks] = useState<Record<string, string>>(() =>
     readViewedMarks(storageKey),
@@ -300,15 +288,14 @@ export function ForgeChangesView(props: ForgeChangesViewProps): ReactNode {
 
   // Reset per-source transient UI when switching PR URL or source kind.
   useEffect(() => {
-    setData(null);
+    setSnapshot(EMPTY_DIFF_SNAPSHOT);
     setErrorMsg(null);
     setLoading(true);
     setCollapsed(new Set());
-    setOpenGaps({});
-    setFileTexts({});
     setCommitsList([]);
     setSelection(null);
     setCommentBody("");
+    handledNavRef.current = null;
   }, [sourceKey]);
 
   // Fetch diff payload whenever active and source/scope/commits/refreshTick changes.
@@ -336,16 +323,15 @@ export function ForgeChangesView(props: ForgeChangesViewProps): ReactNode {
           setLoading(false);
           return;
         }
-        setData({
+        const nextData: LoadedDiffData = {
           kind: "local",
           files: res.value.files,
           base: res.value.base,
           omitted: res.value.omitted,
           scope: localScope,
           worktree: res.value.worktree ?? null,
-        });
-        setOpenGaps({});
-        setFileTexts({});
+        };
+        setSnapshot((prev) => reconcileDiffSnapshot(prev, nextData));
         setLoading(false);
       } else {
         const res = await transport.changeRequestDiff(source.url, chosenCommits, controller.signal);
@@ -355,15 +341,14 @@ export function ForgeChangesView(props: ForgeChangesViewProps): ReactNode {
           setLoading(false);
           return;
         }
-        setData({
+        const nextData: LoadedDiffData = {
           kind: "change",
           files: res.value.files,
           headSha: res.value.headSha,
           localAhead: res.value.localAhead,
           fileUrls: res.value.fileUrls,
-        });
-        setOpenGaps({});
-        setFileTexts({});
+        };
+        setSnapshot((prev) => reconcileDiffSnapshot(prev, nextData));
         setLoading(false);
 
         // Sync host viewed marks in background when provider supports them.
@@ -371,7 +356,7 @@ export function ForgeChangesView(props: ForgeChangesViewProps): ReactNode {
           .changeRequestViewed(source.url, res.value.headSha, false, controller.signal)
           .then((viewedRes) => {
             if (controller.signal.aborted || !viewedRes.ok || viewedRes.value === null) return;
-            setViewedMarks((prev) => ({ ...prev, ...viewedRes.value!.files }));
+            setViewedMarks((prev) => mergeViewedMarks(prev, viewedRes.value!.files));
           });
       }
     };
@@ -414,13 +399,27 @@ export function ForgeChangesView(props: ForgeChangesViewProps): ReactNode {
     };
   }, [commitMenuOpen, source, transport, chosenBase]);
 
-  // Jump to navigated file path if navigation params specify one.
+  // Jump to navigated file path once per navigation revision once data is loaded.
   useEffect(() => {
-    if (navPath !== undefined && data !== null) {
-      requestAnimationFrame(() => {
-        diffRef.current?.scrollToFile(navPath);
-      });
+    if (navPath === undefined) {
+      handledNavRef.current = null;
+      return;
     }
+    if (data === null) return;
+    if (
+      handledNavRef.current !== null &&
+      handledNavRef.current.revision === navRevision &&
+      handledNavRef.current.path === navPath
+    ) {
+      return;
+    }
+    const rafId = requestAnimationFrame(() => {
+      handledNavRef.current = { revision: navRevision, path: navPath };
+      diffRef.current?.scrollToFile(navPath);
+    });
+    return () => {
+      cancelAnimationFrame(rafId);
+    };
   }, [navPath, navRevision, data]);
 
   const allFiles = data?.files ?? [];
@@ -565,14 +564,19 @@ export function ForgeChangesView(props: ForgeChangesViewProps): ReactNode {
       const file = visibleFiles.find((f) => f.path === filePath);
       if (file === undefined || data === null) return;
 
-      setOpenGaps((prev) => ({
+      const needsFetch = fileTexts[filePath] === undefined;
+      setSnapshot((prev) => ({
         ...prev,
-        [filePath]: revealGap(prev[filePath], gapIndex, expansion),
+        openGaps: {
+          ...prev.openGaps,
+          [filePath]: revealGap(prev.openGaps[filePath], gapIndex, expansion),
+        },
+        fileTexts: needsFetch ? { ...prev.fileTexts, [filePath]: "loading" } : prev.fileTexts,
       }));
 
-      if (fileTexts[filePath] !== undefined) return;
-      setFileTexts((prev) => ({ ...prev, [filePath]: "loading" }));
+      if (!needsFetch) return;
 
+      const expectedData = data;
       const readPromise =
         data.kind === "local"
           ? transport.localText?.(data.scope, filePath)
@@ -583,24 +587,32 @@ export function ForgeChangesView(props: ForgeChangesViewProps): ReactNode {
       if (readPromise === undefined) return;
       void readPromise.then((res) => {
         if (!res.ok) {
-          setFileTexts((prev) => {
-            const copy = { ...prev };
+          setSnapshot((prev) => {
+            if (prev.data !== expectedData) return prev;
+            const copy = { ...prev.fileTexts };
             delete copy[filePath];
-            return copy;
+            return { ...prev, fileTexts: copy };
           });
           showToast(t("comment.failed", { message: res.error.message }));
           return;
         }
         const parsedLines = textLines(res.value);
         if (!matchesHunks(parsedLines, file.hunks)) {
-          setFileTexts((prev) => {
-            const copy = { ...prev };
+          setSnapshot((prev) => {
+            if (prev.data !== expectedData) return prev;
+            const copy = { ...prev.fileTexts };
             delete copy[filePath];
-            return copy;
+            return { ...prev, fileTexts: copy };
           });
           return;
         }
-        setFileTexts((prev) => ({ ...prev, [filePath]: parsedLines }));
+        setSnapshot((prev) => {
+          if (prev.data !== expectedData) return prev;
+          return {
+            ...prev,
+            fileTexts: { ...prev.fileTexts, [filePath]: parsedLines },
+          };
+        });
       });
     },
     [visibleFiles, data, fileTexts, source, transport, showToast, t],
