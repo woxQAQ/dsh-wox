@@ -11,6 +11,8 @@ export interface WorkbenchResource {
 export interface TabProvider {
   kind: string;
   activate(resource: WorkbenchResource): void | Promise<void>;
+  /** Return an independent React view for this resource without activating the main panel. */
+  renderPane?(resource: WorkbenchResource, runtime: unknown): unknown;
   close?(resource: WorkbenchResource): void;
   pin?(resource: WorkbenchResource): void;
 }
@@ -24,6 +26,9 @@ export interface Workbench {
   getWorkspace(): WorkspaceRef | null;
   getTargetSessionId(): string | null;
   getTabs(): readonly WorkbenchResource[];
+  getSideTabs?(): readonly WorkbenchResource[];
+  getSideActive?(): WorkbenchResource | null;
+  openSide?(resource: WorkbenchResource): void;
   getActive(): WorkbenchResource | null;
   subscribe(listener: () => void): () => void;
   open(resource: WorkbenchResource, options?: { preview?: boolean; background?: boolean }): void;

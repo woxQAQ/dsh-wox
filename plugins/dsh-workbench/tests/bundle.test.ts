@@ -43,7 +43,13 @@ test("the built client provides the workbench without optional providers and dis
   const fiber = ctx.plugin(plugin);
   await new Promise<void>((resolve) => setImmediate(resolve));
   try {
-    expect(slots).toEqual(new Set(["main/workbench.home", "shell.overlay/dsh-workbench"]));
+    expect(slots).toEqual(
+      new Set([
+        "main/workbench.home",
+        "shell.overlay/dsh-workbench",
+        "workbench.session/undefined",
+      ]),
+    );
     expect(ctx.get("workbench")?.getTabs()).toEqual([]);
     await fiber.dispose();
     expect(ctx.get("workbench")).toBeUndefined();

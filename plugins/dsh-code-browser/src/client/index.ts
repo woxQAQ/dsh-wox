@@ -84,9 +84,23 @@ export function apply(ctx: ClientContext): void {
     if (!workbench) return;
     subCtx.effect(
       () =>
-        bindFileTabs(store, workbench, () => {
-          ctx.layout.selectPanel(CODE_BROWSER_SECTION_ID as MainPanelId);
-        }),
+        bindFileTabs(
+          store,
+          workbench,
+          () => {
+            ctx.layout.selectPanel(CODE_BROWSER_SECTION_ID as MainPanelId);
+          },
+          (pane, workspace) =>
+            createElement(IdeMainPanel, {
+              key: workspace.id,
+              store: pane,
+              workspacePaths: [workspace.path],
+              getCommentTarget: () => workbench.getTargetSessionId(),
+              resolveInput: () =>
+                workbench.getWorkspace()?.id === workspace.id ? resolveInput() : undefined,
+              t: translate,
+            }),
+        ),
       "dsh-code-browser: bind workspace file tabs",
     );
 

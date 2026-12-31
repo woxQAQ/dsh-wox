@@ -20,6 +20,33 @@ div:has(> div > [data-acp-composer-controls]) > div:first-child > [class*="modes
   min-width: 0;
 }
 
+.dsh-acp-error {
+  position: relative;
+  color: var(--dsw-alias-state-error-primary);
+  font-size: 12px;
+}
+.dsh-acp-error summary {
+  max-width: 12ch;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  cursor: pointer;
+  text-decoration: underline dotted;
+}
+.dsh-acp-error > span {
+  position: absolute;
+  inset-block-end: calc(100% + 6px);
+  inset-inline-end: 0;
+  width: min(280px, 65vw);
+  padding: 8px;
+  border-radius: 6px;
+  border: 1px solid var(--dsw-alias-border-l1);
+  background: var(--dsw-alias-bg-base);
+  white-space: normal;
+  overflow-wrap: anywhere;
+  z-index: 1;
+}
+
 .dsh-acp-badge {
   display: inline-flex;
   align-items: center;

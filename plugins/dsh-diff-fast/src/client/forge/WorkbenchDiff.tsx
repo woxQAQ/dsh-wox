@@ -17,9 +17,14 @@ export function registerWorkbenchDiff(ctx: Context, deps: ForgeChangesTabDeps): 
   if (!workbench) return;
   const subscribe = (listener: () => void) => workbench.subscribe(listener);
   const active = () => workbench.getActive();
+  const sideActive = () => workbench.getSideActive?.() ?? null;
 
-  const LocalChanges = ({ useSessions }: PropsRuntime<"main">) => {
-    const resource = useSyncExternalStore(subscribe, active);
+  const LocalChanges = ({
+    useSessions,
+    paneKey,
+  }: Pick<PropsRuntime<"main">, "useSessions"> & { paneKey?: string }) => {
+    const selected = paneKey === undefined ? active : sideActive;
+    const resource = useSyncExternalStore(subscribe, selected);
     const workspace = workbench.getWorkspace();
     const owner = resource?.params.sessionId as SessionId | undefined;
     const cwd = useSessions((state) => owner && state.byId[owner]?.cwd);
@@ -29,12 +34,21 @@ export function registerWorkbenchDiff(ctx: Context, deps: ForgeChangesTabDeps): 
         !workspace ||
         !resource ||
         resource.kind !== "diff" ||
+        (paneKey !== undefined && resource.key !== paneKey) ||
         resource.params.workspaceId !== workspace.id ||
         cwd !== workspace.path
       )
         return null;
       return sessionTransport(deps, owner, (path, worktree) => {
-        if (workbench.getWorkspace()?.id !== workspace.id || active()?.key !== resource.key) return;
+        const current = workbench.getWorkspace();
+        const tab = selected();
+        if (
+          current?.id !== workspace.id ||
+          current.path !== workspace.path ||
+          tab?.kind !== "diff" ||
+          tab.key !== resource.key
+        )
+          return;
         const absolute = resolveWorkspacePath(worktree ?? cwd, path);
         workbench.open({
           kind: "file",
@@ -43,7 +57,7 @@ export function registerWorkbenchDiff(ctx: Context, deps: ForgeChangesTabDeps): 
           params: { root: workspace.path, path: absolute, pinned: "1" },
         });
       });
-    }, [owner, cwd, workspace, resource]);
+    }, [owner, cwd, workspace, resource, paneKey, selected]);
     if (!transport)
       return <div className="dsh-diff-status">{deps.translate("status.missing")}</div>;
 
@@ -73,6 +87,13 @@ export function registerWorkbenchDiff(ctx: Context, deps: ForgeChangesTabDeps): 
     () =>
       workbench.registerProvider({
         kind: "diff",
+        renderPane: (resource, runtime) => (
+          <LocalChanges
+            key={resource.key}
+            paneKey={resource.key}
+            useSessions={(runtime as PropsRuntime<"shell.overlay">).useSessions}
+          />
+        ),
         activate: () => {
           ctx.layout.selectPanel(PANEL);
         },

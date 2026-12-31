@@ -719,6 +719,8 @@ export const CODE_BROWSER_CSS = /* css */ `
 /* Tab Bar */
 .dcb-tabbar {
   flex: none;
+  overflow-x: auto;
+  scrollbar-width: thin;
   height: 36px;
   display: flex;
   align-items: stretch;
@@ -1934,6 +1936,8 @@ export const CODE_BROWSER_CSS = /* css */ `
 /* =================== Status Bar =================== */
 .dcb-statusbar {
   flex: none;
+  overflow-x: auto;
+  scrollbar-width: thin;
   height: 24px;
   padding: 0 10px;
   display: flex;
@@ -1952,7 +1956,8 @@ export const CODE_BROWSER_CSS = /* css */ `
   display: flex;
   align-items: center;
   gap: 10px;
-  min-width: 0;
+  flex: none;
+  white-space: nowrap;
 }
 
 .dcb-status-item {

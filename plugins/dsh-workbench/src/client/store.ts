@@ -7,7 +7,14 @@ import type {
 } from "../../../_shared/workbench.ts";
 
 export const identity = ({ kind, key }: Resource) => JSON.stringify([kind, key]);
+export type Direction = "right" | "down";
+export const clampRatio = (value: number) =>
+  Number.isFinite(value) ? Math.min(0.75, Math.max(0.25, value)) : 0.5;
 interface Group {
+  side: Set<string>;
+  sideActive: string | null;
+  direction: Direction;
+  ratio: number;
   tabs: Resource[];
   active: string | null;
   target: string | null;
@@ -15,6 +22,10 @@ interface Group {
   previews: Set<string>;
 }
 const empty = (): Group => ({
+  side: new Set(),
+  sideActive: null,
+  direction: "right",
+  ratio: 0.5,
   tabs: [],
   active: null,
   target: null,
@@ -61,6 +72,82 @@ export class WorkspaceTabs implements Workbench {
   getWorkspace = () => this.workspace;
   getTargetSessionId = () => this.group.target;
   getTabs = (): readonly Resource[] => this.group.tabs;
+  getMainTabs = () => this.group.tabs.filter((t) => !this.group.side.has(identity(t)));
+  getSideTabs = () => this.group.tabs.filter((t) => this.group.side.has(identity(t)));
+  getSideActive = () =>
+    this.getSideTabs().find((t) => identity(t) === this.group.sideActive) ?? null;
+  get direction() {
+    return this.group.direction;
+  }
+  get ratio() {
+    return this.group.ratio;
+  }
+  rendererFor(r: Resource) {
+    return this.providers.get(r.kind)?.renderPane;
+  }
+  openSide(r: Resource) {
+    if (!this.workspace || !this.rendererFor(r) || !this.getMainTabs().length) return;
+    const existing = this.group.tabs.find((t) => identity(t) === identity(r));
+    if (existing) {
+      if (this.group.side.has(identity(r))) this.selectSide(existing);
+      else if (existing !== this.getActive()) this.activate(existing);
+      return;
+    }
+    if (r.kind === "file") r.params.pinned = "1";
+    this.group.tabs.push(r);
+    this.split(r);
+  }
+  private cleanSide() {
+    const g = this.group,
+      side = this.getSideTabs();
+    g.side = new Set(side.map(identity));
+    if (!g.sideActive || !g.side.has(g.sideActive))
+      g.sideActive = side.length ? identity(side[0]!) : null;
+  }
+  selectSide(r: Resource) {
+    if (!this.group.side.has(identity(r))) return;
+    this.group.sideActive = identity(r);
+    this.commit();
+  }
+  split(r: Resource, direction = this.direction) {
+    const main = this.getMainTabs();
+    if (!this.rendererFor(r) || main.length < 2 || !main.includes(r)) return;
+    this.pin(r);
+    const g = this.group;
+    g.side.add(identity(r));
+    g.sideActive = identity(r);
+    g.direction = direction;
+    if (g.active === g.sideActive) {
+      const remaining = this.getMainTabs();
+      this.activate(
+        remaining.find((t) => t.kind === "session" && t.key === g.target) ?? remaining[0]!,
+      );
+    } else this.commit();
+  }
+  resize(ratio: number, direction = this.direction) {
+    this.group.ratio = clampRatio(ratio);
+    this.group.direction = direction;
+    this.commit();
+  }
+  merge() {
+    this.group.side.clear();
+    this.group.sideActive = null;
+    this.commit();
+  }
+  swapSessionAndTerminal() {
+    const chat = this.getActive(),
+      terminal = this.getSideActive();
+    if (
+      chat?.kind !== "session" ||
+      terminal?.kind !== "terminal" ||
+      terminal.params.sessionId !== chat.key ||
+      !this.rendererFor(chat)
+    )
+      return;
+    this.group.side.add(identity(chat));
+    this.group.sideActive = identity(chat);
+    this.activate(terminal);
+  }
   getActive = () => this.group.tabs.find((t) => identity(t) === this.group.active) ?? null;
   isPreview = (r: Resource) => this.group.previews.has(identity(r));
   get canReopen() {
@@ -98,6 +185,20 @@ export class WorkspaceTabs implements Workbench {
         }
         g.active = seen.has(data.active) ? data.active : null;
         g.target = typeof data.target === "string" ? data.target : null;
+        g.direction = data.direction === "down" ? "down" : "right";
+        g.ratio = clampRatio(data.ratio);
+        if (Array.isArray(data.side)) {
+          g.side = new Set<string>(
+            data.side.filter(
+              (id: unknown) =>
+                typeof id === "string" && seen.has(id) && id !== g.active && !g.previews.has(id),
+            ),
+          );
+          if (g.side.size === g.tabs.length) g.side.clear();
+          g.sideActive = g.side.has(data.sideActive)
+            ? data.sideActive
+            : (g.side.values().next().value ?? null);
+        }
       }
     } catch {
       /* Storage can be unavailable or left over from an interrupted upgrade. */
@@ -107,9 +208,12 @@ export class WorkspaceTabs implements Workbench {
   }
   private commit() {
     if (this.workspace) {
-      const { tabs, active, target } = this.group;
+      const { tabs, active, target, side, sideActive, direction, ratio } = this.group;
       try {
-        this.storage?.setItem(this.key(this.workspace), JSON.stringify({ tabs, active, target }));
+        this.storage?.setItem(
+          this.key(this.workspace),
+          JSON.stringify({ tabs, active, target, side: [...side], sideActive, direction, ratio }),
+        );
       } catch {
         /* Keep the live workspace usable when storage is full. */
       }
@@ -129,7 +233,8 @@ export class WorkspaceTabs implements Workbench {
     this.group.closed = this.group.closed.filter(
       (t) => t.kind !== "session" && !t.params.sessionId,
     );
-    const selected = this.getActive() ?? this.group.tabs[0];
+    this.cleanSide();
+    const selected = this.getActive() ?? this.getMainTabs()[0] ?? this.getSideActive();
     if (selected) this.activate(selected);
     else {
       this.group.active = null;
@@ -146,11 +251,16 @@ export class WorkspaceTabs implements Workbench {
     g.closed = g.closed.filter(allowed);
     if (g.tabs.every(allowed) && (!g.target || members.has(g.target))) return;
     g.tabs = g.tabs.filter(allowed);
+    this.cleanSide();
     if (g.target && !members.has(g.target)) g.target = null;
     if (g.active && !this.getActive()) {
       g.active = null;
       this.activation++;
-      if (!navigating) this.home();
+      if (!navigating) {
+        const next = this.getMainTabs()[0] ?? this.getSideActive();
+        if (next) return this.activate(next);
+        this.home();
+      }
     }
     this.commit();
   }
@@ -201,13 +311,14 @@ export class WorkspaceTabs implements Workbench {
     this.providers.set(provider.kind, provider);
     const active = this.getActive();
     if (active?.kind === provider.kind) this.activate(active);
+    else this.emit();
     return () => {
       if (this.providers.get(provider.kind) === provider) {
         this.providers.delete(provider.kind);
         if (this.getActive()?.kind === provider.kind) {
           this.home();
           this.fail(this.missing);
-        }
+        } else this.emit();
       }
     };
   }
@@ -244,6 +355,7 @@ export class WorkspaceTabs implements Workbench {
     else this.commit();
   }
   activate(r: Resource, observed = false) {
+    if (this.group.side.delete(identity(r))) this.cleanSide();
     const token = ++this.activation;
     this.error = "";
     this.group.active = identity(r);
@@ -280,6 +392,11 @@ export class WorkspaceTabs implements Workbench {
     const a = tabs.findIndex((r) => identity(r) === from),
       b = tabs.findIndex((r) => identity(r) === to);
     if (a < 0 || b < 0 || a === b) return;
+    if (this.group.side.has(from) !== this.group.side.has(to)) {
+      if (this.group.side.has(to)) this.split(tabs[a]!);
+      else this.activate(tabs[a]!);
+      if (this.group.side.has(from) !== this.group.side.has(to)) return;
+    }
     tabs.splice(b, 0, ...tabs.splice(a, 1));
     this.commit();
   }
@@ -289,6 +406,7 @@ export class WorkspaceTabs implements Workbench {
       index = g.tabs.findIndex((t) => identity(t) === id);
     if (index < 0) return;
     g.tabs.splice(index, 1);
+    this.cleanSide();
     g.previews.delete(id);
     g.closed.unshift(r);
     g.closed.length = Math.min(20, g.closed.length);
@@ -297,7 +415,10 @@ export class WorkspaceTabs implements Workbench {
       this.commit();
       return;
     }
-    const next = g.tabs[index] ?? g.tabs[index - 1];
+    const next =
+      g.tabs.slice(index).find((t) => !g.side.has(identity(t))) ??
+      this.getMainTabs().at(-1) ??
+      this.getSideActive();
     if (next) this.activate(next);
     else {
       this.activation++;

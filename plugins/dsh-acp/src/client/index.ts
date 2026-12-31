@@ -9,7 +9,7 @@
  */
 
 import type { Context as ClientContext } from "@deepseek-ai/cordis";
-import { ACP_TOOL_NAME } from "../shared.ts";
+import { ACP_TOOL_NAME, acpAgentIdFromPreset } from "../shared.ts";
 import { AcpComposerControls } from "./AcpComposerControls.tsx";
 import { AcpPermissionPanel, PendingAcpPermissionInteraction } from "./AcpPermissionPanel.tsx";
 import { AcpSessionClientStore, type AcpClientTransport } from "./store.ts";
@@ -17,20 +17,32 @@ import { AcpToolView } from "./AcpToolView.tsx";
 import { connectWorkbench } from "./workbench.ts";
 
 export const name = "acp";
-export const inject = ["connection", "slots", "uiSession"];
+export const inject = ["slots", "uiSession", "sessions"];
+
+interface SessionList {
+  getSnapshot(): {
+    byId: Record<
+      string,
+      {
+        running: boolean;
+        retainedBy: { mainView?: number; workbenchPane?: number };
+        projectionValues?: { acpRuntime?: string | null; agentPreset?: string | null };
+      }
+    >;
+  };
+  subscribe(listener: () => void): () => void;
+}
 
 export function apply(ctx: ClientContext): void {
-  const connection = ctx.get("connection") as
-    | { fetch?: (input: string, init?: RequestInit) => Promise<Response> }
-    | undefined;
+  // These are same-origin HTTP routes, not ConnectionHandle RPC endpoints.
   const transport: AcpClientTransport = {
-    fetch: (input, init) =>
-      typeof connection?.fetch === "function"
-        ? connection.fetch(input, init)
-        : globalThis.fetch(input, init),
+    fetch: (input, init) => globalThis.fetch(input.replace(/^\//, ""), init),
   };
 
-  const stores = new Map<string, AcpSessionClientStore>();
+  // This project also compiles the Host, where `sessions` means SessionStore.
+  const { list } = ctx.get("sessions") as unknown as { list: SessionList };
+  const stores = new Map<string, { agent: string; store: AcpSessionClientStore }>();
+  const listeners = new Set<() => void>();
   ctx.inject(["workbench", "uiWorkspace", "sessions"], (child) => {
     child.effect(() => connectWorkbench(child, transport), "dsh-acp: workbench launchers");
   });
@@ -76,14 +88,40 @@ export function apply(ctx: ClientContext): void {
     pendingRemovers.set(store.sessionId, { requestId: first.requestId, remove });
   };
 
-  const getStore = (sessionId: string): AcpSessionClientStore => {
-    let store = stores.get(sessionId);
-    if (store === undefined) {
-      store = new AcpSessionClientStore(sessionId, transport);
-      store.subscribe(() => syncPermissionInteraction(store!));
-      stores.set(sessionId, store);
+  // The composer can unmount while a permission request takes over, or while
+  // another tab is focused. Keep running ACP sessions observable independently.
+  const reconcile = () => {
+    const desired = new Map<string, string>();
+    for (const [id, row] of Object.entries(list.getSnapshot().byId)) {
+      if (!row.running && !row.retainedBy.mainView && !row.retainedBy.workbenchPane) continue;
+      const values = row.projectionValues;
+      const agent = values?.acpRuntime ?? acpAgentIdFromPreset(values?.agentPreset);
+      if (agent) desired.set(id, agent);
     }
-    return store;
+    let changed = false;
+    for (const [id, entry] of stores) {
+      if (desired.get(id) === entry.agent) continue;
+      stores.delete(id);
+      entry.store.dispose();
+      const previous = pendingRemovers.get(id);
+      pendingRemovers.delete(id);
+      previous?.remove();
+      changed = true;
+    }
+    for (const [id, agent] of desired) {
+      if (stores.has(id)) continue;
+      const store = new AcpSessionClientStore(id, transport, agent);
+      stores.set(id, { agent, store });
+      store.subscribe(() => syncPermissionInteraction(store));
+      changed = true;
+    }
+    if (changed) for (const listener of listeners) listener();
+  };
+  const subscribe = (listener: () => void) => {
+    listeners.add(listener);
+    return () => {
+      listeners.delete(listener);
+    };
   };
 
   const slots = ctx.get("slots") as {
@@ -91,12 +129,18 @@ export function apply(ctx: ClientContext): void {
     register(meta: Record<string, unknown>, component: unknown): () => void;
   };
 
-  ctx.effect(() => () => {
-    for (const entry of pendingRemovers.values()) entry.remove();
-    pendingRemovers.clear();
-    for (const store of stores.values()) store.dispose();
-    stores.clear();
-  });
+  ctx.effect(() => {
+    const unsubscribe = list.subscribe(reconcile);
+    reconcile();
+    return () => {
+      unsubscribe();
+      listeners.clear();
+      for (const entry of pendingRemovers.values()) entry.remove();
+      pendingRemovers.clear();
+      for (const { store } of stores.values()) store.dispose();
+      stores.clear();
+    };
+  }, "dsh-acp: follow active and running ACP sessions");
 
   ctx.effect(
     () =>
@@ -106,7 +150,10 @@ export function apply(ctx: ClientContext): void {
             name: "conversation.input.right",
             id: "dsh-acp-controls",
             order: 50,
-            inject: (sessionId: string) => ({ store: getStore(sessionId) }),
+            inject: (sessionId: string) => ({
+              subscribe,
+              getStore: () => stores.get(sessionId)?.store,
+            }),
           },
           AcpComposerControls,
         ),

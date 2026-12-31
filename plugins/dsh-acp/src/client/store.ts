@@ -1,12 +1,10 @@
 /**
- * Client-side per-session ACP state store backed by `/api/acp.session` +
- * `/api/acp.events` SSE and `/api/acp.set-option` + `/api/acp.permission`.
+ * Per-session ACP snapshot stream and command transport.
  */
 
 import {
   ACP_EVENTS_PATH,
   ACP_PERMISSION_PATH,
-  ACP_SESSION_PATH,
   ACP_SET_OPTION_PATH,
   type AcpPermissionOutcome,
   type AcpSessionSnapshot,
@@ -34,9 +32,11 @@ export class AcpSessionClientStore {
   constructor(
     readonly sessionId: string,
     private readonly transport: AcpClientTransport,
+    readonly agentId: string,
   ) {
     this.snapshot = EMPTY_SNAPSHOT(sessionId);
-    void this.refresh();
+    // The stream sends a full snapshot first. A competing GET can arrive
+    // after a permission update and incorrectly hide the pending request.
     this.startStream();
   }
 
@@ -49,21 +49,8 @@ export class AcpSessionClientStore {
     };
   };
 
-  async refresh(): Promise<void> {
-    if (this.disposed) return;
-    try {
-      const res = await this.transport.fetch(
-        `${ACP_SESSION_PATH}?sessionId=${encodeURIComponent(this.sessionId)}`,
-      );
-      if (!res.ok) return;
-      const data = (await res.json()) as AcpSessionSnapshot;
-      this.publish(data);
-    } catch {
-      // Ignore transient offline errors.
-    }
-  }
-
   async setOption(configId: string, value: string): Promise<void> {
+    const previous = this.snapshot;
     const res = await this.transport.fetch(ACP_SET_OPTION_PATH, {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -74,7 +61,7 @@ export class AcpSessionClientStore {
       throw new Error(body.error ?? `Failed to update ${configId}`);
     }
     const data = (await res.json()) as AcpSessionSnapshot;
-    this.publish(data);
+    if (previous === this.snapshot) this.publish(data);
   }
 
   async answerPermission(requestId: string, outcome: AcpPermissionOutcome): Promise<void> {
@@ -97,7 +84,13 @@ export class AcpSessionClientStore {
   }
 
   private publish(next: AcpSessionSnapshot): void {
-    if (this.disposed) return;
+    if (
+      this.disposed ||
+      next.sessionId !== this.sessionId ||
+      !next.isAcp ||
+      next.agentId !== this.agentId
+    )
+      return;
     this.snapshot = next;
     for (const listener of Array.from(this.listeners)) {
       listener();
@@ -145,6 +138,7 @@ export class AcpSessionClientStore {
             }
           }
         }
+        await sleep(2_000, signal);
       } catch {
         if (this.disposed || signal.aborted) return;
         await sleep(2_000, signal);

@@ -1,9 +1,10 @@
 import { expect, test } from "bun:test";
 import { WorkspaceTabs } from "../src/client/store.ts";
 import { setupTerminal } from "../src/client/terminal.ts";
+import { terminalPanel } from "../src/client/terminal-panel.tsx";
 
 const ws = { id: "project", path: "/project" };
-function fixture(deferred = false) {
+function fixture(deferred = false, main = false) {
   const tabs = new WorkspaceTabs(() => {});
   const session = { kind: "session", key: "s1", title: "A", params: {} };
   tabs.follow(ws, session, false, new Set(["s1", "s2"]));
@@ -27,7 +28,8 @@ function fixture(deferred = false) {
     },
     openTabs: { getSnapshot: () => inventory, subscribe },
     retain: async () => () => {},
-    openTabIn(sessionId: string) {
+    openTabIn(sessionId: string, optionsKind: string, options: { openMode?: string }) {
+      if (main) expect([optionsKind, options.openMode]).toEqual(["terminal", "background-lazy"]);
       calls.push(`create:${sessionId}`);
       inventory.push({ sessionId, id: "created", kind: "terminal", contentId: "new" });
       return "created";
@@ -41,7 +43,39 @@ function fixture(deferred = false) {
     isExpanded: () => true,
     toggleExpanded: () => calls.push("collapse"),
   };
+  const bindings = new Set(["s2:existing"]);
   const ctx = {
+    webTerminals: {
+      boundTerminal: (id: string, content: string) => bindings.has(`${id}:${content}`),
+    },
+    layout: { selectPanel: (id: string) => calls.push(`panel:${id}`) },
+    slots: main
+      ? {
+          inject: (_: string, install: () => () => void) => install(),
+          register:
+            ({ key }: { key: string }) =>
+            () =>
+              calls.push(`dispose:${key}`),
+          subscribe,
+          entriesOfSlot: () => [
+            {
+              options: { key: "@deepseek-ai/dsh-client-ui-sidebar-terminal" },
+              locale: "sidebarTerminal",
+              component: () => null,
+              inject: (session: string) => ({
+                view: (id: string) => {
+                  const tab = inventory.find(
+                    (item) => item.id === id && item.sessionId === session,
+                  )!;
+                  bindings.add(`${session}:${tab.contentId}`);
+                  calls.push(`view:${session}:${id}`);
+                  return {};
+                },
+              }),
+            },
+          ],
+        }
+      : undefined,
     inject(_: string[], apply: (context: unknown) => void) {
       apply(this);
       return { dispose: () => effect() };
@@ -73,8 +107,99 @@ function fixture(deferred = false) {
     },
   };
   const dispose = setupTerminal(ctx as never, tabs);
-  return { tabs, calls, dispose, inventory, session };
+  return { tabs, calls, dispose, inventory, session, bindings, ctx };
 }
+
+function splitFixture() {
+  const { tabs, calls, ctx, bindings, dispose } = fixture(false, true);
+  const panel = terminalPanel(
+    ctx as never,
+    tabs,
+    () => "missing",
+    () => {},
+    () => ["s2" as never],
+  );
+  const tab = {
+    kind: "terminal",
+    key: "existing",
+    params: { sessionId: "s2", contentId: "existing" },
+    title: "Terminal",
+  };
+  tabs.openSide(tab);
+  const load = (signal = new AbortController().signal) => panel.loadSide(tab, signal);
+  return {
+    load,
+    ctx,
+    calls,
+    tabs,
+    bindings,
+    dispose() {
+      panel.dispose();
+      dispose();
+    },
+  };
+}
+
+test("side terminal retains the original chat and yields to the native dock of its owner", async () => {
+  const { load, ctx, calls, tabs, bindings, dispose } = splitFixture();
+  ctx.uiWorkspace.openSession("s1");
+  expect((await load())?.tabId).toBe("local");
+  expect(tabs.getActive()?.key).toBe("s1");
+  ctx.uiWorkspace.openSession("s2");
+  expect(await load()).toBeUndefined();
+  ctx.uiWorkspace.openSession("s1");
+  bindings.clear();
+  await expect(load()).rejects.toThrow("missing");
+  expect(calls).toEqual(["view:s2:local"]);
+  dispose();
+});
+
+test("side terminal rechecks dock ownership, cancellation and selection after retention", async () => {
+  const { load, ctx, calls, tabs, dispose } = splitFixture();
+  let releases = 0;
+  ctx.sidebarRight.retain = async () => () => {
+    releases++;
+  };
+  const request = new AbortController();
+  const cancelled = load(request.signal);
+  request.abort();
+  expect(await cancelled).toBeUndefined();
+  const conflict = load();
+  ctx.uiWorkspace.openSession("s2");
+  expect(await conflict).toBeUndefined();
+  ctx.uiWorkspace.openSession("s1");
+  const stale = load();
+  tabs.close(tabs.getSideActive()!);
+  expect(await stale).toBeUndefined();
+  expect(releases).toBe(3);
+  expect(calls).toEqual([]);
+  dispose();
+});
+
+test("uses the native model in main and refuses to mint a new PTY when a saved binding is lost", async () => {
+  const { tabs, calls, dispose, bindings } = fixture(false, true);
+  await tabs.launchers.get("terminal.new")!.create(ws);
+  expect(calls).toEqual(["create:s1", "view:s1:created", "panel:workbench.terminal"]);
+  tabs.close(tabs.getActive()!);
+  tabs.reopen();
+  await Promise.resolve();
+  expect(calls.slice(3)).toEqual(["view:s1:created", "panel:workbench.terminal"]);
+  bindings.clear();
+  tabs.activate(tabs.getActive()!);
+  await new Promise((resolve) => setImmediate(resolve));
+  expect(tabs.error).toBe("missing");
+  expect(calls.length).toBe(5);
+  dispose();
+  expect(calls.at(-1)).toBe("dispose:workbench.terminal");
+});
+
+test("main terminal can belong to a second session without changing the chat target", async () => {
+  const { tabs, calls, dispose } = fixture(false, true);
+  await [...tabs.launchers.values()].find((l) => l.id.startsWith("terminal:"))!.create(ws);
+  expect(calls).toEqual(["view:s2:local", "panel:workbench.terminal"]);
+  expect(tabs.getTargetSessionId()).toBe("s1");
+  dispose();
+});
 
 test("launch, close and reopen only one native terminal", async () => {
   const { tabs, calls, dispose } = fixture();

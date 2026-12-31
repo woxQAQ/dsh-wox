@@ -5,31 +5,48 @@
  * `reject_once`, `reject_always`, etc.) without fabricating unsupported modes.
  */
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useState } from "react";
 import type { AcpPendingPermission, AcpPermissionOutcome } from "../shared.ts";
 
 export class PendingAcpPermissionInteraction {
+  readonly kind = "acp.permission";
+  readonly key: string;
   constructor(
     readonly sessionId: string,
     readonly permission: AcpPendingPermission,
     readonly submit: (outcome: AcpPermissionOutcome) => Promise<void>,
-  ) {}
+  ) {
+    this.key = JSON.stringify([this.kind, sessionId, permission.requestId]);
+  }
 }
 
 export interface AcpPermissionPanelProps {
   readonly matched: PendingAcpPermissionInteraction;
 }
 
+export function dismissPermission(options: AcpPendingPermission["options"]): AcpPermissionOutcome {
+  const once = options.find((opt) => opt.kind === "reject_once");
+  return once ? { outcome: "selected", optionId: once.optionId } : { outcome: "cancelled" };
+}
+
 export function AcpPermissionPanel({ matched }: AcpPermissionPanelProps) {
+  return <PermissionRequest key={matched.key} matched={matched} />;
+}
+
+function PermissionRequest({ matched }: AcpPermissionPanelProps) {
   const { permission, submit } = matched;
   const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState("");
 
   const choose = useCallback(
     async (outcome: AcpPermissionOutcome) => {
       if (submitting) return;
+      setError("");
       setSubmitting(true);
       try {
         await submit(outcome);
+      } catch (reason) {
+        setError(reason instanceof Error ? reason.message : String(reason));
       } finally {
         setSubmitting(false);
       }
@@ -37,32 +54,23 @@ export function AcpPermissionPanel({ matched }: AcpPermissionPanelProps) {
     [submit, submitting],
   );
 
-  const primaryAllow =
-    permission.options.find((opt) => opt.kind === "allow_once") ??
-    permission.options.find((opt) => opt.kind.startsWith("allow"));
-  const primaryReject =
-    permission.options.find((opt) => opt.kind === "reject_once") ??
-    permission.options.find((opt) => opt.kind.startsWith("reject"));
-
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        void choose(
-          primaryReject !== undefined
-            ? { outcome: "selected", optionId: primaryReject.optionId }
-            : { outcome: "cancelled" },
-        );
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [choose, primaryReject]);
+  const primaryAllow = permission.options.find((opt) => opt.kind === "allow_once");
 
   const detail = permission.command ?? permission.path;
 
   return (
-    <div className="dsh-acp-perm-card" role="dialog" aria-label={permission.title}>
+    <div
+      className="dsh-acp-perm-card"
+      role="dialog"
+      aria-label={permission.title}
+      onKeyDown={(event) => {
+        if (event.key !== "Escape" || event.defaultPrevented || event.nativeEvent.isComposing)
+          return;
+        event.preventDefault();
+        event.stopPropagation();
+        void choose(dismissPermission(permission.options));
+      }}
+    >
       <div className="dsh-acp-perm-header">
         <span className="dsh-acp-perm-title">{permission.title}</span>
         {permission.kind !== undefined && (
@@ -70,6 +78,11 @@ export function AcpPermissionPanel({ matched }: AcpPermissionPanelProps) {
         )}
       </div>
       {detail !== undefined && <div className="dsh-acp-perm-detail">{detail}</div>}
+      {error && (
+        <div role="alert" className="dsh-acp-perm-detail">
+          {error}
+        </div>
+      )}
       <div className="dsh-acp-perm-actions">
         {permission.options.map((opt) => {
           const isPrimary = primaryAllow?.optionId === opt.optionId;
@@ -90,7 +103,7 @@ export function AcpPermissionPanel({ matched }: AcpPermissionPanelProps) {
             </button>
           );
         })}
-        {permission.options.length === 0 && (
+        {dismissPermission(permission.options).outcome === "cancelled" && (
           <button
             type="button"
             className="dsh-acp-perm-btn"

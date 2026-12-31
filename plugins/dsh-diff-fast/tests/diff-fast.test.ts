@@ -711,6 +711,7 @@ describe("Built browser bundle ModuleLoader, keyed-slot shadowing & PR Review br
     };
 
     let launched: WorkbenchResource | null = null;
+    let side: WorkbenchResource | null = null;
     let provider: TabProvider | undefined;
     let launcher: LauncherItem | undefined;
     let panel = "";
@@ -720,6 +721,7 @@ describe("Built browser bundle ModuleLoader, keyed-slot shadowing & PR Review br
       getWorkspace: () => workspace,
       getTargetSessionId: () => targetSession,
       getActive: () => launched,
+      getSideActive: () => side,
       open: (resource: WorkbenchResource) => {
         launched = resource;
       },
@@ -856,6 +858,24 @@ describe("Built browser bundle ModuleLoader, keyed-slot shadowing & PR Review br
       path: "/repo/src/view.ts",
       pinned: "1",
     });
+    side = diff;
+    const pane = provider!.renderPane!(diff, {
+      useSessions: (pick: (state: unknown) => unknown) =>
+        pick({ byId: { owner: { cwd: "/repo" } } }),
+    }) as FakeEl;
+    const renderPane = () => (pane.type as (props: Record<string, unknown>) => FakeEl)(pane.props);
+    const split = renderPane().props.transport as typeof transport;
+    split.localDiff();
+    split.localWrite();
+    expect(calls).toEqual(["read owner", "write owner", "read owner", "write owner"]);
+    split.openLocalFile("src/side.ts", "/repo");
+    const file = workbench.getActive();
+    expect(file?.params.path).toBe("/repo/src/side.ts");
+    expect(workbench.getSideActive()).toBe(diff);
+    side = null;
+    split.openLocalFile("src/stale.ts", "/repo");
+    expect(workbench.getActive()).toBe(file);
+    expect(renderPane().props.transport).toBeUndefined();
     expect(subscriptions.size).toBe(1);
     subscriptions.clear(); // Measure the chat renderers' shared config subscription independently.
 

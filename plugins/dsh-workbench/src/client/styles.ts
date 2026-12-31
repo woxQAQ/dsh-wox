@@ -1,9 +1,20 @@
 // AppFrame exposes the host grid tracks on the frame, and a root overlay for additive UI.
-// Inherit the tracks so that resizing either side never requires measuring the DOM.
+// Inherit column tracks. The overlay also spans the inspector row, so reserve its measured height.
 export const css = `
 [data-shell-overlay]:has(> .wb-grid) {grid-template-columns:inherit}
 :has(> [data-shell-overlay] > .wb-grid) > :has(+ [data-rightbar-col]) {margin-block-start:36px}
-[data-shell-overlay] > .wb-grid {position:absolute; inset:var(--dsh-windows-titlebar-height,0px) 0 auto;display:grid;grid-template-columns:inherit;pointer-events:none}
+[data-shell-overlay]:has(> .wb-grid) ~ [data-shell-leading]{z-index:21}
+[data-shell-overlay] > .wb-grid {position:absolute; inset:var(--dsh-windows-titlebar-height,0px) 0 0;display:grid;grid-template-columns:inherit;grid-template-rows:minmax(0,1fr);pointer-events:none}
+.wb-center {grid-column:2;position:relative;min-width:0;min-height:0}
+.wb-center > .wb-bar {z-index:2}
+.wb-side {position:absolute;inset:0;pointer-events:auto;display:flex;flex-direction:column;overflow:hidden;background:var(--dsw-alias-bg-base,Canvas)}
+.wb-side > .wb-bar {flex:none;padding-inline-start:3px}
+.wb-body {display:flex;flex-direction:column;min-height:0;min-width:0;flex:1;overflow:hidden;position:relative}
+.wb-divider {position:absolute;top:0;bottom:0;width:8px;transform:translateX(-50%);cursor:col-resize;touch-action:none;pointer-events:auto;z-index:3}
+.wb-divider[data-down] {left:0;right:0;bottom:auto;width:auto;height:8px;transform:translateY(-50%);cursor:row-resize}
+.wb-divider::after {content:'';display:block;margin:auto;width:1px;height:100%;background:var(--dsw-alias-border-l1,GrayText)}
+.wb-divider[data-down]::after {width:100%;height:1px;margin-top:3px}
+.wb-divider:is(:hover,:focus-visible,:active)::after {background:var(--dsw-alias-state-business-primary,Highlight);box-shadow:0 0 0 1px var(--dsw-alias-state-business-primary,Highlight)}
 .wb-bar,.wb-home {--line:var(--dsw-alias-border-l3,currentColor);--base:var(--dsw-alias-bg-base,Canvas);--hover:color-mix(in srgb,currentColor 6%,transparent);color:var(--dsw-alias-label-primary,CanvasText);font-size:13px}
 .wb-bar {grid-column:2;min-width:0;position:relative;display:flex;align-items:center;box-sizing:border-box;height:36px;padding-inline:var(--dsh-frame-leading-clearance,0px) 6px;pointer-events:auto;background:var(--dsw-specific-sidebar-fill,var(--base));border-block-end:1px solid var(--line)}
 .wb-bar select {max-width:23%;padding:3px 4px;font:inherit;background:var(--base);color:inherit;border:1px solid var(--line);border-radius:5px;margin-inline:6px}

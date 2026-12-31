@@ -67,6 +67,7 @@ export interface IdeMainPanelProps {
   readonly store: CodeBrowserStore;
   readonly workspacePaths: readonly string[];
   readonly resolveInput: ResolveInput;
+  readonly getCommentTarget?: () => string | null;
   readonly t: CodeBrowserTranslate;
 }
 
@@ -93,6 +94,7 @@ export const IdeMainPanel = memo(function IdeMainPanel({
   store,
   workspacePaths,
   resolveInput,
+  getCommentTarget,
   t,
 }: IdeMainPanelProps): ReactNode {
   const snap = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
@@ -101,6 +103,7 @@ export const IdeMainPanel = memo(function IdeMainPanel({
   const [commentMode, setCommentMode] = useState(false);
   const [selection, setSelection] = useState<{
     path: string;
+    target: string | null | undefined;
     range: CommentRange;
     body: string;
   } | null>(null);
@@ -146,6 +149,10 @@ export const IdeMainPanel = memo(function IdeMainPanel({
           select(line: number, extend: boolean) {
             setSelection({
               path: source.path,
+              target:
+                selection?.path === source.path && selection.body
+                  ? selection.target
+                  : getCommentTarget?.(),
               range: selectCommentLine(range, line, extend),
               body: selection?.path === source.path ? selection.body : "",
             });
@@ -158,6 +165,7 @@ export const IdeMainPanel = memo(function IdeMainPanel({
                 const body = commentRef.current?.value.trim() ?? "";
                 if (!body) return;
                 if (
+                  selection?.target !== getCommentTarget?.() ||
                   !insertLineComment(resolveInput, source.path, range, source.doc?.text ?? "", body)
                 ) {
                   store.showToast(t("comment.failed"));
@@ -257,9 +265,16 @@ export const IdeMainPanel = memo(function IdeMainPanel({
     [store, activeTab, t],
   );
 
-  // Global VS Code keyboard shortcuts while the IDE main panel is mounted.
+  // Keep standalone shortcuts global, but only handle events from this editor in a split.
+  const ownsEvent = useCallback(
+    (event: Event) =>
+      !store.scopedShortcuts() ||
+      (event.target instanceof Node && rootRef.current?.contains(event.target)),
+    [store],
+  );
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (!ownsEvent(e)) return;
       const key = panelShortcutKey(e);
       if (key === null) return;
       const mod = e.metaKey || e.ctrlKey;
@@ -346,16 +361,18 @@ export const IdeMainPanel = memo(function IdeMainPanel({
     return () => {
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, [store, activeTab, isMarkdownTab, snap.markdownViewMode, handleLspNavigate]);
+  }, [store, activeTab, isMarkdownTab, snap.markdownViewMode, handleLspNavigate, ownsEvent]);
 
   // Mouse Back/Forward side buttons (button 3 / button 4) navigate code history instead of browser history.
   useEffect(() => {
     const suppressSideButton = (e: MouseEvent) => {
+      if (!ownsEvent(e)) return;
       if (e.button === 3 || e.button === 4) {
         e.preventDefault();
       }
     };
     const onMouseUp = (e: MouseEvent) => {
+      if (!ownsEvent(e)) return;
       if (e.button === 3) {
         e.preventDefault();
         store.navigateBack();
@@ -372,7 +389,7 @@ export const IdeMainPanel = memo(function IdeMainPanel({
       window.removeEventListener("mouseup", onMouseUp, true);
       window.removeEventListener("auxclick", suppressSideButton, true);
     };
-  }, [store]);
+  }, [store, ownsEvent]);
 
   const handleJumpLocation = useCallback(
     (path: string, range: LspRange) => {
@@ -418,7 +435,7 @@ export const IdeMainPanel = memo(function IdeMainPanel({
         : "unavailable");
 
   return (
-    <div ref={rootRef} className="dcb-ide" data-code-browser-main="">
+    <div ref={rootRef} className="dcb-ide" data-code-browser-main="" tabIndex={-1}>
       {/* Editor Tab Bar */}
       <header className="dcb-tabbar" data-window-drag>
         <div className="dcb-tabbar-nav">

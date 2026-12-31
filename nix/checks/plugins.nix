@@ -125,6 +125,7 @@ in
 
   dsh-acp-test = mkPluginCheck {
     plugin = "dsh-acp";
+    preBuild = withReact;
     verifyComposition = true;
     disabledStockId = "agent-loop";
   };

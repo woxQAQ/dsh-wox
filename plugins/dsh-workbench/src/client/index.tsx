@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { Context } from "@deepseek-ai/cordis";
-import type { PropsRuntime } from "@deepseek-ai/dsh-client-ui-slots/client";
+import type { PropsRuntime, PropsRenderSlots } from "@deepseek-ai/dsh-client-ui-slots/client";
 import type { MainPanelId } from "@deepseek-ai/dsh-client-ui-layout/client";
 import type { SessionId } from "@deepseek-ai/dsh-session/types";
 import type { WorkspaceId } from "@deepseek-ai/dsh-api-workspace-controller/client";
@@ -12,7 +12,10 @@ import type {} from "@deepseek-ai/dsh-client-locale/client";
 import type { LauncherItem, Workbench } from "../../../_shared/workbench.ts";
 import { WorkspaceTabs, identity } from "./store.ts";
 import { css } from "./styles.ts";
+import { Divider, Pane, PaneBoundary } from "./Split.tsx";
 import { setupTerminal } from "./terminal.ts";
+import { TERMINAL_PANEL } from "./terminal-panel.tsx";
+import { overlayChildren, renderSessionPane, setupSessionPane } from "./session-pane.tsx";
 
 declare module "@deepseek-ai/dsh-client-ui-slots/client" {
   interface LocaleNamespaceMap {
@@ -41,6 +44,13 @@ const en = {
   unread: "Unread",
   failed: "Failed",
   pin: "Keep open",
+  split: "Move to split",
+  right: "Split right",
+  down: "Split below",
+  merge: "Merge all tabs",
+  back: "Move to main",
+  resize: "Resize panes",
+  side: "Secondary tabs",
 };
 const zh = {
   tabs: "工作区标签页",
@@ -57,6 +67,13 @@ const zh = {
   unread: "未读",
   failed: "执行失败",
   pin: "保留标签页",
+  split: "移到副栏",
+  right: "向右分屏",
+  down: "向下分屏",
+  merge: "合并所有标签页",
+  back: "移回主栏",
+  resize: "调整分屏大小",
+  side: "副栏标签页",
 };
 const icons: Record<string, string> = { session: "◉", file: "◇", diff: "±", terminal: "›_" };
 export function apply(ctx: Context) {
@@ -135,12 +152,8 @@ export function apply(ctx: Context) {
       </div>
     );
   }
-  function Strip({
-    useWorkspaces,
-    usePanelInfo,
-    useSessions,
-    useSessionStatus,
-  }: PropsRuntime<"shell.overlay">) {
+  function Strip(runtime: PropsRuntime<"shell.overlay"> & PropsRenderSlots<"workbench.session">) {
+    const { useWorkspaces, usePanelInfo, useSessions, useSessionStatus } = runtime;
     useSyncExternalStore(wb.subscribe, wb.snapshot);
     const key = useSyncExternalStore(current.subscribe, current.getSnapshot).key as
       | SessionId
@@ -153,7 +166,26 @@ export function apply(ctx: Context) {
     const w = wb.getWorkspace();
     const shown = items.find((item) => item.workspaceId === w?.id);
     const last = useRef("");
-    const [menu, setMenu] = useState(false);
+    const previousPanel = useRef<MainPanelId | null>(null);
+    const [menu, setMenu] = useState<false | "new" | "split">(false);
+    const center = useRef<HTMLDivElement>(null);
+    const secondary = useRef<HTMLButtonElement>(null);
+    const [width, setWidth] = useState(0);
+    const narrow = width < 720;
+    const [bottom, setBottom] = useState(0);
+    useLayoutEffect(() => {
+      if (!center.current) return;
+      const tools = center.current.closest("[data-shell-overlay]")?.previousElementSibling;
+      const observer = new ResizeObserver((entries) => {
+        for (const entry of entries) {
+          if (entry.target === tools) setBottom(entry.target.getBoundingClientRect().height);
+          else setWidth(entry.contentRect.width);
+        }
+      });
+      observer.observe(center.current);
+      if (tools?.matches("[data-shell-bottom]")) observer.observe(tools);
+      return () => observer.disconnect();
+    }, [w?.id, shown?.workspaceId]);
     const controls = useRef<HTMLDivElement>(null);
     const selected = useRef<HTMLButtonElement>(null);
     useLayoutEffect(() => {
@@ -172,12 +204,15 @@ export function apply(ctx: Context) {
       const signature = JSON.stringify([owner.workspaceId, owner.path, key, panel]);
       if (last.current === signature) return;
       const restore = !last.current || restoreTarget === key;
+      const leavingTerminal = previousPanel.current === TERMINAL_PANEL;
+      previousPanel.current = panel;
       last.current = signature;
       if (panel !== null && shown) return;
       restoreTarget = undefined;
       const active = wb.getActive();
       if (
         active?.kind === "terminal" &&
+        !leavingTerminal &&
         active.params.sessionId === key &&
         wb.getWorkspace()?.id === owner.workspaceId
       )
@@ -194,9 +229,14 @@ export function apply(ctx: Context) {
       );
     }, [owner, key, panel, sessions, archivedSessionIds, shown, items]);
     const active = wb.getActive();
+    const side = wb.getSideActive();
+    const down = narrow || wb.direction === "down";
+    useLayoutEffect(() => {
+      secondary.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    }, [side, down]);
     useLayoutEffect(() => {
       selected.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
-    }, [active]);
+    }, [active, side, down]);
     useLayoutEffect(() => {
       if (!menu) return;
       const outside = (e: PointerEvent) => {
@@ -213,113 +253,208 @@ export function apply(ctx: Context) {
       };
     }, [menu]);
     if (!w || !shown) return null;
+    const main = wb.getMainTabs();
+    const candidates = main.length > 1 ? main.filter((r) => wb.rendererFor(r)) : [];
+    const workspaceSelect = (
+      <select
+        aria-label={t("workspace")}
+        title={w.path}
+        value={w.id}
+        onChange={(e) => {
+          const next = items.find((item) => item.workspaceId === e.currentTarget.value);
+          if (!next) return;
+          const saved = wb.savedTarget({
+            id: next.workspaceId,
+            path: next.path,
+          }) as SessionId | null;
+          const target =
+            saved && next.sessionIds.includes(saved) && !archivedSessionIds.includes(saved)
+              ? saved
+              : next.sessionIds.find((id) => !archivedSessionIds.includes(id));
+          if (target) {
+            restoreTarget = target;
+            ctx.uiWorkspace.openSession(target);
+          } else wb.browse({ id: next.workspaceId, path: next.path });
+        }}
+      >
+        {items.map((item) => (
+          <option key={item.workspaceId} value={item.workspaceId}>
+            {item.title || item.path}
+          </option>
+        ))}
+      </select>
+    );
+    const tabs = (isSide: boolean) => (
+      <div className="wb-tabs">
+        {(isSide ? wb.getSideTabs() : main).map((r) => {
+          const id = identity(r),
+            isActive = (isSide ? side : active) === r,
+            session = r.kind === "session" ? sessions[r.key as SessionId] : undefined;
+          const agent = session ? wb.label(r.key) : undefined;
+          const title = session?.blank ? agent || t("session") : session?.displayTitle || r.title;
+          const status = session && statuses.get(session.id);
+          const badge = status?.pendingInteraction
+            ? "pending"
+            : status?.completionFailed
+              ? "failed"
+              : (status?.running ?? session?.running)
+                ? "running"
+                : status?.completionUnread
+                  ? "unread"
+                  : null;
+          const preview = wb.isPreview(r);
+          return (
+            <div
+              className="wb-tab"
+              key={id}
+              data-active={isActive || undefined}
+              draggable
+              onDragStart={(e) => e.dataTransfer.setData("application/x-dsh-tab", id)}
+              onDragOver={(e) => e.preventDefault()}
+              onDrop={(e) => {
+                e.preventDefault();
+                wb.move(e.dataTransfer.getData("application/x-dsh-tab"), id);
+              }}
+              onAuxClick={(e) => {
+                if (e.button === 1) wb.close(r);
+              }}
+            >
+              <button
+                ref={isActive ? (isSide ? secondary : selected) : null}
+                aria-pressed={isActive}
+                aria-label={[agent !== title && agent, title, badge && t(badge)]
+                  .filter(Boolean)
+                  .join(" · ")}
+                title={[agent, r.params.path ?? title, preview ? t("pin") : null]
+                  .filter(Boolean)
+                  .join(" · ")}
+                onClick={() => (isSide ? wb.selectSide(r) : wb.activate(r))}
+                onDoubleClick={() => wb.pin(r)}
+              >
+                <span aria-hidden>{agent ? "✦" : (icons[r.kind] ?? "□")}</span>
+                <span className="wb-name" style={{ fontStyle: preview ? "italic" : "normal" }}>
+                  {title}
+                </span>
+                {badge && <i data-status={badge} title={t(badge)} />}
+              </button>
+              <button aria-label={`${t("close")} · ${title}`} onClick={() => wb.close(r)}>
+                ×
+              </button>
+            </div>
+          );
+        })}
+      </div>
+    );
+    const render = side && wb.rendererFor(side);
+    const direction = down ? "right" : "down";
     return (
-      <div className="wb-grid">
+      <div className="wb-grid" style={{ bottom }}>
         <style>{css}</style>
-        <div className="wb-bar" aria-label={t("tabs")}>
-          <select
-            aria-label={t("workspace")}
-            title={w.path}
-            value={w.id}
-            onChange={(e) => {
-              const next = items.find((item) => item.workspaceId === e.currentTarget.value);
-              if (!next) return;
-              const saved = wb.savedTarget({
-                id: next.workspaceId,
-                path: next.path,
-              }) as SessionId | null;
-              const target =
-                saved && next.sessionIds.includes(saved) && !archivedSessionIds.includes(saved)
-                  ? saved
-                  : next.sessionIds.find((id) => !archivedSessionIds.includes(id));
-              if (target) {
-                restoreTarget = target;
-                ctx.uiWorkspace.openSession(target);
-              } else wb.browse({ id: next.workspaceId, path: next.path });
-            }}
-          >
-            {items.map((item) => (
-              <option key={item.workspaceId} value={item.workspaceId}>
-                {item.title || item.path}
-              </option>
-            ))}
-          </select>
-          <div className="wb-tabs">
-            {wb.getTabs().map((r) => {
-              const id = identity(r),
-                isActive = active === r,
-                session = r.kind === "session" ? sessions[r.key as SessionId] : undefined;
-              const agent = session ? wb.label(r.key) : undefined;
-              const title = session?.blank
-                ? agent || t("session")
-                : session?.displayTitle || r.title;
-              const status = session && statuses.get(session.id);
-              const badge = status?.pendingInteraction
-                ? "pending"
-                : status?.completionFailed
-                  ? "failed"
-                  : (status?.running ?? session?.running)
-                    ? "running"
-                    : status?.completionUnread
-                      ? "unread"
-                      : null;
-              const preview = wb.isPreview(r);
-              return (
-                <div
-                  className="wb-tab"
-                  key={id}
-                  data-active={isActive || undefined}
-                  draggable
-                  onDragStart={(e) => e.dataTransfer.setData("application/x-dsh-tab", id)}
-                  onDragOver={(e) => e.preventDefault()}
-                  onDrop={(e) => {
-                    e.preventDefault();
-                    wb.move(e.dataTransfer.getData("application/x-dsh-tab"), id);
-                  }}
-                  onAuxClick={(e) => {
-                    if (e.button === 1) wb.close(r);
-                  }}
+        <div className="wb-center" ref={center}>
+          <div className="wb-bar" aria-label={t("tabs")}>
+            {workspaceSelect}
+            {tabs(false)}
+            <div ref={controls} style={{ marginInlineStart: "auto", display: "flex" }}>
+              {!!candidates.length && (
+                <button
+                  title={t("split")}
+                  aria-label={t("split")}
+                  aria-expanded={menu === "split"}
+                  onClick={() => setMenu(menu === "split" ? false : "split")}
                 >
+                  ◫
+                </button>
+              )}
+              <button
+                className="wb-new"
+                aria-label={t("new")}
+                aria-expanded={menu === "new"}
+                onClick={() => setMenu(menu === "new" ? false : "new")}
+              >
+                +
+              </button>
+              {menu === "new" && <Launcher dismiss={() => setMenu(false)} />}
+              {menu === "split" && !!candidates.length && (
+                <div className="wb-launcher">
+                  {(["right", "down"] as const).map(
+                    (d) =>
+                      (side ? (down ? d === "down" : d === "right") : !narrow || d === "down") && (
+                        <section key={d}>
+                          <strong>{t(side ? "split" : d)}</strong>
+                          {candidates.map((r) => (
+                            <button
+                              key={identity(r)}
+                              title={r.params.path ?? r.title}
+                              onClick={() => {
+                                setMenu(false);
+                                wb.split(r, side ? wb.direction : d);
+                              }}
+                            >
+                              {icons[r.kind]} {r.title}
+                            </button>
+                          ))}
+                        </section>
+                      ),
+                  )}
+                </div>
+              )}
+            </div>
+            {wb.error && (
+              <button role="alert" className="wb-error" onClick={() => wb.fail("")}>
+                {wb.error} ×
+              </button>
+            )}
+          </div>
+          {side && (
+            <>
+              <div className="wb-side">
+                <div className="wb-bar" aria-label={t("side")}>
+                  {tabs(true)}
                   <button
-                    ref={isActive ? selected : null}
-                    aria-pressed={isActive}
-                    aria-label={[agent !== title && agent, title, badge && t(badge)]
-                      .filter(Boolean)
-                      .join(" · ")}
-                    title={[agent, r.params.path ?? title, preview ? t("pin") : null]
-                      .filter(Boolean)
-                      .join(" · ")}
-                    onClick={() => wb.activate(r)}
-                    onDoubleClick={() => wb.pin(r)}
+                    style={{ marginInlineStart: "auto" }}
+                    title={t("back")}
+                    aria-label={t("back")}
+                    onClick={() => wb.activate(side)}
                   >
-                    <span aria-hidden>{agent ? "✦" : (icons[r.kind] ?? "□")}</span>
-                    <span className="wb-name" style={{ fontStyle: preview ? "italic" : "normal" }}>
-                      {title}
-                    </span>
-                    {badge && <i data-status={badge} title={t(badge)} />}
+                    {down ? "↑" : "←"}
                   </button>
-                  <button aria-label={`${t("close")} · ${title}`} onClick={() => wb.close(r)}>
-                    ×
+                  {!narrow && (
+                    <button
+                      title={t(direction)}
+                      aria-label={t(direction)}
+                      onClick={() => wb.resize(wb.ratio, direction)}
+                    >
+                      {down ? "◫" : "⊟"}
+                    </button>
+                  )}
+                  <button title={t("merge")} aria-label={t("merge")} onClick={() => wb.merge()}>
+                    ⊞
                   </button>
                 </div>
-              );
-            })}
-          </div>
-          <div ref={controls} style={{ marginInlineStart: "auto" }}>
-            <button
-              className="wb-new"
-              aria-label={t("new")}
-              aria-expanded={menu}
-              onClick={() => setMenu(!menu)}
-            >
-              +
-            </button>
-            {menu && <Launcher dismiss={() => setMenu(false)} />}
-          </div>
-          {wb.error && (
-            <button role="alert" className="wb-error" onClick={() => wb.fail("")}>
-              {wb.error} ×
-            </button>
+                <div className="wb-body">
+                  {render ? (
+                    <PaneBoundary
+                      key={JSON.stringify([w.id, w.path, identity(side)])}
+                      missing={t("missing")}
+                    >
+                      <Pane render={() => render(side, runtime)} />
+                    </PaneBoundary>
+                  ) : (
+                    <div className="wb-home">
+                      {t("missing")}
+                      <button onClick={() => wb.activate(side)}>{t("back")}</button>
+                    </div>
+                  )}
+                </div>
+              </div>
+              <Divider
+                key={JSON.stringify([w.id, w.path, down])}
+                wb={wb}
+                width={width}
+                down={down}
+                label={t("resize")}
+              />
+            </>
           )}
         </div>
       </div>
@@ -333,6 +468,7 @@ export function apply(ctx: Context) {
     () =>
       wb.registerProvider({
         kind: "session",
+        renderPane: (r, runtime) => renderSessionPane(ctx, r, runtime),
         activate(r) {
           ctx.uiWorkspace.openSession(r.key as SessionId);
         },
@@ -344,8 +480,12 @@ export function apply(ctx: Context) {
   ctx.effect(
     () =>
       ctx.slots.inject("shell.overlay", () =>
-        ctx.slots.register({ name: "shell.overlay", id: "dsh-workbench" }, Strip),
+        ctx.slots.register(
+          { name: "shell.overlay", id: "dsh-workbench", children: overlayChildren },
+          Strip,
+        ),
       ),
     "workspace tabs",
   );
+  ctx.effect(() => setupSessionPane(ctx), "session pane");
 }

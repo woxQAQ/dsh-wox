@@ -22,6 +22,7 @@ function fixture() {
     for (const kind of ["session", "file"])
       wb.registerProvider({
         kind,
+        renderPane: (r) => r.key,
         activate: (r) => {
           events.push("activate " + identity(r));
         },
@@ -126,4 +127,115 @@ test("ignore malformed storage, foreign file roots and session references", () =
     wb.follow(a, session("1"), true, new Set(["1"]));
     expect(wb.getTabs()).toEqual([session("1")]);
   }
+});
+
+test("split pins previews, preserves chat routing and restores both selections by root", () => {
+  const { wb, create, events } = fixture();
+  const first = file("x"),
+    second = file("y");
+  wb.open(first, { preview: true });
+  wb.split(first, "down");
+  wb.resize(0.63);
+  expect(wb.getActive()).toEqual(session("1"));
+  expect(first.params.pinned).toBe("1");
+  const count = events.length;
+  wb.openSide(second);
+  wb.selectSide(first);
+  expect(events).toHaveLength(count);
+  expect(wb.getTargetSessionId()).toBe("1");
+  wb.browse(b);
+  expect(wb.getSideActive()).toBeNull();
+  for (const store of [wb, create()]) {
+    store.follow(a, session("1"), true, new Set(["1"]));
+    expect(store.getSideTabs()).toEqual([first, second]);
+    expect(store.getSideActive()).toEqual(first);
+    expect(store.getMainTabs()).toEqual([session("1")]);
+    expect(store.direction).toBe("down");
+    expect(store.ratio).toBe(0.63);
+  }
+});
+
+test("drag between panes, guard final main tab and promote selected side on close", () => {
+  const { wb } = fixture();
+  const first = file("first"),
+    second = file("second");
+  wb.openSide(first);
+  wb.open(second);
+  wb.move(identity(second), identity(first));
+  expect(wb.getSideActive()).toBe(second);
+  wb.move(identity(session("1")), identity(second));
+  expect(wb.getMainTabs()).toEqual([session("1")]);
+  wb.close(session("1"));
+  expect(wb.getActive()).toBe(second);
+  expect(wb.getSideActive()).toBe(first);
+  wb.move(identity(first), identity(second));
+  expect(wb.getActive()).toBe(first);
+  expect(wb.getSideActive()).toBeNull();
+  expect(wb.getTabs()).toHaveLength(2);
+});
+
+test("secondary sessions never activate the main composer and are removed on archive", () => {
+  const { wb, events } = fixture();
+  const s = session("2");
+  wb.open(s, { background: true });
+  wb.split(s);
+  expect(wb.getTargetSessionId()).toBe("1");
+  expect(events).toEqual([]);
+  wb.reconcile(new Set(["1"]));
+  expect(wb.getSideActive()).toBeNull();
+  expect(wb.canReopen).toBe(false);
+  wb.openSide(file("a"));
+  wb.openSide(file("b"));
+  wb.merge();
+  expect(wb.getMainTabs()).toHaveLength(3);
+  expect(wb.getSideTabs()).toEqual([]);
+  expect(events).toEqual([]);
+});
+
+test("exchange a chat with its terminal in one update without closing either", () => {
+  const { wb, events } = fixture();
+  const terminal = { kind: "terminal", key: "t", params: { sessionId: "1" }, title: "Shell" };
+  wb.registerProvider({
+    kind: "terminal",
+    renderPane: () => null,
+    activate: () => {
+      events.push("terminal");
+    },
+  });
+  wb.openSide(terminal);
+  const revision = wb.snapshot();
+  wb.swapSessionAndTerminal();
+  expect(wb.snapshot()).toBe(revision + 1);
+  expect(wb.getSideActive()).toEqual(session("1"));
+  expect(wb.getActive()).toBe(terminal);
+  expect(wb.getTargetSessionId()).toBe("1");
+  expect(events).toEqual(["terminal"]);
+});
+
+test("invalid split storage cannot hide the main tab or inject a layout value", () => {
+  const { values, create } = fixture();
+  const key = [...values.keys()][0]!;
+  const s = session("1");
+  values.set(
+    key,
+    JSON.stringify({
+      tabs: [s],
+      active: identity(s),
+      target: "1",
+      side: [identity(s), "stale"],
+      sideActive: "stale",
+      direction: "bad",
+      ratio: "bad",
+    }),
+  );
+  const store = create();
+  store.follow(a, s, true, new Set(["1"]));
+  expect(store.getMainTabs()).toEqual([s]);
+  expect(store.getSideActive()).toBeNull();
+  expect(store.direction).toBe("right");
+  expect(store.ratio).toBe(0.5);
+  store.resize(-1);
+  expect(store.ratio).toBe(0.25);
+  store.resize(1);
+  expect(store.ratio).toBe(0.75);
 });

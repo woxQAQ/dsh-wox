@@ -4,11 +4,13 @@ import type {} from "@deepseek-ai/dsh-client-ui-sidebar-right/client";
 import type {} from "@deepseek-ai/dsh-client-ui-workspace/client";
 import type {} from "@deepseek-ai/dsh-client-locale/client";
 import type { SessionId } from "@deepseek-ai/dsh-session/types";
-import type { Workbench, WorkbenchResource } from "../../../_shared/workbench.ts";
+import type { WorkbenchResource } from "../../../_shared/workbench.ts";
+import type { WorkspaceTabs } from "./store.ts";
+import { terminalPanel } from "./terminal-panel.tsx";
 
 declare module "@deepseek-ai/dsh-client-ui-slots/client" {
   interface LocaleNamespaceMap {
-    "workbench.terminal": "create" | "missing" | "session";
+    "workbench.terminal": "create" | "missing" | "session" | "main" | "swap";
   }
 }
 
@@ -23,7 +25,7 @@ function resource(sessionId: string, contentId: string, title: string): Workbenc
   };
 }
 
-export function setupTerminal(ctx: Context, wb: Workbench): () => void {
+export function setupTerminal(ctx: Context, wb: WorkspaceTabs): () => void {
   const fiber = ctx.inject(["sidebarRight", "sidebarRightTabs", "workspaces"], (child) => {
     child.effect(() => connect(child, wb), "workbench: native terminal navigation");
   });
@@ -32,15 +34,23 @@ export function setupTerminal(ctx: Context, wb: Workbench): () => void {
   };
 }
 
-function connect(ctx: Context, wb: Workbench): () => void {
+function connect(ctx: Context, wb: WorkspaceTabs): () => void {
   const { sidebarRight: right, sidebarRightTabs: types, workspaces, locale } = ctx;
   const copy = locale.register("workbench.terminal", {
     en: {
       create: "New terminal",
+      main: "Open terminal in main view",
+      swap: "Swap panes to show the terminal alongside its session",
       missing: "Terminal unavailable",
       session: "Open a session in this workspace first.",
     },
-    zh: { create: "新建终端", missing: "终端不可用", session: "请先打开此工作区的会话。" },
+    zh: {
+      create: "新建终端",
+      main: "在主视图打开终端",
+      swap: "交换两栏，同时显示终端和所属会话",
+      missing: "终端不可用",
+      session: "请先打开此工作区的会话。",
+    },
   });
   const text = locale.bind("workbench.terminal");
   const members = () => {
@@ -79,8 +89,28 @@ function connect(ctx: Context, wb: Workbench): () => void {
       if (pending === request) pending = undefined;
     }
   };
+  const fresh = new WeakSet<WorkbenchResource>();
+  const panel = terminalPanel(
+    ctx,
+    wb,
+    () => text("missing"),
+    (owner, contentId) => {
+      const active = [wb.getActive(), wb.getSideActive()].find(
+        (tab) =>
+          tab?.kind === "terminal" &&
+          tab.params.sessionId === owner &&
+          tab.params.contentId === contentId,
+      );
+      if (!active) return;
+      void launch(wb.getWorkspace()?.id, owner, active).catch((error) => {
+        if (active === wb.getActive() || active === wb.getSideActive()) wb.fail(error);
+      });
+    },
+    members,
+  );
   const removeProvider = wb.registerProvider({
     kind: "terminal",
+    renderPane: panel.renderPane,
     async activate(tab) {
       const sessionId = members().find((s) => s === tab.params.sessionId);
       if (!sessionId || !types.get("terminal")) throw new Error(text("missing"));
@@ -91,6 +121,7 @@ function connect(ctx: Context, wb: Workbench): () => void {
           .find((t) => t.kind === "terminal" && t.contentId === tab.params.contentId);
         // Never create a new process to replace an expired or explicitly closed one.
         if (!found) throw new Error(text("missing"));
+        if (panel.show(sessionId, found.id, found.contentId, fresh.delete(tab))) return;
         if (right.mounted.getSnapshot() !== sessionId) ctx.uiWorkspace.openSession(sessionId);
         if (right.mounted.getSnapshot() !== sessionId) {
           await new Promise<void>((resolve, reject) => {
@@ -113,6 +144,7 @@ function connect(ctx: Context, wb: Workbench): () => void {
     },
     close(tab) {
       // close(), closeIn() and even hide() on floating tabs can kill the PTY.
+      if (panel.supported()) return;
       if (
         right.mounted.getSnapshot() === tab.params.sessionId &&
         right.active()?.contentId === tab.params.contentId &&
@@ -123,6 +155,33 @@ function connect(ctx: Context, wb: Workbench): () => void {
   });
   let launchers: (() => void)[] = [];
   let lastWorkspace: string | undefined;
+  async function launch(
+    workspaceId: string | undefined,
+    owner?: SessionId,
+    source?: WorkbenchResource,
+  ) {
+    const sessionId = members().find((id) => id === (owner ?? wb.getTargetSessionId()));
+    if (workspaceId !== wb.getWorkspace()?.id || !sessionId) throw new Error(text("session"));
+    const active = wb.getActive();
+    await retain(sessionId, () => {
+      if (wb.getActive() !== active || sessionId !== (owner ?? wb.getTargetSessionId())) return;
+      if (source && source !== active && source !== wb.getSideActive()) return;
+      const id = right.openTabIn(
+        sessionId,
+        "terminal",
+        panel.supported() ? { openMode: "background-lazy" } : {},
+      );
+      const tab = right.tabsIn(sessionId).find((t) => t.id === id && t.kind === "terminal");
+      if (!tab) throw new Error(text("missing"));
+      const entry = resource(
+        sessionId,
+        tab.contentId,
+        types.get("terminal")?.title(tab.contentId) ?? text("create"),
+      );
+      fresh.add(entry);
+      wb.open(entry);
+    });
+  }
   function refresh() {
     lastWorkspace = wb.getWorkspace()?.id;
     for (const remove of launchers.splice(0)) remove();
@@ -133,20 +192,7 @@ function connect(ctx: Context, wb: Workbench): () => void {
         id: "terminal.new",
         group: "tools",
         title: text("create"),
-        async create(workspace) {
-          const sessionId = members().find((id) => id === wb.getTargetSessionId());
-          if (workspace.id !== wb.getWorkspace()?.id || !sessionId)
-            throw new Error(text("session"));
-          const active = wb.getActive();
-          await retain(sessionId, () => {
-            if (wb.getActive()?.key !== active?.key || sessionId !== wb.getTargetSessionId())
-              return;
-            const id = right.openTabIn(sessionId, "terminal");
-            const tab = right.tabsIn(sessionId).find((t) => t.id === id && t.kind === "terminal");
-            if (!tab) throw new Error(text("missing"));
-            wb.open(resource(sessionId, tab.contentId, type.title(tab.contentId)));
-          });
-        },
+        create: (workspace) => launch(workspace.id),
       }),
     );
     const sessions = new Set(members());
@@ -182,6 +228,7 @@ function connect(ctx: Context, wb: Workbench): () => void {
     pending?.abort();
     for (const off of releases) off();
     for (const remove of launchers) remove();
+    panel.dispose();
     removeProvider();
     copy();
   };

@@ -3,17 +3,20 @@ import type { TabProvider, Workbench, WorkbenchResource } from "../../_shared/wo
 import { CodeBrowserStore } from "../src/client/state.ts";
 import { bindFileTabs } from "../src/client/workbench.ts";
 
-function setup() {
+function setup(lsp?: Promise<Response>) {
   let root = "/a";
   let listener: (() => void) | undefined;
   let provider: TabProvider | undefined;
   let active: WorkbenchResource | null = null;
+  const side = new Set<string>();
+  let selected: WorkbenchResource | null = null;
   const resources = new Map<string, WorkbenchResource>();
   const show = mock(() => {});
   const requests: string[] = [];
   const store = new CodeBrowserStore({
     initialRoot: null,
-    doFetch: async (input) => {
+    doFetch: async (input, init) => {
+      if (lsp && init?.method === "POST") return lsp;
       const params = new URL(input, "http://localhost").searchParams;
       const path = params.get("path")!;
       requests.push(path);
@@ -24,6 +27,14 @@ function setup() {
     getWorkspace: () => ({ id: root, path: root }),
     getTabs: () => [...resources.values()].filter((item) => item.params.root === root),
     getActive: () => active,
+    getSideTabs: () => workbench.getTabs().filter((t) => side.has(t.key)),
+    getSideActive: () => (selected?.params.root === root ? selected : null),
+    openSide(item) {
+      selected = resources.get(item.key) ?? item;
+      resources.set(item.key, selected);
+      side.add(item.key);
+      listener?.();
+    },
     subscribe(callback) {
       listener = callback;
       return () => {
@@ -46,16 +57,23 @@ function setup() {
       }
       resources.set(item.key, item);
       if (options?.background) return;
+      side.delete(item.key);
+      if (selected?.key === item.key) selected = workbench.getSideTabs!()[0] ?? null;
       active = item;
+      listener?.();
       void provider?.activate(item);
     },
     close(item) {
       resources.delete(item.key);
+      side.delete(item.key);
+      if (selected?.key === item.key) selected = workbench.getSideTabs!()[0] ?? null;
       provider?.close?.(item);
+      listener?.();
     },
   };
-  const detach = bindFileTabs(store, workbench, show);
+  const detach = bindFileTabs(store, workbench, show, (pane) => pane);
   return {
+    pane: () => provider?.renderPane?.(selected!, {}) as CodeBrowserStore,
     store,
     workbench,
     show,
@@ -123,4 +141,78 @@ it("returns to standalone navigation when workbench is unloaded", async () => {
     activeTabPath: "/a/file",
   });
   expect(workbench.getTabs()).toHaveLength(0);
+});
+
+it("keeps split navigation, focus and view state independent while reusing existing targets", async () => {
+  const { store, workbench, pane, show, switchRoot, detach } = setup();
+  await store.openFile("/a/left", { pinned: true, line: 10 });
+  store.updateTabScroll("/a/left", 99);
+  const split = workbench.getActive()!;
+  await store.openFile("/a/main", { pinned: true });
+  expect(store.scopedShortcuts()).toBe(false);
+  workbench.openSide!(split);
+  const side = pane();
+  expect(side).not.toBe(store);
+  expect(side.scopedShortcuts()).toBe(true);
+  expect(store.scopedShortcuts()).toBe(true);
+  expect(side.getSnapshot().tabs[0]).toMatchObject({ cursor: { line: 10 }, scrollTop: 99 });
+  const range = { start: { line: 42, character: 2 }, end: { line: 42, character: 3 } };
+  side.jumpToRange("/a/new", range);
+  expect(workbench.getSideActive!()?.params.path).toBe("/a/new");
+  expect(side.takeSourceJump("/a/new")).toBe(42);
+  expect(store.getSnapshot().activeTabPath).toBe("/a/main");
+  side.navigateBack();
+  expect(workbench.getSideActive!()).toBe(split);
+  side.jumpToRange("/a/main", range);
+  expect(store.takeSourceJump("/a/main")).toBe(42);
+  expect(side.getSnapshot().activeTabPath).toBe("/a/left");
+  store.jumpToRange("/a/new", range);
+  expect(side.takeSourceJump("/a/new")).toBe(42);
+  expect(show).toHaveBeenCalledTimes(2);
+  side.updateTabScroll("/a/new", 255);
+  switchRoot("/b");
+  expect(side.getSnapshot().tabs).toHaveLength(0);
+  switchRoot("/a");
+  expect(pane()).not.toBe(side);
+  expect(pane().getSnapshot().tabs[0]).toMatchObject({ scrollTop: 255, cursor: range.start });
+  workbench.open(workbench.getSideActive!()!);
+  expect(store.getSnapshot().tabs[0]).toMatchObject({
+    path: "/a/new",
+    scrollTop: 255,
+    cursor: range.start,
+  });
+  workbench.close(split);
+  expect(store.scopedShortcuts()).toBe(false);
+  detach();
+});
+
+it("ignores a late definition after the split changes tabs or closes", async () => {
+  for (const close of [true, false]) {
+    let resolve!: (value: Response) => void;
+    const { store, workbench, pane, show, detach } = setup(new Promise((done) => (resolve = done)));
+    await store.openFile("/a/one", { pinned: true });
+    const one = workbench.getActive()!;
+    await store.openFile("/a/main", { pinned: true });
+    workbench.openSide!(one);
+    const pos = { line: 1, character: 1 };
+    const request = pane().runLocationNavigation(
+      "definition",
+      one.params.path!,
+      pos,
+      "foo",
+      "missing",
+    );
+    if (close) workbench.close(one);
+    else await pane().openFile("/a/two", { pinned: true });
+    resolve(
+      Response.json({
+        action: "definition",
+        locations: [{ path: "/a/late", range: { start: pos, end: pos } }],
+      }),
+    );
+    await request;
+    expect(workbench.getTabs().some((t) => t.params.path === "/a/late")).toBe(false);
+    expect(show).toHaveBeenCalledTimes(2);
+    detach();
+  }
 });

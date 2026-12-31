@@ -57,6 +57,8 @@ export interface NavigationEntry {
 }
 
 export interface FileNavigation {
+  redirect?(path: string, range: LspRange | undefined): boolean;
+  scopedShortcuts?(): boolean;
   opened(tab: OpenEditorTab, previousPath?: string): void;
   savedView(path: string): Partial<Pick<OpenEditorTab, "pinned" | "cursor" | "scrollTop">>;
 }
@@ -180,6 +182,22 @@ export class CodeBrowserStore {
   };
 
   getSnapshot = (): CodeBrowserSnapshot => this.state;
+
+  createPane(root: string): CodeBrowserStore {
+    return new CodeBrowserStore({
+      initialRoot: root,
+      ...(this.doFetch && { doFetch: this.doFetch }),
+    });
+  }
+
+  scopedShortcuts(): boolean {
+    return this.navigation?.scopedShortcuts?.() ?? false;
+  }
+
+  cancelLocationNavigation(): void {
+    this.locationReqSeq++;
+    if (this.state.referencesLoading) this.setState((s) => ({ ...s, referencesLoading: false }));
+  }
 
   setFileNavigation(navigation: FileNavigation | undefined): void {
     this.navigation = navigation;
@@ -475,6 +493,7 @@ export class CodeBrowserStore {
           }
         : undefined);
 
+    if (!options?.fromWorkbench && this.navigation?.redirect?.(filePath, targetRange)) return;
     const existing = this.state.tabs.find((tab) => tab.path === filePath);
     const restored = existing ? undefined : this.navigation?.savedView(filePath);
     const rel = toRelativePath(root, filePath);
@@ -939,9 +958,14 @@ export class CodeBrowserStore {
   }
 
   dispose(): void {
+    this.rootGeneration++;
+    this.locationReqSeq++;
+    this.highlightReqSeq++;
+    this.navigation = undefined;
     if (this.toastTimer !== null) clearTimeout(this.toastTimer);
     if (this.lspStatusTimer !== null) clearTimeout(this.lspStatusTimer);
     this.listeners.clear();
+    this.closeAllTabs();
   }
 
   private scheduleLspStatusRefresh(): void {
