@@ -12,6 +12,7 @@ runCommand "dsh-workbench-${upstream.version}" {
   substituteInPlace "$out/bin/dsh" --replace-fail '${upstream}/lib/' "$out/lib/"
   layout="$out/lib/node_modules/@deepseek-ai/dsh/node_modules/@deepseek-ai/dsh-client-ui-layout"
   chmod u+w "$layout/lib" "$layout/lib/client.js"
+  rm -f "$layout/lib/client.js.map"
   bun ${../../scripts}/build-layout.ts "$layout" "$layout/lib/client.js"
   "$out/bin/dsh" --version
 ''

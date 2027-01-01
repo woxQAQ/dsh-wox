@@ -16,7 +16,12 @@ export async function buildLayout(root: string) {
     target: "browser",
     format: "cjs",
     minify: true,
-    define: { "process.env.NODE_ENV": '"production"' },
+    define: {
+      "process.env.NODE_ENV": '"production"',
+      "process.env.DSH_CLIENT_TITLE": JSON.stringify(
+        process.env.DSH_CLIENT_TITLE || "DeepSeek Harness",
+      ),
+    },
     jsx: { development: false },
     external: ["react", "react/jsx-runtime", "@deepseek-ai/dsh-client-store"],
     plugins: [
@@ -53,6 +58,8 @@ export async function buildLayout(root: string) {
   const body = await js.text();
   if (body.split("layout.center").length !== 3)
     throw Error("Missing layout.center declaration or renderer");
+  if (/\bprocess\.\w+/.test(body))
+    throw Error("Unresolved process reference in built browser layout bundle");
   return wrapModuleLoaderClient({
     id: "@deepseek-ai/dsh-client-ui-layout",
     body,
