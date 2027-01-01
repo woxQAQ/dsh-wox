@@ -29,6 +29,7 @@ export const MIN_WINDOW_SIZE: Readonly<{ width: number; height: number }> = {
 };
 
 export const RETRY_IPC_CHANNEL = "dsh-shell:retry";
+export const PREVIEW_IPC_CHANNEL = "dsh-shell:reserve-preview";
 
 const ALLOWED_TARGET_PROTOCOLS = new Set(["http:", "https:"]);
 const ALLOWED_EXTERNAL_PROTOCOLS = new Set(["http:", "https:", "mailto:"]);

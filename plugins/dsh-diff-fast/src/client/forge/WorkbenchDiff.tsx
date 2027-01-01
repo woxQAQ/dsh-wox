@@ -34,7 +34,10 @@ export function registerWorkbenchDiff(ctx: Context, deps: ForgeChangesTabDeps): 
     const resource = useSyncExternalStore(subscribe, selected);
     const workspace = workbench.getWorkspace();
     const owner = resource?.params.sessionId as SessionId | undefined;
-    const cwd = useSessions((state) => owner && state.byId[owner]?.cwd);
+    const cwd = useSessions((state) => {
+      const session = owner ? state.byId[owner] : undefined;
+      return session?.projectionValues?.workingDirectory ?? session?.cwd;
+    });
     const transport = useMemo(() => {
       if (
         !owner ||

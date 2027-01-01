@@ -57,7 +57,8 @@ interface HarnessReport {
   readonly permissionChecks: Array<{ origin: string; permission: string; granted: boolean }>;
   readonly executedScripts: string[];
   readonly retryReloadCount: number;
-  readonly preloadExposedOnHttp: boolean;
+  readonly httpApi: string[];
+  readonly trustedReservation: boolean;
   readonly preloadExposedOnData: boolean;
   readonly quitCount: number;
 }
@@ -98,7 +99,8 @@ const state = {
   permissionChecks: [],
   executedScripts: [],
   retryReloadCount: 0,
-  preloadExposedOnHttp: false,
+  httpApi: [],
+  trustedReservation: false,
   preloadExposedOnData: false,
   quitCount: 0,
 };
@@ -197,9 +199,14 @@ const fakeElectron = {
     openExternal: async (url) => { state.externalUrls.push(url); },
   },
   ipcMain: {
+    handle(channel,fn){ ipcHandlers.set(channel,fn); },
     on(channel, fn) { ipcHandlers.set(channel, fn); },
   },
   ipcRenderer: {
+    invoke(channel,url){
+      const owner=windows[0].webContents;
+      return Promise.resolve(ipcHandlers.get(channel)({sender:owner,senderFrame:owner.mainFrame},url));
+    },
     send(channel) {
       const fn = ipcHandlers.get(channel);
       if (fn && windows[0]) fn({ sender: windows[0].webContents });
@@ -228,12 +235,14 @@ function probePreload(protocol) {
 
 require(mainBundle);
 
-setTimeout(() => {
+setTimeout(async () => {
   const win = windows[0];
   const wc = win.webContents;
 
-  // Verify preload only exposes retry bridge on internal data: pages, never on http: pages.
-  state.preloadExposedOnHttp = probePreload('http:') !== null;
+  wc.mainFrame={url:wc.getURL()};
+  const preview=probePreload('http:');
+  state.httpApi=Object.keys(preview.api);
+  state.trustedReservation=!!(await preview.api.reserve('https://example.com'));
   const dataBridge = probePreload('data:');
   state.preloadExposedOnData = dataBridge !== null;
 
@@ -363,7 +372,8 @@ describe("compiled Electron viewer lifecycle", () => {
     expect(report.insertedCss[0]).toContain("--dsh-font-family-code-default");
     expect(report.insertedCss[0]).toContain("monospace");
 
-    expect(report.preloadExposedOnHttp).toBe(false);
+    expect(report.httpApi).toEqual(["reserve"]);
+    expect(report.trustedReservation).toBe(true);
     expect(report.preloadExposedOnData).toBe(true);
 
     expect(report.windowOpenResults).toEqual([

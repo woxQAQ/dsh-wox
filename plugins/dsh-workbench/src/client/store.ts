@@ -187,6 +187,12 @@ export class WorkspaceTabs implements Workbench {
   get canReopen() {
     return this.group.closed.length > 0;
   }
+  hasTabTitle(title: string) {
+    return (
+      this.group.tabs.some((tab) => tab.title === title) ||
+      this.group.closed.some((tab) => tab.title === title)
+    );
+  }
   label(id: string) {
     for (const resolve of this.labels) {
       const name = resolve(id);

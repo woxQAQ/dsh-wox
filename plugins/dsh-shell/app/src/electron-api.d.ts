@@ -56,6 +56,20 @@ declare module "electron" {
   }
 
   export interface WebContents {
+    readonly mainFrame: { readonly url: string };
+    readonly session: Session;
+    close(): void;
+    on(
+      event: "will-attach-webview",
+      listener: (
+        event: Event,
+        preferences: Record<string, unknown>,
+        params: Record<string, unknown>,
+      ) => void,
+    ): this;
+    on(event: "did-attach-webview", listener: (event: Event, guest: WebContents) => void): this;
+    on(event: "will-redirect", listener: (event: Event, url: string) => void): this;
+    on(event: "destroyed" | "render-process-gone", listener: () => void): this;
     readonly navigationHistory: NavigationHistory;
     getURL(): string;
     reload(): void;
@@ -104,6 +118,7 @@ declare module "electron" {
     autoHideMenuBar?: boolean;
     titleBarStyle?: "default" | "hidden" | "hiddenInset" | "customButtonsOnHover";
     webPreferences?: {
+      webviewTag?: boolean;
       preload?: string;
       contextIsolation?: boolean;
       nodeIntegration?: boolean;
@@ -169,6 +184,18 @@ declare module "electron" {
   }
 
   export interface Session {
+    setPermissionCheckHandler(handler: () => boolean): void;
+    clearStorageData(): Promise<void>;
+    clearCache(): Promise<void>;
+    on(event: "will-download", listener: (event: Event) => void): void;
+    readonly webRequest: {
+      onBeforeRequest(
+        listener: (
+          details: { url: string; resourceType: string },
+          callback: (reply: { cancel: boolean }) => void,
+        ) => void,
+      ): void;
+    };
     setPermissionRequestHandler(
       handler:
         | ((
@@ -182,6 +209,7 @@ declare module "electron" {
   }
 
   export const session: {
+    fromPartition(partition: string): Session;
     readonly defaultSession: Session;
   };
 
@@ -198,10 +226,18 @@ declare module "electron" {
   };
 
   export const ipcMain: {
+    handle(
+      channel: string,
+      listener: (
+        event: { sender: WebContents; senderFrame: WebContents["mainFrame"] | null },
+        url: unknown,
+      ) => unknown,
+    ): void;
     on(channel: string, listener: (event: { sender: WebContents }) => void): void;
   };
 
   export const ipcRenderer: {
+    invoke(channel: string, ...args: unknown[]): Promise<unknown>;
     send(channel: string, ...args: unknown[]): void;
   };
 

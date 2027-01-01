@@ -10,6 +10,10 @@ Following DSH's _everything is a plugin_ design, `dsh` owns the process lifecycl
 - Respects `--no-open`, SSH sessions, and headless Linux environments.
 - Shuts down `dsh` cleanly via `ctx.appExit(0)` when the desktop window closes (configurable via `exitOnClose`).
 
+## Workbench previews
+
+Update `dsh-workbench` and the desktop viewer together, then restart the window. The Browser tab can request a one-use WebView partition from the top-level DSH frame. Each guest has isolated, nonpersistent storage and its own DevTools. The viewer rejects requests to the DSH origin, unapproved guests, popups, downloads and permission prompts. Moving a tab can recreate the webview and end its login session. Web clients retain the iframe preview.
+
 ## Desktop artwork
 
 The launcher and plugin use `icon.svg`, the Linux window uses `icon.png`, and the macOS Dock uses `icon-macos.png`. These files are unmodified copies from [DeepSeek Harness desktop 0.3.0-rc.4](https://github.com/deepseek-ai/deepseek-harness/tree/22a53e17f6b4c38096bfa655da76c46f2f9887b3/apps/desktop/resources), distributed under the [MIT license](app/assets/LICENSE).

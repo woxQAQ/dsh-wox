@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
-import { lstat, realpath } from "node:fs/promises";
-import { isAbsolute, join, normalize } from "node:path";
+import { lstat, realpath, readFile } from "node:fs/promises";
+import { devNull } from "node:os";
+import { isAbsolute, join, normalize, dirname, resolve, basename } from "node:path";
 import { promisify } from "node:util";
 
 const execute = promisify(execFile);
@@ -8,7 +9,102 @@ interface Project {
   workspaceId: string;
   path: string;
 }
-type Checkout = { path: string; branch: string; root: string; main: boolean };
+export type Checkout = {
+  path: string;
+  branch: string;
+  root: string;
+  main: boolean;
+  managed?: boolean;
+};
+
+export async function git(cwd: string, args: string[], signal: AbortSignal, timeout = 4000) {
+  signal.throwIfAborted();
+  const { stdout } = await execute(
+    "git",
+    [
+      "--no-pager",
+      "--no-optional-locks",
+      "-c",
+      "core.fsmonitor=false",
+      "-c",
+      `core.hooksPath=${devNull}`,
+      "-c",
+      "submodule.recurse=false",
+      "-c",
+      "core.untrackedCache=false",
+      ...args,
+    ],
+    {
+      cwd,
+      signal,
+      timeout,
+      maxBuffer: 4 * 1024 * 1024,
+      windowsHide: true,
+      // A host launched from a Git hook can inherit GIT_DIR, GIT_WORK_TREE, etc.
+      env: {
+        PATH: process.env.PATH,
+        HOME: process.env.HOME,
+        SystemRoot: process.env.SystemRoot,
+        GIT_TERMINAL_PROMPT: "0",
+        GIT_NO_LAZY_FETCH: "1",
+      },
+    },
+  );
+  return stdout;
+}
+
+export const markerName = "dsh-workbench-v1";
+export function markerValue({ root, path, branch }: Checkout) {
+  return JSON.stringify({ root, path, branch });
+}
+
+// The marker lives outside the working tree, so a checkout cannot track it.
+// Check both directions of Git's link, including worktree.useRelativePaths.
+export async function adminDir(row: Checkout, common: string) {
+  const dot = join(row.path, ".git");
+  if (
+    row.main ||
+    !row.branch ||
+    (await realpath(row.path)) !== row.path ||
+    !(await lstat(dot)).isFile()
+  )
+    throw Error("Expected a linked checkout");
+  const link = await readFile(dot, "utf8");
+  if (!link.startsWith("gitdir: ")) throw Error("Missing checkout metadata");
+  const admin = resolve(row.path, link.slice(8).replace(/\r?\n$/, ""));
+  if (dirname(admin) !== join(common, "worktrees") || (await realpath(admin)) !== admin)
+    throw Error("Unexpected checkout metadata path");
+  const back = await readFile(join(admin, "gitdir"), "utf8");
+  if (resolve(admin, back.replace(/\r?\n$/, "")) !== dot) throw Error("Checkout metadata mismatch");
+  return admin;
+}
+
+export async function commonDir(project: string, signal: AbortSignal) {
+  return realpath(
+    (
+      await git(project, ["rev-parse", "--path-format=absolute", "--git-common-dir"], signal)
+    ).replace(/\r?\n$/, ""),
+  );
+}
+
+async function managed(row: Checkout, common: string) {
+  if (
+    row.main ||
+    !row.branch ||
+    !/^.+-dsh-[a-zA-Z0-9._-]+-[a-f0-9]{16}$/.test(basename(row.path)) ||
+    dirname(row.root) !== dirname(row.path)
+  )
+    return false;
+  try {
+    const file = join(await adminDir(row, common), markerName);
+    const info = await lstat(file);
+    return (
+      info.isFile() && info.size < 65536 && (await readFile(file, "utf8")) === markerValue(row)
+    );
+  } catch {
+    return false;
+  }
+}
 
 // Git lists the primary checkout first. NUL delimiters preserve spaces, quotes and
 // newlines in paths, including on hosts with core.quotePath enabled.
@@ -31,42 +127,20 @@ export function parseCheckouts(output: string): Checkout[] {
   return result;
 }
 
-async function discover(path: string, signal: AbortSignal): Promise<Checkout[]> {
+export async function discover(path: string, signal: AbortSignal): Promise<Checkout[]> {
   if (!isAbsolute(path)) return [];
   try {
     // Never discover a parent repository from a registered subdirectory.
     const marker = await lstat(join(path, ".git"));
     if (!marker.isFile() && !marker.isDirectory()) return [];
     const physical = normalize(await realpath(path));
-    const { stdout } = await execute(
-      "git",
-      [
-        "--no-pager",
-        "--no-optional-locks",
-        "-c",
-        "core.fsmonitor=false",
-        "worktree",
-        "list",
-        "--porcelain",
-        "-z",
-      ],
-      {
-        cwd: physical,
-        signal,
-        timeout: 4000,
-        maxBuffer: 1024 * 1024,
-        windowsHide: true,
-        // A host launched from a Git hook can inherit GIT_DIR, GIT_WORK_TREE, etc.
-        env: {
-          PATH: process.env.PATH,
-          HOME: process.env.HOME,
-          SystemRoot: process.env.SystemRoot,
-          GIT_TERMINAL_PROMPT: "0",
-        },
-      },
-    );
+    const stdout = await git(physical, ["worktree", "list", "--porcelain", "-z"], signal);
     const rows = parseCheckouts(stdout);
     if (!rows.some((row) => row.path === physical)) return [];
+    if (rows.length > 1) {
+      const common = await commonDir(physical, signal);
+      for (const row of rows) if (await managed(row, common)) row.managed = true;
+    }
     return rows;
   } catch {
     signal.throwIfAborted();

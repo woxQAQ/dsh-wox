@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState, useSyncExternalStore, useMemo, useEffect } from "react";
+import type { ReactNode } from "react";
 import type { Context } from "@deepseek-ai/cordis";
 import type { PropsRuntime, PropsRenderSlots } from "@deepseek-ai/dsh-client-ui-slots/client";
 import type { MainPanelId } from "@deepseek-ai/dsh-client-ui-layout/client";
@@ -15,12 +16,17 @@ import { css } from "./styles.ts";
 import { Layout, Pane, PaneBoundary } from "./Split.tsx";
 import { catalog, type TreeWorkspace } from "./catalog.ts";
 import { directory, same } from "./directory.ts";
+import { Project, archives, projectEn, projectZh } from "./Project.tsx";
 import { setupTerminal } from "./terminal.ts";
+import { browserEn, browserZh, setupBrowser } from "./Preview.tsx";
+import { reviewEn, reviewZh, setupReview } from "./Review.tsx";
+import { setupEn, setupZh, Setup } from "./Setup.tsx";
 import { TERMINAL_PANEL } from "./terminal-panel.tsx";
 import { overlayChildren, renderSessionPane, setupSessionPane } from "./session-pane.tsx";
 
 declare module "@deepseek-ai/dsh-client-ui-slots/client" {
   interface SlotMap {
+    "layout.center": { kind: "single"; scope: "root"; owner: { main: ReactNode } };
     "sidebar.workspaces.content": { kind: "single"; scope: "root" };
   }
   interface LocaleNamespaceMap {
@@ -50,6 +56,10 @@ const projectCss = `
 .wb-actions{display:flex;gap:4px}.wb-actions button:first-child{border:1px solid var(--dsw-alias-border-l3);justify-content:center}.wb-actions button:last-child{width:auto;font-size:17px}
 .wb-bar button:disabled{opacity:.35;cursor:default}`;
 const en = {
+  ...browserEn,
+  ...reviewEn,
+  ...setupEn,
+  ...projectEn,
   tabs: "Workspace tabs",
   previous: "Go back",
   next: "Go forward",
@@ -74,9 +84,14 @@ const en = {
   merge: "Merge this pane into main",
   back: "Move to main",
   resize: "Resize panes",
+  rotate: "Right-click or press Enter to switch split direction",
   side: "Secondary tabs",
 };
 const zh = {
+  ...browserZh,
+  ...reviewZh,
+  ...setupZh,
+  ...projectZh,
   tabs: "工作区标签页",
   previous: "后退",
   next: "前进",
@@ -101,9 +116,17 @@ const zh = {
   merge: "将此栏合并到主栏",
   back: "移回主栏",
   resize: "调整分屏大小",
+  rotate: "右键或按回车切换分屏方向",
   side: "副栏标签页",
 };
-const icons: Record<string, string> = { session: "◉", file: "◇", diff: "±", terminal: "›_" };
+const icons: Record<string, string> = {
+  browser: "◎",
+  review: "⑂",
+  session: "◉",
+  file: "◇",
+  diff: "±",
+  terminal: "›_",
+};
 export function apply(ctx: Context) {
   ctx.effect(() => ctx.locale.register("workbench", { en, zh }), "workbench locales");
   const translate = ctx.locale.bind("workbench");
@@ -115,6 +138,12 @@ export function apply(ctx: Context) {
     /* Private windows may disable storage. */
   }
   const wb = new WorkspaceTabs(() => ctx.layout.selectPanel(HOME), storage, t("missing"));
+  const review = setupReview(ctx, wb, t);
+  function refreshAll() {
+    review.refresh();
+    void roots.refresh();
+  }
+  const archive = archives(storage);
   const roots = directory(async (path) => (await ctx.workspaces.create({ path })).workspaceId);
   wb.resolveWorkspaceId = roots.resolve;
   ctx.effect(() => () => roots.dispose());
@@ -212,7 +241,6 @@ export function apply(ctx: Context) {
     useSyncExternalStore(wb.subscribe, wb.snapshot);
     const selected = projects.find((p) => same(wb.getWorkspace(), p));
     const failed = useSyncExternalStore(roots.subscribe, roots.failed);
-    const [closed, setClosed] = useState(new Set<string>());
     const groups = new Map<string, TreeWorkspace[]>();
     for (const project of projects) {
       const rows = groups.get(project.root) ?? [];
@@ -231,76 +259,64 @@ export function apply(ctx: Context) {
           >
             ＋ {t("session")}
           </button>
-          <button
-            title={t("refresh")}
-            aria-label={t("refresh")}
-            onClick={() => void roots.refresh()}
-          >
+          <button title={t("refresh")} aria-label={t("refresh")} onClick={refreshAll}>
             ↻
           </button>
         </div>
         {failed && <button onClick={() => void roots.refresh()}>{t("retry")}</button>}
         {!projects.length && <p>{loading ? "…" : t("empty")}</p>}
         {[...groups].map(([root, rows]) => (
-          <section key={root}>
-            <button
-              className="wb-project"
-              title={root}
-              aria-expanded={!closed.has(root)}
-              onClick={() => {
-                const next = new Set(closed);
-                if (!next.delete(root)) next.add(root);
-                setClosed(next);
-              }}
-            >
-              {closed.has(root) ? "▸" : "▾"} {rows[0]!.projectTitle}
-            </button>
-            {!closed.has(root) &&
-              rows.map((row) => {
-                const current = same(selected, row);
+          <Project
+            key={root}
+            rows={rows}
+            selected={selected}
+            choose={choose}
+            review={(row) => review.row(row, choose)}
+            setup={(row) => (
+              <Setup
+                key={JSON.stringify([row.id, row.path, row.branch])}
+                row={row}
+                t={t}
+                onFinish={refreshAll}
+              />
+            )}
+            archive={archive}
+            refresh={roots.refresh}
+            t={t}
+            render={(row) =>
+              row.sessionIds.map((id) => {
+                const session = sessions[id as SessionId];
+                const title = session?.displayTitle || wb.label(id) || t("session");
                 return (
-                  <div key={row.path} className="wb-checkout">
-                    <button
-                      title={row.path}
-                      aria-current={current || undefined}
-                      onClick={() => choose(row)}
-                    >
-                      <span aria-hidden>⑂</span>
-                      <span>{row.branch || row.path.split(/[\\/]/).pop() || row.path}</span>
-                      <small>{row.sessionIds.length}</small>
-                    </button>
-                    {current &&
-                      row.sessionIds.map((id) => {
-                        const session = sessions[id as SessionId];
-                        const title = session?.displayTitle || wb.label(id) || t("session");
-                        return (
-                          <button
-                            key={id}
-                            className="wb-chat"
-                            aria-current={
-                              (wb.getActive()?.kind === "session" && wb.getActive()?.key === id) ||
-                              undefined
-                            }
-                            title={title}
-                            onClick={() => {
-                              restoreTarget = undefined;
-                              ctx.uiWorkspace.openSession(id as SessionId);
-                            }}
-                          >
-                            <span>{session?.running ? "●" : wb.label(id) ? "✦" : "◦"}</span>
-                            <span>{title}</span>
-                          </button>
-                        );
-                      })}
-                  </div>
+                  <button
+                    key={id}
+                    className="wb-chat"
+                    aria-current={
+                      (wb.getActive()?.kind === "session" && wb.getActive()?.key === id) ||
+                      undefined
+                    }
+                    title={title}
+                    onClick={() => {
+                      restoreTarget = undefined;
+                      ctx.uiWorkspace.openSession(id as SessionId);
+                    }}
+                  >
+                    <span>{session?.running ? "●" : wb.label(id) ? "✦" : "◦"}</span>
+                    <span>{title}</span>
+                  </button>
                 );
-              })}
-          </section>
+              })
+            }
+          />
         ))}
       </div>
     );
   }
-  function Strip(runtime: PropsRuntime<"shell.overlay"> & PropsRenderSlots<"workbench.session">) {
+  const direct = !!ctx.slots.spec?.("layout.center");
+  function Strip(
+    runtime: PropsRuntime<"shell.overlay"> &
+      PropsRenderSlots<"workbench.session"> & { main?: ReactNode },
+  ) {
     const { usePanelInfo, useSessionStatus } = runtime;
     useSyncExternalStore(wb.subscribe, wb.snapshot);
     const key = useSyncExternalStore(current.subscribe, current.getSnapshot).key as
@@ -396,9 +412,10 @@ export function apply(ctx: Context) {
         document.removeEventListener("keydown", escape);
       };
     }, [menu]);
-    if (!w || !shown) return null;
+    if (!direct && (!w || !shown)) return null;
     const main = wb.getMainTabs();
     const renderGroup = (pane: string, width: number, parentWidth: number) => {
+      if (!w || !shown) return null;
       const primary = pane === "main";
       const side = primary ? null : wb.getSideActive(pane);
       const candidates = [
@@ -591,10 +608,13 @@ export function apply(ctx: Context) {
       );
     };
     return (
-      <div className="wb-grid">
+      <div className="wb-grid" data-integrated={direct || undefined}>
         <style>{css}</style>
         <Layout
-          key={JSON.stringify([w.id, w.path])}
+          integrated={direct}
+          rotateLabel={t("rotate")}
+          native={runtime.main}
+          ready={!!shown}
           wb={wb}
           label={t("resize")}
           render={renderGroup}
@@ -626,14 +646,19 @@ export function apply(ctx: Context) {
   );
   ctx.effect(() => ctx.reflect.provide("workbench", wb), "workbench service");
   ctx.effect(() => setupTerminal(ctx, wb), "terminal tabs");
+  ctx.effect(() => setupBrowser(ctx, wb, t), "browser tabs");
   ctx.effect(
     () =>
-      ctx.slots.inject("shell.overlay", () =>
-        ctx.slots.register(
-          { name: "shell.overlay", id: "dsh-workbench", children: overlayChildren },
-          Strip,
-        ),
-      ),
+      direct
+        ? ctx.slots.inject("layout.center", () =>
+            ctx.slots.register({ name: "layout.center", children: overlayChildren }, Strip),
+          )
+        : ctx.slots.inject("shell.overlay", () =>
+            ctx.slots.register(
+              { name: "shell.overlay", id: "dsh-workbench", children: overlayChildren },
+              Strip,
+            ),
+          ),
     "workspace tabs",
   );
   ctx.effect(() => setupSessionPane(ctx), "session pane");

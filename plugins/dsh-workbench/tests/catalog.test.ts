@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { catalog, type Checkout } from "../src/client/catalog.ts";
+import { archives, removable } from "../src/client/Project.tsx";
 
 const main = {
   workspaceId: "z",
@@ -25,6 +26,44 @@ const sessions = {
   other: { cwd: "/elsewhere/subfolder" },
   shared: { cwd: linked.path },
 };
+
+test("a session that entered a checkout after launch prevents its removal", () => {
+  const discovered = rows("z");
+  discovered[0]!.managed = true;
+  const result = catalog(
+    [main],
+    { owner: { cwd: main.path, projectionValues: { workingDirectory: linked.path } } },
+    [],
+    discovered,
+  );
+  const checkout = result[1]!;
+  expect(checkout.sessionIds).toEqual(["owner"]);
+  expect(removable(checkout)).toBe(false);
+  expect(removable({ ...checkout, sessionIds: [] })).toBe(true);
+  expect(removable({ ...checkout, sessionIds: [], registrationId: "other" })).toBe(false);
+  expect(removable({ ...checkout, sessionIds: [], managed: false })).toBe(false);
+});
+
+test("archive is local, survives reload, protects the main checkout and restores without mutating sessions", () => {
+  let saved = "";
+  const storage = {
+    getItem: () => saved,
+    setItem: (_: string, data: string) => {
+      saved = data;
+    },
+  };
+  const all = catalog([main], sessions, [], rows("z"));
+  const archive = archives(storage);
+  archive.set(all[0]!, true);
+  archive.set(all[1]!, true);
+  const restored = archives(storage);
+  expect(restored.has(all[0]!)).toBe(false);
+  expect(restored.has(all[1]!)).toBe(true);
+  expect(restored.has(all[2]!)).toBe(false);
+  restored.set(all[1]!, false);
+  expect(archives(storage).has(all[1]!)).toBe(false);
+  expect(all[1]!.sessionIds).toEqual(["nested", "shared"]);
+});
 
 test("one project per repository, one workspace per checkout, longest boundary assigns each session once", () => {
   const all = catalog([main, linked], sessions, ["gone"], [...rows("z"), ...rows("a")]);

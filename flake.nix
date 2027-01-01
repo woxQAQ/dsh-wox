@@ -47,6 +47,7 @@
         }:
         let
           mkDshPlugin = pkgs.callPackage ./nix/packages/mk-dsh-plugin.nix { inherit dsh supportedSystems; };
+          workbenchDsh = pkgs.callPackage ./nix/packages/dsh-layout.nix { upstream = dsh; };
           dsh-shell-viewer = pkgs.callPackage ./nix/packages/dsh-shell-viewer.nix { };
           lobeFileiconAssets = pkgs.callPackage ./nix/packages/lobe-fileicon-assets.nix { };
           plugins = pkgs.lib.mapAttrs mkDshPlugin {
@@ -126,8 +127,10 @@
         in
         plugins
         // {
-          inherit dsh dsh-shell-viewer;
-          dsh-desktop-entry = pkgs.callPackage ./nix/packages/dsh-desktop-entry.nix { inherit dsh; };
+          inherit dsh-shell-viewer;
+          dsh = workbenchDsh;
+          dsh-stock = dsh;
+          dsh-desktop-entry = pkgs.callPackage ./nix/packages/dsh-desktop-entry.nix { dsh = workbenchDsh; };
           default = plugins.dsh-shell;
         }
       );

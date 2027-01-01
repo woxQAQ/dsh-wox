@@ -3,6 +3,12 @@
 export const css = `
 [data-shell-overlay]:has(.wb-grid) ~ [data-shell-leading]{z-index:21}
 [data-shell-overlay] .wb-grid {position:absolute;inset:0;pointer-events:none}
+.wb-grid[data-integrated]{position:relative;flex:1;min-width:0;min-height:0;overflow:hidden}
+.wb-grid[data-integrated] .wb-primary{display:flex;flex-direction:column;min-height:0}
+.wb-grid[data-integrated] .wb-bar{flex:none;z-index:2}
+.wb-grid[data-integrated] .wb-primary:has(>.wb-bar){--dsh-frame-leading-clearance:0px}
+.wb-grid[data-integrated] .wb-primary>.wb-bar{padding-inline-start:var(--wb-leading,0px)}
+.wb-grid[data-integrated]{--wb-leading:var(--dsh-frame-leading-clearance,0px)}
 .wb-center,.wb-primary,.wb-side {position:absolute;min-width:0;min-height:0}
 .wb-primary,.wb-side {container-type:size}
 .wb-primary {z-index:2}

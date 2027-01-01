@@ -56,11 +56,19 @@ export function centerRect(grid: Rect, center: Rect, right: Rect): Rect {
     height: right.height,
   };
 }
-function useCenter() {
+function useCenter(integrated: boolean) {
   const ref = useRef<HTMLDivElement>(null);
   const [area, setArea] = useState<Rect>();
   useLayoutEffect(() => {
     const grid = ref.current?.closest(".wb-grid");
+    if (integrated && grid) {
+      const measure = () =>
+        setArea({ left: 0, top: 0, width: grid.clientWidth, height: grid.clientHeight });
+      measure();
+      const observer = new ResizeObserver(measure);
+      observer.observe(grid);
+      return () => observer.disconnect();
+    }
     const frame = grid?.closest("[data-shell-overlay]")?.parentElement;
     const right = frame?.querySelector(":scope > [data-rightbar-col]");
     const center = right?.previousElementSibling;
@@ -93,7 +101,7 @@ function useCenter() {
     ])
       if (el) observer.observe(el);
     return () => observer.disconnect();
-  }, []);
+  }, [integrated]);
   return { ref, area };
 }
 
@@ -141,22 +149,37 @@ export function arrange(root: LayoutNode, width: number, height: number, drag?: 
 
 export function Layout({
   wb,
+  integrated,
+  native,
+  ready,
+  rotateLabel,
   label,
   render,
 }: {
   wb: WorkspaceTabs;
+  integrated: boolean;
+  rotateLabel: string;
+  native: ReactNode;
+  ready: boolean;
   label: string;
   render: (paneId: string, width: number, parentWidth: number) => ReactNode;
 }) {
-  const { ref, area } = useCenter();
+  const { ref, area } = useCenter(integrated);
   const [drag, setDrag] = useState<Drag>();
-  const { panes, dividers } = arrange(wb.layout, area?.width ?? 0, area?.height ?? 0, drag);
+  const { panes, dividers } = arrange(
+    ready ? wb.layout : { kind: "leaf", id: "main" },
+    area?.width ?? 0,
+    area?.height ?? 0,
+    drag,
+  );
   const main = panes.get("main");
   return (
     <div ref={ref} className="wb-center" style={area}>
-      {area && main && (
+      {(integrated || area) && main && (
         <>
-          <style>{`:has(> [data-shell-overlay] .wb-grid) > :has(+ [data-rightbar-col]) {margin-top:${BAR}px;${dividers.length ? `width:${main.width}px;height:${Math.max(0, main.height - BAR)}px;box-sizing:border-box;align-self:start;justify-self:start;` : ""}}`}</style>
+          {!integrated && (
+            <style>{`:has(> [data-shell-overlay] .wb-grid) > :has(+ [data-rightbar-col]) {margin-top:${BAR}px;${dividers.length ? `width:${main.width}px;height:${Math.max(0, main.height - BAR)}px;box-sizing:border-box;align-self:start;justify-self:start;` : ""}}`}</style>
+          )}
           {[...panes].map(([id, box]) => (
             <div key={id} className={id === "main" ? "wb-primary" : "wb-side"} style={box}>
               {render(
@@ -164,6 +187,7 @@ export function Layout({
                 box.width,
                 dividers.find((d) => d.id === wb.parent(id)?.id)?.width ?? box.width,
               )}
+              {id === "main" && native}
             </div>
           ))}
           {dividers.map(({ id, down, ratio, min, max, left, top, width, height }) => {
@@ -188,13 +212,27 @@ export function Layout({
                     ? { left, top: top + height * ratio, width }
                     : { left: left + width * ratio, top, height }
                 }
-                aria-label={label}
+                aria-label={width >= 720 ? `${label} · ${rotateLabel}` : label}
+                title={width >= 720 ? rotateLabel : label}
+                aria-keyshortcuts={width >= 720 ? "Enter" : undefined}
+                onContextMenu={(event) => {
+                  if (width >= 720) {
+                    event.preventDefault();
+                    wb.resizeNode(id, ratio, down ? "right" : "down");
+                  }
+                }}
                 aria-orientation={down ? "horizontal" : "vertical"}
                 aria-valuemin={Math.round(min * 100)}
                 aria-valuemax={Math.round(max * 100)}
                 aria-valuenow={Math.round(ratio * 100)}
                 onDoubleClick={() => wb.resizeNode(id, 0.5)}
                 onKeyDown={(event) => {
+                  if (event.key === "Enter" && width >= 720) {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    wb.resizeNode(id, ratio, down ? "right" : "down");
+                    return;
+                  }
                   const keys = down ? ["ArrowUp", "ArrowDown"] : ["ArrowLeft", "ArrowRight"];
                   const next =
                     event.key === "Home"

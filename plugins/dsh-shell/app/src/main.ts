@@ -27,12 +27,14 @@ import {
   resolveExternalUrl,
   resolveProfileStorageKey,
   RETRY_IPC_CHANNEL,
+  PREVIEW_IPC_CHANNEL,
   sanitizeWindowBounds,
   TOGGLE_SETTINGS_SCRIPT,
   windowTitleForProfile,
   type WindowBounds,
 } from "./contract.ts";
 import { buildContextMenu, syncApplicationMenu, type ShellActions } from "./menu.ts";
+import { previewAccess } from "./preview.ts";
 
 const ALLOWED_PERMISSIONS = new Set([
   "media",
@@ -59,6 +61,7 @@ app.setPath(
 );
 
 let mainWindow: BrowserWindow | null = null;
+let reservePreview: ReturnType<typeof previewAccess> | undefined;
 let saveBoundsTimer: ReturnType<typeof setTimeout> | null = null;
 
 function windowStatePath(): string {
@@ -135,6 +138,7 @@ function createMainWindow(): BrowserWindow {
     autoHideMenuBar: process.platform !== "darwin",
     titleBarStyle: "default",
     webPreferences: {
+      webviewTag: targetOrigin !== null,
       preload: join(__dirname, "preload.cjs"),
       contextIsolation: true,
       nodeIntegration: false,
@@ -144,6 +148,8 @@ function createMainWindow(): BrowserWindow {
   });
 
   const wc = win.webContents;
+  if (targetOrigin)
+    reservePreview = previewAccess(wc, targetOrigin, (key) => session.fromPartition(key));
 
   const actions: ShellActions = {
     canGoBack: () => !win.isDestroyed() && wc.navigationHistory.canGoBack(),
@@ -218,7 +224,10 @@ function createMainWindow(): BrowserWindow {
     saveWindowBounds(win);
   });
   win.on("closed", () => {
-    if (mainWindow === win) mainWindow = null;
+    if (mainWindow === win) {
+      mainWindow = null;
+      reservePreview = undefined;
+    }
   });
 
   const pageCss = buildPageOverrideCss(process.platform);
@@ -310,6 +319,8 @@ function configurePermissions(): void {
     },
   );
 }
+
+ipcMain.handle(PREVIEW_IPC_CHANNEL, (event, value) => reservePreview?.(event, value) ?? null);
 
 ipcMain.on(RETRY_IPC_CHANNEL, (event) => {
   if (mainWindow === null || mainWindow.isDestroyed()) return;

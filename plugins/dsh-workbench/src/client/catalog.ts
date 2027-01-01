@@ -1,6 +1,7 @@
 import type { WorkspaceRef } from "../../../_shared/workbench.ts";
 
 export interface Checkout {
+  managed?: boolean;
   workspaceId: string;
   path: string;
   root: string;
@@ -9,6 +10,8 @@ export interface Checkout {
 }
 
 export interface TreeWorkspace extends WorkspaceRef {
+  git?: boolean;
+  managed?: boolean;
   projectTitle: string;
   root: string;
   branch: string;
@@ -45,7 +48,12 @@ interface Project {
 /** Group DSH registrations by Git repository, then partition each project's sessions by checkout. */
 export function catalog(
   items: readonly Registration[],
-  sessions: Readonly<Record<string, { cwd?: string } | undefined>>,
+  sessions: Readonly<
+    Record<
+      string,
+      { cwd?: string; projectionValues?: { workingDirectory?: string | null } } | undefined
+    >
+  >,
   archived: readonly string[],
   trees: readonly Checkout[],
 ): TreeWorkspace[] {
@@ -105,6 +113,8 @@ export function catalog(
       const registered = ordered.find((r) => key(r.path) === key(row.path));
       return {
         id: owner.workspaceId,
+        ...(discovered.has(key(row.path)) && { git: true }),
+        ...(row.managed && { managed: true }),
         projectPath: owner.path,
         projectTitle,
         path: row.path,
@@ -128,7 +138,7 @@ export function catalog(
       for (const id of item.sessionIds) {
         if (assigned.has(id)) continue;
         assigned.add(id);
-        const cwd = sessions[id]?.cwd;
+        const cwd = sessions[id]?.projectionValues?.workingDirectory ?? sessions[id]?.cwd;
         const workspace = (cwd && locate(cwd)) || fallback;
         workspace.sessionIds.push(id);
       }
