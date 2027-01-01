@@ -1,6 +1,8 @@
 import { expect, test } from "bun:test";
 import { Context } from "@deepseek-ai/cordis";
 import { apply } from "../src/client/index.ts";
+import { connectWorkbench } from "../src/client/workbench.ts";
+import type { LauncherItem, WorkspaceRef } from "../../_shared/workbench.ts";
 import type { AcpSessionClientStore } from "../src/client/store.ts";
 import {
   dismissPermission,
@@ -15,6 +17,65 @@ test("dismissing a prompt never records a persistent decision", () => {
 });
 
 const tick = () => new Promise<void>((done) => setImmediate(done));
+
+test("ACP launch resolves the selected worktree and ignores stale registration or session results", async () => {
+  const ctx = new Context();
+  const checkout = { id: "project", projectPath: "/project", path: "/tree-a" };
+  const sibling = { ...checkout, path: "/tree-b" };
+  let active = checkout;
+  const registered = Promise.withResolvers<string>();
+  const ready = Promise.withResolvers<LauncherItem>();
+  const opened: string[] = [];
+  const requests: unknown[] = [];
+  const workbench = {
+    getWorkspace: () => active,
+    registerSessionLabel: () => () => {},
+    registerLauncher: (item: LauncherItem) => {
+      ready.resolve(item);
+      return () => {};
+    },
+    resolveWorkspaceId: undefined as undefined | ((workspace: WorkspaceRef) => Promise<string>),
+  };
+  ctx.provide("workbench", workbench as never);
+  ctx.provide("sessions", {
+    refresh: async () => {},
+    list: { getSnapshot: () => ({ byId: {} }) },
+  } as never);
+  ctx.provide("uiWorkspace", { openSession: (id: string) => opened.push(id) } as never);
+  const dispose = connectWorkbench(ctx, {
+    fetch: async (url, init) => {
+      if (url === "/api/acp.agents")
+        return Response.json({ agents: [{ id: "fake", name: "Fake" }] });
+      expect(url).toBe("/api/acp.create");
+      requests.push(JSON.parse(init?.body as string));
+      if (requests.length === 2) active = sibling;
+      return Response.json({ sessionId: `session-${requests.length}` });
+    },
+  });
+  try {
+    const item = await ready.promise;
+    await expect(item.create(checkout)).rejects.toThrow("cannot register");
+    workbench.resolveWorkspaceId = async (workspace) => {
+      expect(workspace).toEqual(checkout);
+      return registered.promise;
+    };
+    const pending = item.create(checkout);
+    active = sibling;
+    registered.resolve("registered-a");
+    await pending;
+    await item.create(checkout);
+    expect(requests).toHaveLength(0);
+    active = checkout;
+    await item.create(checkout);
+    await item.create(checkout);
+    const payload = { agentId: "fake", workspaceId: "registered-a" };
+    expect(requests).toEqual([payload, payload]);
+    expect(opened).toEqual(["session-1"]);
+  } finally {
+    dispose();
+    await ctx.fiber.dispose();
+  }
+});
 
 test("stream only selected or running ACP sessions, including legacy switches and concurrent permissions", async () => {
   const originalFetch = globalThis.fetch;

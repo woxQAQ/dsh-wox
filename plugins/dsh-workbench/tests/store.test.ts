@@ -234,8 +234,84 @@ test("invalid split storage cannot hide the main tab or inject a layout value", 
   expect(store.getSideActive()).toBeNull();
   expect(store.direction).toBe("right");
   expect(store.ratio).toBe(0.5);
+  store.openSide(file("pane"));
   store.resize(-1);
   expect(store.ratio).toBe(0.25);
   store.resize(1);
   expect(store.ratio).toBe(0.75);
+});
+
+test("nested panes restore, move between siblings and collapse only their empty branch", () => {
+  const { wb, create } = fixture();
+  const x = file("x"),
+    y = file("y"),
+    z = file("z");
+  wb.openSide(x);
+  const first = wb.getSideIds()[0]!;
+  wb.open(y);
+  wb.split(y, "down", first);
+  const second = wb.getSideIds()[1]!;
+  wb.openSide(z, second);
+  const parent = wb.parent(first)!;
+  wb.resizeNode(parent.id, 0.36);
+  const reloaded = create();
+  reloaded.follow(a, session("1"), true, new Set(["1"]));
+  expect(reloaded.layout).toEqual(wb.layout);
+  expect(reloaded.getSideActive(second)).toEqual(z);
+  reloaded.move(identity(z), identity(x));
+  expect(reloaded.getSideActive(second)).toEqual(y);
+  expect(reloaded.getSideActive(first)).toEqual(z);
+  reloaded.close(y);
+  expect(reloaded.getSideIds()).toEqual([first]);
+  reloaded.merge(first);
+  expect(reloaded.getMainTabs()).toHaveLength(3);
+});
+
+test("history skips closed resources, discards forward branches and isolates sibling worktrees", () => {
+  const { wb } = fixture();
+  const x = file("x"),
+    y = file("y");
+  wb.open(x);
+  wb.open(y);
+  expect(wb.navigate(-1, false)).toBe(x);
+  expect(wb.getActive()).toBe(y);
+  wb.navigate(-1);
+  expect(wb.getActive()).toBe(x);
+  wb.navigate(1);
+  expect(wb.getActive()).toBe(y);
+  wb.close(x);
+  wb.navigate(-1);
+  expect(wb.getActive()).toEqual(session("1"));
+  wb.openSide(file("new"));
+  expect(wb.navigate(1, false)).toBeUndefined();
+  wb.browse({ ...a, path: "/linked" });
+  expect(wb.navigate(-1, false)).toBeUndefined();
+  expect(wb.getTabs()).toHaveLength(0);
+  wb.follow(a, session("1"), true, new Set(["1"]));
+  expect(wb.getSideActive()?.key).toBe("new");
+});
+
+test("legacy two-pane layout migrates without losing active selection", () => {
+  const { values, create } = fixture();
+  const key = [...values.keys()][0]!;
+  const s = session("1"),
+    x = file("x");
+  x.params.pinned = "1";
+  values.set(
+    key,
+    JSON.stringify({
+      tabs: [s, x],
+      active: identity(s),
+      target: "1",
+      side: [identity(x)],
+      sideActive: identity(x),
+      direction: "down",
+      ratio: 0.42,
+    }),
+  );
+  const wb = create();
+  wb.follow(a, s, true, new Set(["1"]));
+  expect(wb.direction).toBe("down");
+  expect(wb.ratio).toBe(0.42);
+  expect(wb.getSideActive()).toEqual(x);
 });

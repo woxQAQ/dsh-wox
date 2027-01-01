@@ -90,7 +90,7 @@ function fixture(deferred = false, main = false) {
       list: {
         getSnapshot: () => ({
           items: [{ workspaceId: ws.id, sessionIds: ["s1", "s2"] }],
-          archivedSessionIds: [],
+          archivedSessionIds: [] as string[],
         }),
         subscribe,
       },
@@ -128,6 +128,8 @@ function splitFixture() {
   tabs.openSide(tab);
   const load = (signal = new AbortController().signal) => panel.loadSide(tab, signal);
   return {
+    panel,
+    tab,
     load,
     ctx,
     calls,
@@ -139,6 +141,44 @@ function splitFixture() {
     },
   };
 }
+
+test("multiple panes retain independent terminals and only one may own a duplicated address", async () => {
+  const { panel, tab, ctx, calls, tabs, bindings, dispose } = splitFixture();
+  const other = { ...tab, key: "other", params: { ...tab.params, contentId: "other" } };
+  const alias = { ...tab, key: "alias" };
+  const panes = new Map([
+    ["left", tab],
+    ["right", other],
+    ["duplicate", alias],
+  ]);
+  Object.assign(tabs, {
+    getSideIds: () => [...panes.keys()],
+    getSideActive: (id = "left") => panes.get(id) ?? null,
+  });
+  bindings.add("s2:other");
+  ctx.sidebarRight.openTabs
+    .getSnapshot()
+    .push({ sessionId: "s2", id: "next", contentId: "other", kind: "terminal" });
+  const signal = new AbortController().signal;
+  const load = (id: string) => panel.loadSide(panes.get(id)!, signal, id);
+  const [left, right, duplicate] = await Promise.all([
+    load("left"),
+    load("right"),
+    load("duplicate"),
+  ]);
+  expect(left?.tabId).toBe("local");
+  expect(right?.tabId).toBe("next");
+  expect(right?.paneId).toBe("right");
+  expect(duplicate).toBeUndefined();
+  expect(calls).toEqual(["view:s2:local", "view:s2:next"]);
+  const stale = load("right");
+  panes.delete("right");
+  expect(await stale).toBeUndefined();
+  panes.delete("left");
+  expect((await load("duplicate"))?.tabId).toBe("local");
+  expect(calls).toHaveLength(3);
+  dispose();
+});
 
 test("side terminal retains the original chat and yields to the native dock of its owner", async () => {
   const { load, ctx, calls, tabs, bindings, dispose } = splitFixture();
@@ -245,5 +285,48 @@ test("switching workspace during retention cancels creation", async () => {
   await pending;
   expect(calls).toEqual([]);
   expect(tabs.launchers.size).toBe(1);
+  dispose();
+});
+
+test("checkout sessions may span registrations, but archived sessions cannot launch", async () => {
+  const { tabs, ctx, calls, dispose } = fixture(false, true);
+  const checkout = { ...ws, path: "/checkout", sessionIds: ["s1", "s2", "outside"] };
+  ctx.workspaces.list.getSnapshot = () => ({
+    items: [
+      { workspaceId: ws.id, sessionIds: ["s1"] },
+      { workspaceId: "checkout", sessionIds: ["s2", "outside"] },
+    ],
+    archivedSessionIds: ["outside"],
+  });
+  tabs.getWorkspace = () => checkout;
+  tabs.fail("");
+  const existing = [...tabs.launchers.values()].filter((item) => item.id.startsWith("terminal:"));
+  expect(existing).toHaveLength(1);
+  await existing[0]!.create(checkout);
+  expect(calls).toEqual(["view:s2:local", "panel:workbench.terminal"]);
+  dispose();
+});
+
+test("terminal launchers and retained operations are isolated by checkout and membership", async () => {
+  const { tabs, calls, dispose } = fixture(false, true);
+  let checkout = { ...ws, sessionIds: ["s1", "s2"] };
+  tabs.getWorkspace = () => checkout;
+  const old = [...tabs.launchers.values()].find((item) => item.id.startsWith("terminal:"))!;
+  const create = tabs.launchers.get("terminal.new")!;
+  const pending = create.create(checkout);
+  checkout = { ...checkout, path: "/other" };
+  tabs.fail("");
+  await pending;
+  await old.create(ws);
+  await expect(create.create(ws)).rejects.toThrow("session");
+  expect(calls).toEqual([]);
+  checkout = { ...checkout, sessionIds: ["s1"] };
+  tabs.fail("");
+  expect(tabs.launchers.size).toBe(1);
+  checkout = { ...checkout, sessionIds: ["s2"] };
+  tabs.fail("");
+  expect(tabs.launchers.size).toBe(2);
+  await expect(create.create(checkout)).rejects.toThrow("session");
+  expect(calls).toEqual([]);
   dispose();
 });

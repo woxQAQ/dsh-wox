@@ -4,7 +4,7 @@ import type {} from "@deepseek-ai/dsh-client-ui-sidebar-right/client";
 import type {} from "@deepseek-ai/dsh-client-ui-workspace/client";
 import type {} from "@deepseek-ai/dsh-client-locale/client";
 import type { SessionId } from "@deepseek-ai/dsh-session/types";
-import type { WorkbenchResource } from "../../../_shared/workbench.ts";
+import type { WorkbenchResource, WorkspaceRef } from "../../../_shared/workbench.ts";
 import type { WorkspaceTabs } from "./store.ts";
 import { terminalPanel } from "./terminal-panel.tsx";
 
@@ -53,14 +53,17 @@ function connect(ctx: Context, wb: WorkspaceTabs): () => void {
     },
   });
   const text = locale.bind("workbench.terminal");
+  const checkout = (workspace: WorkspaceRef | null) =>
+    JSON.stringify([workspace?.id, workspace?.path]);
   const members = () => {
-    const id = wb.getWorkspace()?.id;
+    const workspace = wb.getWorkspace();
+    const allowed = workspace?.sessionIds && new Set(workspace.sessionIds);
     const list = workspaces.list.getSnapshot();
-    return (
-      list.items
-        .find((w) => w.workspaceId === id)
-        ?.sessionIds.filter((s) => !list.archivedSessionIds.includes(s)) ?? []
-    );
+    // A checkout can combine sessions registered under distinct native workspace IDs.
+    const sessions = allowed
+      ? list.items.flatMap((item) => item.sessionIds.filter((id) => allowed.has(id)))
+      : (list.items.find((item) => item.workspaceId === workspace?.id)?.sessionIds ?? []);
+    return sessions.filter((id) => !list.archivedSessionIds.includes(id));
   };
   let pending: AbortController | undefined;
   const retain = async (
@@ -69,14 +72,14 @@ function connect(ctx: Context, wb: WorkspaceTabs): () => void {
   ) => {
     pending?.abort();
     const request = (pending = new AbortController());
-    const workspaceId = wb.getWorkspace()?.id;
+    const root = checkout(wb.getWorkspace());
     const signal = AbortSignal.any([request.signal, AbortSignal.timeout(10000)]);
     try {
       const release = await right.retain(sessionId, signal);
       try {
         if (
           !signal.aborted &&
-          wb.getWorkspace()?.id === workspaceId &&
+          checkout(wb.getWorkspace()) === root &&
           members().includes(sessionId)
         )
           await operation(signal);
@@ -94,16 +97,17 @@ function connect(ctx: Context, wb: WorkspaceTabs): () => void {
     ctx,
     wb,
     () => text("missing"),
-    (owner, contentId) => {
-      const active = [wb.getActive(), wb.getSideActive()].find(
-        (tab) =>
-          tab?.kind === "terminal" &&
-          tab.params.sessionId === owner &&
-          tab.params.contentId === contentId,
-      );
-      if (!active) return;
-      void launch(wb.getWorkspace()?.id, owner, active).catch((error) => {
-        if (active === wb.getActive() || active === wb.getSideActive()) wb.fail(error);
+    (owner, contentId, paneId) => {
+      const current = () => (paneId === undefined ? wb.getActive() : wb.getSideActive(paneId));
+      const active = current();
+      if (
+        active?.kind !== "terminal" ||
+        active.params.sessionId !== owner ||
+        active.params.contentId !== contentId
+      )
+        return;
+      void launch(wb.getWorkspace(), owner, () => current() === active).catch((error) => {
+        if (current() === active) wb.fail(error);
       });
     },
     members,
@@ -115,7 +119,7 @@ function connect(ctx: Context, wb: WorkspaceTabs): () => void {
       const sessionId = members().find((s) => s === tab.params.sessionId);
       if (!sessionId || !types.get("terminal")) throw new Error(text("missing"));
       await retain(sessionId, async (signal) => {
-        if (wb.getActive()?.key !== tab.key) return;
+        if (wb.getActive() !== tab) return;
         const found = right
           .tabsIn(sessionId)
           .find((t) => t.kind === "terminal" && t.contentId === tab.params.contentId);
@@ -136,8 +140,7 @@ function connect(ctx: Context, wb: WorkspaceTabs): () => void {
             signal.addEventListener("abort", finish, { once: true });
             finish();
           });
-          if (signal.aborted || wb.getActive()?.key !== tab.key || !members().includes(sessionId))
-            return;
+          if (signal.aborted || wb.getActive() !== tab || !members().includes(sessionId)) return;
         }
         right.focus(found.id, { reveal: true });
       });
@@ -155,17 +158,19 @@ function connect(ctx: Context, wb: WorkspaceTabs): () => void {
   });
   let launchers: (() => void)[] = [];
   let lastWorkspace: string | undefined;
+  let lastMembers: string | undefined;
   async function launch(
-    workspaceId: string | undefined,
+    workspace: WorkspaceRef | null,
     owner?: SessionId,
-    source?: WorkbenchResource,
+    sourceActive?: () => boolean,
   ) {
     const sessionId = members().find((id) => id === (owner ?? wb.getTargetSessionId()));
-    if (workspaceId !== wb.getWorkspace()?.id || !sessionId) throw new Error(text("session"));
+    if (!workspace || checkout(workspace) !== checkout(wb.getWorkspace()) || !sessionId)
+      throw new Error(text("session"));
     const active = wb.getActive();
     await retain(sessionId, () => {
       if (wb.getActive() !== active || sessionId !== (owner ?? wb.getTargetSessionId())) return;
-      if (source && source !== active && source !== wb.getSideActive()) return;
+      if (sourceActive && !sourceActive()) return;
       const id = right.openTabIn(
         sessionId,
         "terminal",
@@ -183,7 +188,10 @@ function connect(ctx: Context, wb: WorkspaceTabs): () => void {
     });
   }
   function refresh() {
-    lastWorkspace = wb.getWorkspace()?.id;
+    const root = checkout(wb.getWorkspace());
+    if (lastWorkspace !== undefined && root !== lastWorkspace) pending?.abort();
+    lastWorkspace = root;
+    lastMembers = JSON.stringify(wb.getWorkspace()?.sessionIds);
     for (const remove of launchers.splice(0)) remove();
     const type = types.get("terminal");
     if (!type) return;
@@ -192,7 +200,7 @@ function connect(ctx: Context, wb: WorkspaceTabs): () => void {
         id: "terminal.new",
         group: "tools",
         title: text("create"),
-        create: (workspace) => launch(workspace.id),
+        create: (workspace) => launch(workspace),
       }),
     );
     const sessions = new Set(members());
@@ -204,8 +212,13 @@ function connect(ctx: Context, wb: WorkspaceTabs): () => void {
           id: `terminal:${entry.key}`,
           group: "tools",
           title: entry.title,
-          create() {
-            if (members().includes(tab.sessionId)) wb.open(entry);
+          create(workspace) {
+            if (
+              checkout(workspace) === root &&
+              checkout(wb.getWorkspace()) === root &&
+              members().includes(tab.sessionId)
+            )
+              wb.open(entry);
           },
         }),
       );
@@ -217,8 +230,10 @@ function connect(ctx: Context, wb: WorkspaceTabs): () => void {
     workspaces.list.subscribe(refresh),
     locale.subscribe(refresh),
     wb.subscribe(() => {
-      if (wb.getWorkspace()?.id !== lastWorkspace) {
-        pending?.abort();
+      if (
+        checkout(wb.getWorkspace()) !== lastWorkspace ||
+        JSON.stringify(wb.getWorkspace()?.sessionIds) !== lastMembers
+      ) {
         refresh();
       }
     }),

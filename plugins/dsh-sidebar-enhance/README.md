@@ -42,6 +42,18 @@ flowchart LR
 
 ## Extending the Left Sidebar
 
+### Replace the Workspaces menu
+
+Register `sidebar.workspaces.content` to replace the default new-session row and project browser inside the existing Workspaces section. This single root slot receives no owner props. Its host is a flex column with limited height, so provide scrolling in the menu component. The header keeps **Manage projects** and **Back** available. Native search also opens project management. Removing the registration restores the native view.
+
+```ts
+ctx.slots.inject("sidebar.workspaces.content", () =>
+  ctx.slots.register({ name: "sidebar.workspaces.content" }, WorktreeMenu),
+);
+```
+
+### Add a section
+
 Other plugins can attach new functional zones without touching `dsh-sidebar-enhance` core logic via two complementary tracks:
 
 ### Track 1: Zero-Coupling Declarative Slots (`ctx.slots`)

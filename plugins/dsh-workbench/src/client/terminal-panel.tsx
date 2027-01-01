@@ -29,6 +29,7 @@ function nativeSeat(ctx: Context) {
 }
 
 interface Selection {
+  paneId?: string | undefined;
   sessionId: SessionId;
   tabId: string;
   contentId: string;
@@ -48,7 +49,7 @@ export function terminalPanel(
   ctx: Context,
   wb: WorkspaceTabs,
   missing: () => string,
-  newTerminal: (owner: SessionId, contentId: string) => void,
+  newTerminal: (owner: SessionId, contentId: string, paneId?: string) => void,
   members: () => readonly SessionId[],
 ) {
   const right = ctx.sidebarRight;
@@ -77,7 +78,9 @@ export function terminalPanel(
           tab: {
             id: tabId,
             visible: true,
-            actions: { openTab: () => newTerminal(selected.sessionId, selected.contentId) },
+            actions: {
+              openTab: () => newTerminal(selected.sessionId, selected.contentId, selected.paneId),
+            },
           },
         })}
         t={ctx.locale.bind("sidebarTerminal") as BodyProps["t"]}
@@ -121,6 +124,7 @@ export function terminalPanel(
     const active = wb.getActive();
     if (
       active?.kind !== "terminal" ||
+      !members().includes(selection.sessionId) ||
       active.params.sessionId !== selection.sessionId ||
       active.params.contentId !== selection.contentId ||
       !right.openTabs
@@ -158,15 +162,36 @@ export function terminalPanel(
     const model = injected.view(tabId);
     return { sessionId, tabId, contentId, model, Body: entry.component as Selection["Body"] };
   }
-  async function loadSide(tab: WorkbenchResource, signal: AbortSignal) {
+  // A restored layout can contain different resource keys for the same native
+  // occurrence. Only the first visible pane can own its acknowledgement stream.
+  function ownsSide(tab: WorkbenchResource, paneId?: string) {
+    if (wb.getSideActive(paneId) !== tab || !members().some((id) => id === tab.params.sessionId))
+      return false;
+    const same = (other: WorkbenchResource | null) =>
+      other?.kind === "terminal" &&
+      other.params.sessionId === tab.params.sessionId &&
+      other.params.contentId === tab.params.contentId;
+    if (same(wb.getActive())) return false;
+    if (paneId === undefined) return true;
+    return wb.getSideIds().find((id) => same(wb.getSideActive(id))) === paneId;
+  }
+  async function loadSide(tab: WorkbenchResource, signal: AbortSignal, paneId?: string) {
+    const workspace = wb.getWorkspace();
     const sessionId = members().find((id) => id === tab.params.sessionId);
-    if (!sessionId || right.mounted.getSnapshot() === sessionId || wb.getSideActive() !== tab)
+    if (
+      signal.aborted ||
+      !sessionId ||
+      right.mounted.getSnapshot() === sessionId ||
+      !ownsSide(tab, paneId)
+    )
       return;
     const release = await right.retain(sessionId, signal);
     try {
       if (
         signal.aborted ||
-        wb.getSideActive() !== tab ||
+        wb.getWorkspace()?.id !== workspace?.id ||
+        wb.getWorkspace()?.path !== workspace?.path ||
+        !ownsSide(tab, paneId) ||
         !members().includes(sessionId) ||
         right.mounted.getSnapshot() === sessionId
       )
@@ -174,12 +199,24 @@ export function terminalPanel(
       const found = right
         .tabsIn(sessionId)
         .find((t) => t.kind === "terminal" && t.contentId === tab.params.contentId);
-      if (found) return resolve(sessionId, found.id, found.contentId, false);
+      if (found) {
+        const selected = resolve(sessionId, found.id, found.contentId, false);
+        if (selected) return { ...selected, paneId };
+      }
     } finally {
       release();
     }
   }
-  function Side({ tab, useTheme }: { tab: WorkbenchResource; useTheme: ThemeHook }) {
+  function Side({
+    tab,
+    useTheme,
+    paneId,
+  }: {
+    tab: WorkbenchResource;
+    useTheme: ThemeHook;
+    paneId: string | undefined;
+  }) {
+    const owns = useSyncExternalStore(wb.subscribe, () => ownsSide(tab, paneId));
     const mounted = useSyncExternalStore(right.mounted.subscribe, right.mounted.getSnapshot);
     const main = useSyncExternalStore(subscribe, snapshot);
     // The selected native tab can remain mounted even in a collapsed dock.
@@ -196,9 +233,13 @@ export function terminalPanel(
     const [selected, setSelected] = useState<Selection | null>();
     useEffect(() => {
       setSelected(undefined);
-      if (conflict || !component) return;
+      if (!owns || conflict || !component) return;
       const request = new AbortController();
-      void loadSide(tab, AbortSignal.any([request.signal, AbortSignal.timeout(10000)])).then(
+      void loadSide(
+        tab,
+        AbortSignal.any([request.signal, AbortSignal.timeout(10000)]),
+        paneId,
+      ).then(
         (value) => {
           if (!request.signal.aborted) setSelected(value ?? null);
         },
@@ -207,7 +248,8 @@ export function terminalPanel(
         },
       );
       return () => request.abort();
-    }, [tab, conflict, component]);
+    }, [tab, conflict, component, paneId, owns]);
+    if (!owns) return <p role="status">{missing()}</p>;
     const active = wb.getActive();
     if (conflict || !component)
       return (
@@ -216,7 +258,7 @@ export function terminalPanel(
             active?.kind === "session" &&
             active.key === tab.params.sessionId &&
             !!wb.rendererFor(active) && (
-              <button type="button" onClick={() => wb.swapSessionAndTerminal()}>
+              <button type="button" onClick={() => wb.swapSessionAndTerminal(paneId)}>
                 {ctx.locale.bind("workbench.terminal")("swap")}
               </button>
             )}
@@ -240,10 +282,11 @@ export function terminalPanel(
   }
   return {
     loadSide,
-    renderPane(tab: WorkbenchResource, runtime: unknown) {
+    renderPane(tab: WorkbenchResource, runtime: unknown, paneId?: string) {
       return (
         <Side
-          key={tab.key}
+          key={JSON.stringify([paneId, tab.key, tab.params.sessionId, tab.params.contentId])}
+          paneId={paneId}
           tab={tab}
           useTheme={(runtime as PropsRuntime<"shell.overlay">).useTheme}
         />

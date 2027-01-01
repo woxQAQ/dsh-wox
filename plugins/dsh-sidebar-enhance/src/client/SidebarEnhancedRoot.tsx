@@ -55,6 +55,7 @@ export const SidebarEnhancedRoot = memo(function SidebarEnhancedRoot({
   usePanelTrailingIds,
   useSectionBadgeIds,
   useHasToggleBadge,
+  useHasWorkspaceContent,
   useShortcuts,
   usePanelInfo,
   t,
@@ -68,6 +69,7 @@ export const SidebarEnhancedRoot = memo(function SidebarEnhancedRoot({
   const panelTrailingIds = usePanelTrailingIds((ids) => ids);
   const sectionBadgeIds = useSectionBadgeIds((ids) => ids);
   const hasToggleBadge = useHasToggleBadge((present) => present);
+  const hasWorkspaceContent = useHasWorkspaceContent((present) => present);
   const activeMainPanelId = usePanelInfo((info) => info.activePanelId);
   const shortcut = useShortcuts((rows) => rows.find((row) => row.id === "sidebar.left.toggle"));
   const newShortcut = useShortcuts((rows) => rows.find((row) => row.id === "session.new"));
@@ -305,6 +307,7 @@ export const SidebarEnhancedRoot = memo(function SidebarEnhancedRoot({
           activePaneSectionId={sidebarState.activePaneSectionId}
           drawer={drawer}
           canStartSession={canStartSession}
+          hasWorkspaceContent={hasWorkspaceContent}
           sectionHookContext={sectionHookContext}
           toggleShortcutKeys={shortcut?.keys}
           toggleShortcutAria={shortcut?.aria}

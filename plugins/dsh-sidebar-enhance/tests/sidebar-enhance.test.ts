@@ -591,6 +591,7 @@ describe("Built plugin bundle & DSH manifest verification", () => {
       "sidebar.settings",
       "sidebar.toggle.badge",
       "sidebar.workspaces",
+      "sidebar.workspaces.content",
     ]);
     expect(registeredSlots.some((s) => s.name === "shell.leading")).toBe(true);
 
@@ -600,11 +601,24 @@ describe("Built plugin bundle & DSH manifest verification", () => {
         panelTrailingIds: { getSnapshot: () => ReadonlySet<string> };
         sectionBadgeIds: { getSnapshot: () => ReadonlySet<string> };
         hasToggleBadge: { getSnapshot: () => boolean };
+        hasWorkspaceContent: { getSnapshot: () => boolean; subscribe(fn: () => void): () => void };
       };
     };
     expect(injected.hooks.panelTrailingIds.getSnapshot().size).toBe(0);
     expect(injected.hooks.sectionBadgeIds.getSnapshot().size).toBe(0);
     expect(injected.hooks.hasToggleBadge.getSnapshot()).toBe(false);
+    const key = "sidebar.workspaces.content";
+    expect(sidebarReg!.children?.[key]).toEqual({ kind: "single", scope: "root" });
+    const content = injected.hooks.hasWorkspaceContent;
+    const changes = [content.getSnapshot()];
+    const off = content.subscribe(() => changes.push(content.getSnapshot()));
+    slotEntries.set(key, [{ options: {} }]);
+    emitSlot(key);
+    slotEntries.delete(key);
+    emitSlot(key);
+    off();
+    emitSlot(key);
+    expect(changes).toEqual([false, true, false]);
 
     slotEntries.set("sidebar.panellist.trailing", [{ options: { id: "schedules" } }]);
     emitSlot("sidebar.panellist.trailing");

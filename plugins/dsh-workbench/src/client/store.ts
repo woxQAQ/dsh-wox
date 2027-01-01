@@ -7,14 +7,11 @@ import type {
 } from "../../../_shared/workbench.ts";
 
 export const identity = ({ kind, key }: Resource) => JSON.stringify([kind, key]);
-export type Direction = "right" | "down";
-export const clampRatio = (value: number) =>
-  Number.isFinite(value) ? Math.min(0.75, Math.max(0.25, value)) : 0.5;
+import { Navigation, Panes, type Direction } from "./layout.ts";
+export { clampRatio, type Direction, type LayoutNode } from "./layout.ts";
 interface Group {
-  side: Set<string>;
-  sideActive: string | null;
-  direction: Direction;
-  ratio: number;
+  panes: Panes;
+  history: Navigation;
   tabs: Resource[];
   active: string | null;
   target: string | null;
@@ -22,10 +19,8 @@ interface Group {
   previews: Set<string>;
 }
 const empty = (): Group => ({
-  side: new Set(),
-  sideActive: null,
-  direction: "right",
-  ratio: 0.5,
+  panes: new Panes(),
+  history: new Navigation(),
   tabs: [],
   active: null,
   target: null,
@@ -70,73 +65,113 @@ export class WorkspaceTabs implements Workbench {
   };
   snapshot = () => this.revision;
   getWorkspace = () => this.workspace;
+  resolveWorkspaceId?: (workspace: WorkspaceRef) => Promise<string>;
+  updateWorkspace(w: WorkspaceRef) {
+    if (
+      this.workspace &&
+      this.key(this.workspace) === this.key(w) &&
+      JSON.stringify(this.workspace) !== JSON.stringify(w)
+    ) {
+      this.workspace = w;
+      this.emit();
+    }
+  }
   getTargetSessionId = () => this.group.target;
   getTabs = (): readonly Resource[] => this.group.tabs;
-  getMainTabs = () => this.group.tabs.filter((t) => !this.group.side.has(identity(t)));
-  getSideTabs = () => this.group.tabs.filter((t) => this.group.side.has(identity(t)));
-  getSideActive = () =>
-    this.getSideTabs().find((t) => identity(t) === this.group.sideActive) ?? null;
+  get layout() {
+    return this.group.panes.root;
+  }
+  getSideIds = () => this.group.panes.ids();
+  getMainTabs = () => this.group.tabs.filter((t) => !this.group.panes.owners.has(identity(t)));
+  getSideTabs = (pane?: string) =>
+    this.group.tabs.filter((t) => {
+      const owner = this.group.panes.owners.get(identity(t));
+      return owner !== undefined && (!pane || pane === owner);
+    });
+  getSideActive = (pane = this.getSideIds()[0]) =>
+    pane
+      ? (this.group.tabs.find((t) => identity(t) === this.group.panes.selected.get(pane)) ?? null)
+      : null;
+  parent(id: string) {
+    return this.group.panes.parent(id);
+  }
   get direction() {
-    return this.group.direction;
+    return this.layout.kind === "split" ? this.layout.direction : "right";
   }
   get ratio() {
-    return this.group.ratio;
+    return this.layout.kind === "split" ? this.layout.ratio : 0.5;
   }
   rendererFor(r: Resource) {
     return this.providers.get(r.kind)?.renderPane;
   }
-  openSide(r: Resource) {
+  openSide(r: Resource, pane = this.getSideIds()[0]) {
+    if (pane && !this.getSideIds().includes(pane)) return;
     if (!this.workspace || !this.rendererFor(r) || !this.getMainTabs().length) return;
     const existing = this.group.tabs.find((t) => identity(t) === identity(r));
     if (existing) {
-      if (this.group.side.has(identity(r))) this.selectSide(existing);
+      if (this.group.panes.owners.has(identity(r))) this.selectSide(existing);
       else if (existing !== this.getActive()) this.activate(existing);
       return;
     }
     if (r.kind === "file") r.params.pinned = "1";
     this.group.tabs.push(r);
-    this.split(r);
+    this.place(r, pane ?? this.group.panes.add("main", "right")!);
   }
   private cleanSide() {
-    const g = this.group,
-      side = this.getSideTabs();
-    g.side = new Set(side.map(identity));
-    if (!g.sideActive || !g.side.has(g.sideActive))
-      g.sideActive = side.length ? identity(side[0]!) : null;
+    this.group.panes.clean(new Set(this.group.tabs.map(identity)));
   }
   selectSide(r: Resource) {
-    if (!this.group.side.has(identity(r))) return;
-    this.group.sideActive = identity(r);
+    const owner = this.group.panes.owners.get(identity(r));
+    if (!owner) return;
+    this.group.panes.put(identity(r), owner);
+    this.group.history.visit(identity(r));
     this.commit();
   }
-  split(r: Resource, direction = this.direction) {
-    const main = this.getMainTabs();
-    if (!this.rendererFor(r) || main.length < 2 || !main.includes(r)) return;
+  split(r: Resource, direction: Direction = this.direction, at = "main") {
+    const source = this.group.panes.owners.get(identity(r)) ?? "main";
+    if (
+      !this.rendererFor(r) ||
+      !this.group.tabs.includes(r) ||
+      (source === "main"
+        ? this.getMainTabs().length < 2
+        : source === at && this.getSideTabs(source).length < 2)
+    )
+      return;
+    const pane = this.group.panes.add(at, direction);
+    if (pane) this.place(r, pane);
+  }
+  private place(r: Resource, pane: string) {
     this.pin(r);
     const g = this.group;
-    g.side.add(identity(r));
-    g.sideActive = identity(r);
-    g.direction = direction;
-    if (g.active === g.sideActive) {
+    g.panes.put(identity(r), pane);
+    this.cleanSide();
+    if (g.active === identity(r)) {
       const remaining = this.getMainTabs();
       this.activate(
         remaining.find((t) => t.kind === "session" && t.key === g.target) ?? remaining[0]!,
       );
-    } else this.commit();
+    } else this.selectSide(r);
   }
-  resize(ratio: number, direction = this.direction) {
-    this.group.ratio = clampRatio(ratio);
-    this.group.direction = direction;
+  resize(ratio: number, direction: Direction = this.direction) {
+    this.resizeNode(this.layout.id, ratio, direction);
+  }
+  resizeNode(id: string, ratio: number, direction?: Direction) {
+    this.group.panes.resize(id, ratio, direction);
     this.commit();
   }
-  merge() {
-    this.group.side.clear();
-    this.group.sideActive = null;
+  merge(pane?: string) {
+    if (!pane) this.group.panes = new Panes();
+    else {
+      for (const r of this.getSideTabs(pane)) this.group.panes.owners.delete(identity(r));
+      this.cleanSide();
+    }
+    const active = this.getActive();
+    if (active) this.group.history.visit(identity(active));
     this.commit();
   }
-  swapSessionAndTerminal() {
+  swapSessionAndTerminal(pane = this.getSideIds()[0]) {
     const chat = this.getActive(),
-      terminal = this.getSideActive();
+      terminal = this.getSideActive(pane);
     if (
       chat?.kind !== "session" ||
       terminal?.kind !== "terminal" ||
@@ -144,8 +179,7 @@ export class WorkspaceTabs implements Workbench {
       !this.rendererFor(chat)
     )
       return;
-    this.group.side.add(identity(chat));
-    this.group.sideActive = identity(chat);
+    this.group.panes.put(identity(chat), pane!);
     this.activate(terminal);
   }
   getActive = () => this.group.tabs.find((t) => identity(t) === this.group.active) ?? null;
@@ -185,20 +219,11 @@ export class WorkspaceTabs implements Workbench {
         }
         g.active = seen.has(data.active) ? data.active : null;
         g.target = typeof data.target === "string" ? data.target : null;
-        g.direction = data.direction === "down" ? "down" : "right";
-        g.ratio = clampRatio(data.ratio);
-        if (Array.isArray(data.side)) {
-          g.side = new Set<string>(
-            data.side.filter(
-              (id: unknown) =>
-                typeof id === "string" && seen.has(id) && id !== g.active && !g.previews.has(id),
-            ),
-          );
-          if (g.side.size === g.tabs.length) g.side.clear();
-          g.sideActive = g.side.has(data.sideActive)
-            ? data.sideActive
-            : (g.side.values().next().value ?? null);
-        }
+        g.panes = Panes.restore(
+          data,
+          new Set([...seen].filter((k) => k !== g.active && !g.previews.has(k))),
+        );
+        if (g.panes.owners.size === g.tabs.length) g.panes = new Panes();
       }
     } catch {
       /* Storage can be unavailable or left over from an interrupted upgrade. */
@@ -208,11 +233,11 @@ export class WorkspaceTabs implements Workbench {
   }
   private commit() {
     if (this.workspace) {
-      const { tabs, active, target, side, sideActive, direction, ratio } = this.group;
+      const { tabs, active, target, panes } = this.group;
       try {
         this.storage?.setItem(
           this.key(this.workspace),
-          JSON.stringify({ tabs, active, target, side: [...side], sideActive, direction, ratio }),
+          JSON.stringify({ tabs, active, target, panes }),
         );
       } catch {
         /* Keep the live workspace usable when storage is full. */
@@ -222,6 +247,13 @@ export class WorkspaceTabs implements Workbench {
   }
   savedTarget(w: WorkspaceRef) {
     return this.load(w).target;
+  }
+  detach() {
+    this.activation++;
+    this.group = empty();
+    this.workspace = null;
+    this.error = "";
+    this.emit();
   }
   browse(w: WorkspaceRef) {
     this.workspace = w;
@@ -355,7 +387,8 @@ export class WorkspaceTabs implements Workbench {
     else this.commit();
   }
   activate(r: Resource, observed = false) {
-    if (this.group.side.delete(identity(r))) this.cleanSide();
+    if (this.group.panes.owners.delete(identity(r))) this.cleanSide();
+    this.group.history.visit(identity(r));
     const token = ++this.activation;
     this.error = "";
     this.group.active = identity(r);
@@ -382,7 +415,8 @@ export class WorkspaceTabs implements Workbench {
     }
   }
   pin(r: Resource) {
-    if (!this.group.previews.delete(identity(r))) return;
+    if (!this.group.previews.delete(identity(r)) && !(r.kind === "file" && r.params.pinned === "0"))
+      return;
     if (r.kind === "file") r.params.pinned = "1";
     this.providers.get(r.kind)?.pin?.(r);
     this.commit();
@@ -392,12 +426,18 @@ export class WorkspaceTabs implements Workbench {
     const a = tabs.findIndex((r) => identity(r) === from),
       b = tabs.findIndex((r) => identity(r) === to);
     if (a < 0 || b < 0 || a === b) return;
-    if (this.group.side.has(from) !== this.group.side.has(to)) {
-      if (this.group.side.has(to)) this.split(tabs[a]!);
-      else this.activate(tabs[a]!);
-      if (this.group.side.has(from) !== this.group.side.has(to)) return;
-    }
+    const owners = this.group.panes.owners,
+      source = owners.get(from),
+      dest = owners.get(to),
+      tab = tabs[a]!;
+    if (
+      source !== dest &&
+      dest &&
+      (!this.rendererFor(tab) || (!source && this.getMainTabs().length < 2))
+    )
+      return;
     tabs.splice(b, 0, ...tabs.splice(a, 1));
+    if (source !== dest) return dest ? this.place(tab, dest) : this.activate(tab);
     this.commit();
   }
   close(r: Resource) {
@@ -416,7 +456,7 @@ export class WorkspaceTabs implements Workbench {
       return;
     }
     const next =
-      g.tabs.slice(index).find((t) => !g.side.has(identity(t))) ??
+      g.tabs.slice(index).find((t) => !g.panes.owners.has(identity(t))) ??
       this.getMainTabs().at(-1) ??
       this.getSideActive();
     if (next) this.activate(next);
@@ -431,5 +471,19 @@ export class WorkspaceTabs implements Workbench {
   reopen() {
     const r = this.group.closed.shift();
     if (r) this.open(r, { preview: r.kind === "file" && r.params.pinned === "0" });
+  }
+  navigate(delta: 1 | -1, apply = true) {
+    const g = this.group;
+    const key = g.history.step(
+      delta,
+      (k) => g.tabs.some((t) => identity(t) === k && this.providers.has(t.kind)),
+      apply,
+    );
+    const tab = g.tabs.find((t) => identity(t) === key);
+    if (tab && apply) {
+      if (g.panes.owners.has(key!)) this.selectSide(tab);
+      else this.activate(tab);
+    }
+    return tab;
   }
 }

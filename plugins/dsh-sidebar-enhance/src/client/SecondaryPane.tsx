@@ -9,7 +9,7 @@
  *   and the keyed `sidebar.section.panel` body.
  */
 
-import { memo, useMemo } from "react";
+import { memo, useMemo, useState, useEffect } from "react";
 import type { PropsLocale, PropsRenderSlots } from "@deepseek-ai/dsh-client-ui-slots/client";
 import type { SidebarSectionHookContext } from "@deepseek-ai/dsh-client-ui-sidebar/client";
 import {
@@ -30,6 +30,7 @@ export interface SecondaryPaneProps
       | "sidebar.brand.name"
       | "sidebar.session.action"
       | "sidebar.workspaces"
+      | "sidebar.workspaces.content"
       | "sidebar.section.panel"
       | "sidebar.section.header.action"
     >,
@@ -40,6 +41,7 @@ export interface SecondaryPaneProps
   readonly activePaneSectionId: SidebarSectionId;
   readonly drawer: boolean;
   readonly canStartSession: boolean;
+  readonly hasWorkspaceContent: boolean;
   readonly sectionHookContext: SidebarSectionHookContext;
   readonly toggleShortcutKeys?: readonly string[] | undefined;
   readonly toggleShortcutAria?: string | undefined;
@@ -60,6 +62,7 @@ export const SecondaryPane = memo(function SecondaryPane({
   activePaneSectionId,
   drawer,
   canStartSession,
+  hasWorkspaceContent,
   sectionHookContext,
   toggleShortcutKeys,
   toggleShortcutAria,
@@ -75,6 +78,12 @@ export const SecondaryPane = memo(function SecondaryPane({
   t,
 }: SecondaryPaneProps) {
   const isWorkspaces = activePaneSectionId === WORKSPACES_SECTION_ID;
+  const [managing, setManaging] = useState(false);
+  useEffect(() => {
+    if (!hasWorkspaceContent) setManaging(false);
+  }, [hasWorkspaceContent]);
+  const showCustom = hasWorkspaceContent && !managing;
+  const hideNative = !isWorkspaces || showCustom;
   const headerTitle = activeSection?.label ?? t("section.workspaces");
 
   const brandNameOpts = useMemo(
@@ -83,8 +92,16 @@ export const SecondaryPane = memo(function SecondaryPane({
   );
 
   const workspacesOwnerProps = useMemo(
-    () => ({ wide: true, collapsed, expandSidebar: onExpandWorkspaces }),
-    [collapsed, onExpandWorkspaces],
+    () => ({
+      wide: true,
+      collapsed: collapsed || hideNative,
+      // The stock search shortcut requests expansion when its input is inert.
+      expandSidebar: () => {
+        if (hasWorkspaceContent) setManaging(true);
+        onExpandWorkspaces();
+      },
+    }),
+    [collapsed, hideNative, hasWorkspaceContent, onExpandWorkspaces],
   );
 
   const workspacesRenderOpts = useMemo(
@@ -136,6 +153,15 @@ export const SecondaryPane = memo(function SecondaryPane({
           )}
         </div>
         <div className="dse-pane-header-actions">
+          {isWorkspaces && hasWorkspaceContent && (
+            <button
+              type="button"
+              className="dse-icon-btn dse-manage-btn"
+              onClick={() => setManaging(!managing)}
+            >
+              {managing ? t("section.back") : t("section.manage")}
+            </button>
+          )}
           {!isWorkspaces &&
             renderSlot("sidebar.section.header.action", { sectionId: activePaneSectionId })}
           <Tooltip label={t("toggle.collapse")} shortcutKeys={toggleShortcutKeys} side="bottom">
@@ -158,8 +184,9 @@ export const SecondaryPane = memo(function SecondaryPane({
           ordering, scroll position & Mod+K search survive without cold remounts */}
       <div
         className="dse-pane-workspaces"
-        hidden={!isWorkspaces}
-        aria-hidden={!isWorkspaces || undefined}
+        hidden={hideNative}
+        inert={hideNative}
+        aria-hidden={hideNative || undefined}
       >
         {canStartSession && (
           <div className="dse-new-session-row">
@@ -176,6 +203,16 @@ export const SecondaryPane = memo(function SecondaryPane({
           <span className="dse-scroll-fade" aria-hidden="true" />
         </div>
       </div>
+
+      {hasWorkspaceContent && (
+        <div
+          className="dse-pane-workspaces"
+          hidden={!isWorkspaces || !showCustom}
+          inert={!isWorkspaces || !showCustom}
+        >
+          {renderSlot("sidebar.workspaces.content", EMPTY_OWNER)}
+        </div>
+      )}
 
       {!isWorkspaces && (
         <div

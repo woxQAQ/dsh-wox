@@ -126,6 +126,8 @@ export interface ForgeQuoteContext {
 
 /** Transport abstraction separating Session-bound RPC from PR Review detail RPC. */
 export interface ForgeChangesTransport extends ForgeReviewRpc {
+  /** A retained action (including an undo toast) may outlive its workspace or pane. */
+  readonly isCurrent?: () => boolean;
   readonly localDiff?: (
     scope: ForgeLocalScope,
     signal?: AbortSignal,
@@ -621,7 +623,13 @@ export function ForgeChangesView(props: ForgeChangesViewProps): ReactNode {
 
   const runLocalWrite = useCallback(
     async (kind: "stage" | "unstage" | "restore", filesToWrite: readonly ForgeDiffFile[]) => {
-      if (writing || filesToWrite.length === 0 || transport.localWrite === undefined) return;
+      if (
+        writing ||
+        filesToWrite.length === 0 ||
+        transport.localWrite === undefined ||
+        transport.isCurrent?.() === false
+      )
+        return;
       setWriting(true);
       try {
         let payload: ForgeLocalWrite;
@@ -655,6 +663,7 @@ export function ForgeChangesView(props: ForgeChangesViewProps): ReactNode {
         if (undoTree !== null && (kind === "stage" || kind === "unstage")) {
           const writeFn = transport.localWrite;
           showToast(kind === "stage" ? t("file.stage") : t("file.unstage"), () => {
+            if (transport.isCurrent?.() === false) return;
             void writeFn({ kind: "reindex", tree: undoTree, paths: affectedPaths }).then(() => {
               setRefreshTick((n) => n + 1);
             });
@@ -691,13 +700,15 @@ export function ForgeChangesView(props: ForgeChangesViewProps): ReactNode {
     const file = visibleFiles.find((f) => f.path === selection.filePath);
     setCommentBusy(true);
     try {
-      const ok = await transport.quoteComment({
-        file,
-        selection,
-        body: commentBody,
-        headSha: data?.kind === "change" ? data.headSha : null,
-        commits: chosenCommits,
-      });
+      const ok =
+        transport.isCurrent?.() !== false &&
+        (await transport.quoteComment({
+          file,
+          selection,
+          body: commentBody,
+          headSha: data?.kind === "change" ? data.headSha : null,
+          commits: chosenCommits,
+        }));
       if (ok) {
         showToast(t("comment.quoted"));
         setSelection(null);

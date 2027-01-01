@@ -3,7 +3,7 @@ import type { TabProvider, Workbench, WorkbenchResource } from "../../_shared/wo
 import { CodeBrowserStore } from "../src/client/state.ts";
 import { bindFileTabs } from "../src/client/workbench.ts";
 
-function setup(lsp?: Promise<Response>) {
+function setup(lsp?: Promise<Response>, workspaceId?: string) {
   let root = "/a";
   let listener: (() => void) | undefined;
   let provider: TabProvider | undefined;
@@ -24,7 +24,8 @@ function setup(lsp?: Promise<Response>) {
     },
   });
   const workbench: Workbench = {
-    getWorkspace: () => ({ id: root, path: root }),
+    getWorkspace: () => ({ id: workspaceId ?? root, path: root }),
+    getTargetSessionId: () => null,
     getTabs: () => [...resources.values()].filter((item) => item.params.root === root),
     getActive: () => active,
     getSideTabs: () => workbench.getTabs().filter((t) => side.has(t.key)),
@@ -73,7 +74,27 @@ function setup(lsp?: Promise<Response>) {
   };
   const detach = bindFileTabs(store, workbench, show, (pane) => pane);
   return {
-    pane: () => provider?.renderPane?.(selected!, {}) as CodeBrowserStore,
+    pane: (id?: string) =>
+      provider?.renderPane?.(workbench.getSideActive!(id)!, {}, id) as CodeBrowserStore,
+    multiplePanes() {
+      const owners = new Map<string, string>();
+      const chosen = new Map<string, string>();
+      workbench.getSideIds = () => [...new Set(owners.values())];
+      workbench.getSideTabs = (id) =>
+        workbench.getTabs().filter((t) => owners.has(t.key) && (!id || owners.get(t.key) === id));
+      workbench.getSideActive = (id = workbench.getSideIds!()[0]) => {
+        if (!id) return null;
+        const tabs = workbench.getSideTabs!(id);
+        return tabs.find((t) => t.key === chosen.get(id)) ?? tabs[0] ?? null;
+      };
+      workbench.openSide = (item, id) => {
+        if (!id) throw new Error("expected a pane id");
+        owners.set(item.key, id);
+        resources.set(item.key, item);
+        chosen.set(id, item.key);
+        listener?.();
+      };
+    },
     store,
     workbench,
     show,
@@ -127,6 +148,23 @@ it("loads workspace files lazily and restores cursor and scroll without leaking 
     cursor: { line: 11 },
     scrollTop: 144,
   });
+});
+
+it("isolates file views and the explorer root across worktrees sharing an id", async () => {
+  const { store, workbench, switchRoot, detach, pane } = setup(undefined, "same-workspace");
+  await store.openFile("/a/file", { pinned: true, line: 12 });
+  const tab = workbench.getActive()!;
+  workbench.openSide!(tab);
+  const first = pane();
+  switchRoot("/b");
+  expect(first.getSnapshot().tabs).toHaveLength(0);
+  expect(store.getSnapshot()).toMatchObject({ root: "/b", activeTabPath: null, sharedTabs: true });
+  await store.openFile("/b/file", { pinned: true, line: 17 });
+  expect(workbench.getActive()?.params.root).toBe("/b");
+  switchRoot("/a");
+  expect(store.getSnapshot().root).toBe("/a");
+  expect(pane().getSnapshot().tabs[0]).toMatchObject({ path: "/a/file", cursor: { line: 12 } });
+  detach();
 });
 
 it("returns to standalone navigation when workbench is unloaded", async () => {
@@ -183,6 +221,53 @@ it("keeps split navigation, focus and view state independent while reusing exist
   });
   workbench.close(split);
   expect(store.scopedShortcuts()).toBe(false);
+  detach();
+});
+
+it("routes jumps to the owning pane and preserves coordinates when moving between two side panes", async () => {
+  const { store, workbench, pane, multiplePanes, switchRoot, detach } = setup();
+  multiplePanes();
+  await store.openFile("/a/first", { pinned: true });
+  const first = workbench.getActive()!;
+  await store.openFile("/a/second", { pinned: true });
+  const second = workbench.getActive()!;
+  await store.openFile("/a/main", { pinned: true });
+  workbench.openSide!(first, "right");
+  workbench.openSide!(second, "below");
+  const right = pane("right"),
+    below = pane("below");
+  expect(right).not.toBe(below);
+  const range = { start: { line: 33, character: 5 }, end: { line: 33, character: 9 } };
+  below.jumpToRange("/a/third", range);
+  expect(workbench.getSideActive!("below")?.params.path).toBe("/a/third");
+  right.jumpToRange("/a/second", range);
+  expect(workbench.getSideActive!("below")).toBe(second);
+  expect(below.takeSourceJump("/a/second")).toBe(33);
+  expect(right.getSnapshot().activeTabPath).toBe("/a/first");
+  expect(right.getSnapshot().tabs).toHaveLength(1);
+  store.jumpToRange("/a/third", range);
+  expect(below.takeSourceJump("/a/third")).toBe(33);
+  expect(store.getSnapshot().activeTabPath).toBe("/a/main");
+  below.updateTabScroll("/a/second", 220);
+  workbench.openSide!(second, "right");
+  expect(pane("right")).toBe(right);
+  expect(right.getSnapshot().tabs.find((t) => t.path === "/a/second")).toMatchObject({
+    cursor: range.start,
+    scrollTop: 220,
+  });
+  expect(below.getSnapshot().tabs).toHaveLength(1);
+  workbench.close(workbench.getSideActive!("below")!);
+  expect(below.getSnapshot().tabs).toHaveLength(0);
+  expect(right.getSnapshot().activeTabPath).toBe("/a/second");
+  switchRoot("/b");
+  expect(right.getSnapshot().tabs).toHaveLength(0);
+  switchRoot("/a");
+  expect(pane("right")).not.toBe(right);
+  expect(pane("right").getSnapshot().tabs[0]).toMatchObject({
+    path: "/a/second",
+    cursor: range.start,
+    scrollTop: 220,
+  });
   detach();
 });
 

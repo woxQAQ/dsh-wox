@@ -436,7 +436,10 @@ export const ExplorerPane = memo(function ExplorerPane({
   const [searchQuery, setSearchQuery] = useState("");
   const [searchCase, setSearchCase] = useState(false);
   const [searchRegex, setSearchRegex] = useState(false);
-  const [searchHits, setSearchHits] = useState<readonly BrowserTextSearchHit[]>([]);
+  const [searchHits, setSearchHits] = useState<{
+    root: string;
+    hits: readonly BrowserTextSearchHit[];
+  } | null>(null);
   const [searchLoading, setSearchLoading] = useState(false);
 
   // Seed default workspace root automatically when workspaces arrive.
@@ -451,7 +454,7 @@ export const ExplorerPane = memo(function ExplorerPane({
     if (snap.sidebarMode !== "search" || snap.root === null) return;
     const trimmed = searchQuery.trim();
     if (trimmed.length === 0) {
-      setSearchHits([]);
+      setSearchHits(null);
       setSearchLoading(false);
       return;
     }
@@ -465,7 +468,7 @@ export const ExplorerPane = memo(function ExplorerPane({
       })
         .then((res) => {
           if (controller.signal.aborted) return;
-          setSearchHits(res.hits);
+          setSearchHits({ root: snap.root!, hits: res.hits });
           setSearchLoading(false);
         })
         .catch(() => {
@@ -488,7 +491,8 @@ export const ExplorerPane = memo(function ExplorerPane({
       string,
       { path: string; relativePath: string; hits: BrowserTextSearchHit[] }
     >();
-    for (const hit of searchHits) {
+    if (!searchHits || searchHits.root !== snap.root) return [];
+    for (const hit of searchHits.hits) {
       let group = map.get(hit.path);
       if (group === undefined) {
         group = { path: hit.path, relativePath: hit.relativePath, hits: [] };
@@ -497,7 +501,7 @@ export const ExplorerPane = memo(function ExplorerPane({
       group.hits.push(hit);
     }
     return [...map.values()];
-  }, [searchHits]);
+  }, [searchHits, snap.root]);
 
   const handleToggleDir = useCallback(
     (dirPath: string) => {

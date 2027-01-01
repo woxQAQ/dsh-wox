@@ -331,6 +331,14 @@ export const SIDEBAR_ENHANCE_CSS = /* css */ `
   }
 }
 
+.dse-manage-btn {
+  width: auto;
+  padding-inline: 6px;
+  font: inherit;
+  font-size: 12px;
+  -webkit-app-region: no-drag;
+}
+
 .dse-pane-workspaces {
   flex: 1;
   min-height: 0;

@@ -196,6 +196,8 @@ declare module "@deepseek-ai/dsh-client-ui-slots/client" {
   }
 
   interface SlotMap {
+    /** Optional body replacing both the new-session row and the native project browser. */
+    "sidebar.workspaces.content": { kind: "single"; scope: "root" };
     /**
      * L1 functional zone icon list. Register with `{ name: 'sidebar.sections', id, order?, label? }`.
      * Pairs with `sidebar.section.panel` (`key: id`) and/or `ctx.leftSidebar.registerSection()`.
@@ -255,6 +257,7 @@ export type SidebarEnhancedInjected = {
     panelTrailingIds: ObservableSnapshot<ReadonlySet<string>>;
     sectionBadgeIds: ObservableSnapshot<ReadonlySet<string>>;
     hasToggleBadge: ObservableSnapshot<boolean>;
+    hasWorkspaceContent: ObservableSnapshot<boolean>;
   };
 };
 
@@ -265,6 +268,7 @@ export type SidebarEnhancedRootProps = PropsRuntime<"sidebar"> &
     | "sidebar.toggle.badge"
     | "sidebar.panellist.actions"
     | "sidebar.workspaces"
+    | "sidebar.workspaces.content"
     | "sidebar.settings"
     | "sidebar.footer.action"
     | "sidebar.session.action"

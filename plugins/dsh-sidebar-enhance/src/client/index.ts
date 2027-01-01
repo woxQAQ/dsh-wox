@@ -7,7 +7,7 @@
  *   so every existing DSH plugin (`ui-workspace`, `ui-settings`, `ui-plugin-manager`,
  *   `ui-schedule`, `ui-cordis`, `ui-brand-official`, `ui-entry-customization`)
  *   works unchanged.
- * - Declares four new root-scoped extension seats (`sidebar.sections`,
+ * - Declares root-scoped extension seats (`sidebar.workspaces.content`, `sidebar.sections`,
  *   `sidebar.section.panel`, `sidebar.section.badge`, `sidebar.section.header.action`)
  *   so external plugins can mount new L1/L2 zones with zero coupling.
  */
@@ -218,6 +218,11 @@ export function apply(ctx: ClientContext, config?: SyncedConfig<SidebarEnhanceHo
     getSnapshot: () => ctx.slots.entriesOfSlot("sidebar.toggle.badge").length > 0,
     subscribe: (listener: () => void) => ctx.slots.subscribe("sidebar.toggle.badge", listener),
   };
+  const hasWorkspaceContent = {
+    getSnapshot: () => ctx.slots.entriesOfSlot("sidebar.workspaces.content").length > 0,
+    subscribe: (listener: () => void) =>
+      ctx.slots.subscribe("sidebar.workspaces.content", listener),
+  };
 
   const controller = new LeftSidebarController(
     {
@@ -336,6 +341,7 @@ export function apply(ctx: ClientContext, config?: SyncedConfig<SidebarEnhanceHo
       panelTrailingIds: panelTrailingTracker.store,
       sectionBadgeIds: sectionBadgeTracker.store,
       hasToggleBadge,
+      hasWorkspaceContent,
     },
   });
 
@@ -391,6 +397,7 @@ export function apply(ctx: ClientContext, config?: SyncedConfig<SidebarEnhanceHo
           "sidebar.toggle.badge": { kind: "single", scope: "root" },
           "sidebar.panellist.actions": { kind: "list", scope: "root" },
           "sidebar.workspaces": { kind: "single", scope: "root", inject: SIDEBAR_SECTION_INJECT },
+          "sidebar.workspaces.content": { kind: "single", scope: "root" },
           "sidebar.settings": { kind: "single", scope: "root" },
           "sidebar.footer.action": { kind: "list", scope: "root" },
           "sidebar.session.action": { kind: "hoc", scope: "root" },

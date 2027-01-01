@@ -30,7 +30,7 @@ import {
   type CodeBrowserLocaleKey,
 } from "./locales.ts";
 import { CodeBrowserStore } from "./state.ts";
-import { bindFileTabs } from "./workbench.ts";
+import { bindFileTabs, sameWorkspace } from "./workbench.ts";
 import { QuickPicker } from "./QuickPicker.tsx";
 
 export * from "./api.ts";
@@ -92,12 +92,12 @@ export function apply(ctx: ClientContext): void {
           },
           (pane, workspace) =>
             createElement(IdeMainPanel, {
-              key: workspace.id,
+              key: JSON.stringify([workspace.id, workspace.path]),
               store: pane,
               workspacePaths: [workspace.path],
               getCommentTarget: () => workbench.getTargetSessionId(),
               resolveInput: () =>
-                workbench.getWorkspace()?.id === workspace.id ? resolveInput() : undefined,
+                sameWorkspace(workbench.getWorkspace(), workspace) ? resolveInput() : undefined,
               t: translate,
             }),
         ),
@@ -120,11 +120,12 @@ export function apply(ctx: ClientContext): void {
       useEffect(
         () =>
           workbench.subscribe(() => {
-            if (workbench.getWorkspace()?.id !== workspace?.id) setWorkspace(null);
+            if (!sameWorkspace(workbench.getWorkspace(), workspace)) setWorkspace(null);
           }),
         [workspace],
       );
-      if (!workspace) return null;
+      if (!workspace || !sameWorkspace(workbench.getWorkspace(), workspace)) return null;
+      const current = () => sameWorkspace(workbench.getWorkspace(), workspace);
       const active = store.getSnapshot();
       const file = active.tabs.find((tab) => tab.path === active.activeTabPath);
       return createElement(QuickPicker, {
@@ -135,10 +136,14 @@ export function apply(ctx: ClientContext): void {
         documentSymbols: file?.symbols ?? [],
         t: translate,
         onClose: () => setWorkspace(null),
-        onOpenFile: (path) => void store.openFile(path, { pinned: true }),
-        onJumpToLocation: (path, range) => store.jumpToRange(path, range),
+        onOpenFile: (path) => {
+          if (current()) void store.openFile(path, { pinned: true });
+        },
+        onJumpToLocation: (path, range) => {
+          if (current()) store.jumpToRange(path, range);
+        },
         onGoToLine: (line) => {
-          if (file) void store.openFile(file.path, { line, pinned: true });
+          if (file && current()) void store.openFile(file.path, { line, pinned: true });
         },
       });
     };

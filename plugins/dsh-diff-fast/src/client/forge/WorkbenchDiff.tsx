@@ -17,13 +17,20 @@ export function registerWorkbenchDiff(ctx: Context, deps: ForgeChangesTabDeps): 
   if (!workbench) return;
   const subscribe = (listener: () => void) => workbench.subscribe(listener);
   const active = () => workbench.getActive();
-  const sideActive = () => workbench.getSideActive?.() ?? null;
 
   const LocalChanges = ({
     useSessions,
     paneKey,
-  }: Pick<PropsRuntime<"main">, "useSessions"> & { paneKey?: string }) => {
-    const selected = paneKey === undefined ? active : sideActive;
+    paneId,
+  }: Pick<PropsRuntime<"main">, "useSessions"> & {
+    paneKey?: string;
+    paneId?: string | undefined;
+  }) => {
+    // An older two-pane workbench passes the resource key but no pane ID.
+    const selected = useMemo(
+      () => (paneKey === undefined ? active : () => workbench.getSideActive?.(paneId) ?? null),
+      [paneKey, paneId],
+    );
     const resource = useSyncExternalStore(subscribe, selected);
     const workspace = workbench.getWorkspace();
     const owner = resource?.params.sessionId as SessionId | undefined;
@@ -36,19 +43,23 @@ export function registerWorkbenchDiff(ctx: Context, deps: ForgeChangesTabDeps): 
         resource.kind !== "diff" ||
         (paneKey !== undefined && resource.key !== paneKey) ||
         resource.params.workspaceId !== workspace.id ||
+        (resource.params.root !== undefined && resource.params.root !== workspace.path) ||
+        (workspace.sessionIds !== undefined && !workspace.sessionIds.includes(owner)) ||
         cwd !== workspace.path
       )
         return null;
-      return sessionTransport(deps, owner, (path, worktree) => {
+      const { id, path: root } = workspace;
+      const isCurrent = () => {
         const current = workbench.getWorkspace();
-        const tab = selected();
-        if (
-          current?.id !== workspace.id ||
-          current.path !== workspace.path ||
-          tab?.kind !== "diff" ||
-          tab.key !== resource.key
-        )
-          return;
+        return (
+          current?.id === id &&
+          current.path === root &&
+          (current.sessionIds === undefined || current.sessionIds.includes(owner)) &&
+          selected() === resource
+        );
+      };
+      const transport = sessionTransport(deps, owner, (path, worktree) => {
+        if (!isCurrent()) return;
         const absolute = resolveWorkspacePath(worktree ?? cwd, path);
         workbench.open({
           kind: "file",
@@ -57,17 +68,18 @@ export function registerWorkbenchDiff(ctx: Context, deps: ForgeChangesTabDeps): 
           params: { root: workspace.path, path: absolute, pinned: "1" },
         });
       });
+      return { ...transport, isCurrent };
     }, [owner, cwd, workspace, resource, paneKey, selected]);
     if (!transport)
       return <div className="dsh-diff-status">{deps.translate("status.missing")}</div>;
 
     return (
       <ForgeChangesView
-        key={owner}
+        key={JSON.stringify([owner, cwd])}
         source={SOURCE}
         initialScope="uncommitted"
         transport={transport}
-        storageKey={`dsh.diff-fast.viewed.v1.local.${owner}`}
+        storageKey={`dsh.diff-fast.viewed.v1.local.${JSON.stringify([owner, cwd])}`}
         dataVariant="forge"
         getConfig={deps.getConfig}
         subscribeConfig={deps.subscribeConfig}
@@ -87,10 +99,11 @@ export function registerWorkbenchDiff(ctx: Context, deps: ForgeChangesTabDeps): 
     () =>
       workbench.registerProvider({
         kind: "diff",
-        renderPane: (resource, runtime) => (
+        renderPane: (resource, runtime, paneId) => (
           <LocalChanges
             key={resource.key}
             paneKey={resource.key}
+            paneId={paneId}
             useSessions={(runtime as PropsRuntime<"shell.overlay">).useSessions}
           />
         ),
@@ -107,14 +120,19 @@ export function registerWorkbenchDiff(ctx: Context, deps: ForgeChangesTabDeps): 
         group: "tools",
         title: deps.translate("forge.localTitle"),
         create: (workspace) => {
-          if (workspace.id !== workbench.getWorkspace()?.id) return;
+          const current = workbench.getWorkspace();
+          if (workspace.id !== current?.id || workspace.path !== current.path) return;
           const sessionId = workbench.getTargetSessionId();
-          if (!sessionId) throw new Error(deps.translate("forge.sessionRequired"));
+          if (
+            !sessionId ||
+            (current.sessionIds !== undefined && !current.sessionIds.includes(sessionId))
+          )
+            throw new Error(deps.translate("forge.sessionRequired"));
           workbench.open({
             kind: "diff",
             key: JSON.stringify([workspace.id, sessionId, "local"]),
             title: deps.translate("forge.localTitle"),
-            params: { workspaceId: workspace.id, sessionId },
+            params: { workspaceId: workspace.id, root: workspace.path, sessionId },
           });
         },
       }),

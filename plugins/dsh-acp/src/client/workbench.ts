@@ -1,5 +1,5 @@
 import type { Context } from "@deepseek-ai/cordis";
-import type { Workbench } from "../../../_shared/workbench.ts";
+import type { Workbench, WorkspaceRef } from "../../../_shared/workbench.ts";
 import {
   ACP_AGENTS_PATH,
   ACP_CREATE_PATH,
@@ -39,7 +39,23 @@ export function connectWorkbench(ctx: Context, transport: AcpClientTransport): (
     return agent ? (entries.get(agent)?.name ?? agent) : undefined;
   });
 
-  async function launch(agentId: string, workspaceId: string) {
+  async function launch(agentId: string, workspace: WorkspaceRef) {
+    const { id, path, projectPath } = workspace;
+    const current = () => {
+      const active = workbench.getWorkspace();
+      return !signal.aborted && active?.id === id && active.path === path;
+    };
+    if (!current()) return;
+    // DSH attaches sessions by registered workspace ID. Sending the project ID
+    // for another checkout would silently start the agent in the project root.
+    if (!workbench.resolveWorkspaceId && projectPath !== undefined && path !== projectPath) {
+      throw new Error("This workbench cannot register the selected worktree");
+    }
+    const workspaceId = workbench.resolveWorkspaceId
+      ? await workbench.resolveWorkspaceId(workspace)
+      : id;
+    if (!current()) return;
+    if (!workspaceId?.trim()) throw new Error("The selected worktree is not registered");
     const response = await transport.fetch(ACP_CREATE_PATH, {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -52,7 +68,7 @@ export function connectWorkbench(ctx: Context, transport: AcpClientTransport): (
     if (signal.aborted) return;
     launched.set(result.sessionId, agentId);
     await sessions.refresh();
-    if (!signal.aborted && workbench.getWorkspace()?.id === workspaceId) {
+    if (current()) {
       navigation.openSession(result.sessionId);
     }
   }
@@ -75,7 +91,7 @@ export function connectWorkbench(ctx: Context, transport: AcpClientTransport): (
         id: `acp:${id}`,
         title: name,
         group: "agents",
-        create: (workspace) => launch(id, workspace.id),
+        create: (workspace) => launch(id, workspace),
       });
       entries.set(id, { name, dispose });
     }

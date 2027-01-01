@@ -47,6 +47,7 @@ test("the built client provides the workbench without optional providers and dis
       new Set([
         "main/workbench.home",
         "shell.overlay/dsh-workbench",
+        "sidebar.workspaces.content/undefined",
         "workbench.session/undefined",
       ]),
     );

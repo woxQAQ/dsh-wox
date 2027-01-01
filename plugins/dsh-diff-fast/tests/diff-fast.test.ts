@@ -712,16 +712,18 @@ describe("Built browser bundle ModuleLoader, keyed-slot shadowing & PR Review br
 
     let launched: WorkbenchResource | null = null;
     let side: WorkbenchResource | null = null;
+    const panes = new Map<string, WorkbenchResource>();
     let provider: TabProvider | undefined;
     let launcher: LauncherItem | undefined;
     let panel = "";
     let targetSession: string | null = null;
-    const workspace = { id: "workspace-a", path: "/repo" };
+    let workspace = { id: "workspace-a", path: "/repo" };
     const workbench = {
       getWorkspace: () => workspace,
       getTargetSessionId: () => targetSession,
       getActive: () => launched,
-      getSideActive: () => side,
+      getSideActive: (paneId?: string) =>
+        paneId === undefined ? side : (panes.get(paneId) ?? null),
       open: (resource: WorkbenchResource) => {
         launched = resource;
       },
@@ -827,6 +829,7 @@ describe("Built browser bundle ModuleLoader, keyed-slot shadowing & PR Review br
     expect(() => launcher!.create(workspace)).toThrow("forge.sessionRequired");
     targetSession = "owner";
     launcher!.create({ id: "stale-workspace", path: "/stale" });
+    launcher!.create({ id: workspace.id, path: "/other" });
     expect(launched).toBeNull();
     launcher!.create(workspace);
     const diff = workbench.getActive()!;
@@ -845,6 +848,7 @@ describe("Built browser bundle ModuleLoader, keyed-slot shadowing & PR Review br
     const local = renderDiff("/repo");
     expect(local.props.initialScope).toBe("uncommitted");
     const transport = local.props.transport as {
+      isCurrent(): boolean;
       localDiff(): void;
       localWrite(): void;
       openLocalFile(path: string, worktree: string): void;
@@ -876,6 +880,48 @@ describe("Built browser bundle ModuleLoader, keyed-slot shadowing & PR Review br
     split.openLocalFile("src/stale.ts", "/repo");
     expect(workbench.getActive()).toBe(file);
     expect(renderPane().props.transport).toBeUndefined();
+    launcher!.create(workspace);
+    const other = workbench.getActive()!;
+    panes.set("right", diff);
+    panes.set("bottom", other);
+    const renderNamed = (tab: WorkbenchResource, paneId: string) => {
+      const element = provider!.renderPane!(
+        tab,
+        {
+          useSessions: (pick: (state: unknown) => unknown) =>
+            pick({ byId: { owner: { cwd: "/repo" }, different: { cwd: "/repo" } } }),
+        },
+        paneId,
+      ) as FakeEl;
+      return (element.type as (props: Record<string, unknown>) => FakeEl)(element.props).props
+        .transport as typeof transport;
+    };
+    const right = renderNamed(diff, "right");
+    const bottom = renderNamed(other, "bottom");
+    expect(renderNamed(diff, "bottom")).toBeUndefined();
+    bottom.localDiff();
+    right.localWrite();
+    right.localDiff();
+    bottom.localWrite();
+    expect(calls.slice(-4)).toEqual([
+      "read different",
+      "write owner",
+      "read owner",
+      "write different",
+    ]);
+    panes.delete("right");
+    expect(right.isCurrent()).toBe(false);
+    expect(bottom.isCurrent()).toBe(true);
+    bottom.openLocalFile("bottom.ts", "/repo");
+    right.openLocalFile("stale.ts", "/repo");
+    expect(workbench.getActive()?.params.path).toBe("/repo/bottom.ts");
+    expect(renderNamed(diff, "right")).toBeUndefined();
+    workspace = { ...workspace, path: "/other" };
+    expect(bottom.isCurrent()).toBe(false);
+    bottom.openLocalFile("stale.ts", "/repo");
+    expect(workbench.getActive()?.params.path).toBe("/repo/bottom.ts");
+    workbench.open(diff);
+    expect(renderDiff("/other").props.transport).toBeUndefined();
     expect(subscriptions.size).toBe(1);
     subscriptions.clear(); // Measure the chat renderers' shared config subscription independently.
 

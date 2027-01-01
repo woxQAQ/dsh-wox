@@ -146,6 +146,7 @@ in
 
   workbench-test = mkPluginCheck {
     plugin = "dsh-workbench";
+    extraBuildInputs = [ pkgs.git ];
     preBuild = withReact;
     verifyComposition = true;
   };

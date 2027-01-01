@@ -1,8 +1,12 @@
 import type { Workbench, WorkbenchResource, WorkspaceRef } from "../../../_shared/workbench.ts";
-import type { CodeBrowserStore, OpenEditorTab } from "./state.ts";
+import type { CodeBrowserStore, FileNavigation, OpenEditorTab } from "./state.ts";
 
 function fileKey(root: string, path: string): string {
   return JSON.stringify([root, path]);
+}
+
+export function sameWorkspace(a: WorkspaceRef | null, b: WorkspaceRef | null) {
+  return a?.id === b?.id && a?.path === b?.path;
 }
 
 /** The workbench owns tab membership. Only the current root retains loaded documents. */
@@ -14,8 +18,11 @@ export function bindFileTabs(
 ) {
   const views = new Map<string, Pick<OpenEditorTab, "cursor" | "scrollTop">>();
   let workspace: WorkspaceRef | null = null;
-  let pane: CodeBrowserStore | undefined;
-  let selected: string | undefined;
+  // The two-column workbench exposes a single, unnamed side pane.
+  type PaneId = string | undefined;
+  type Pane = { editor: CodeBrowserStore; selected: string | undefined };
+  const panes = new Map<PaneId, Pane>();
+  const owners = new Map<string, { id: PaneId; resource: WorkbenchResource }>();
 
   function remember(root: string, { path, cursor, scrollTop }: OpenEditorTab) {
     views.set(fileKey(root, path), { cursor, scrollTop });
@@ -30,15 +37,26 @@ export function bindFileTabs(
     return { ...view, pinned: tab?.params.pinned === "1" };
   }
 
-  function createPane(root: string) {
+  const redirectSide: NonNullable<FileNavigation["redirect"]> = (path, range) => {
+    const target = owners.get(path);
+    if (!target || !workbench.openSide) return false;
+    workbench.openSide(target.resource, target.id);
+    const pane = panes.get(target.id);
+    if (range && pane?.selected === target.resource.key) pane.editor.jumpToRange(path, range);
+    return true;
+  };
+
+  function createPane(root: string, id: PaneId): Pane {
     const side = store.createPane(root);
+    const pane: Pane = { editor: side, selected: undefined };
     side.setFileNavigation({
       scopedShortcuts: () => true,
       savedView,
       redirect(path, range) {
-        if (side !== pane || !selected) return true;
+        if (panes.get(id) !== pane || !pane.selected) return true;
+        const owner = owners.get(path);
+        if (owner) return owner.id !== id && redirectSide(path, range);
         const key = fileKey(root, path);
-        if (workbench.getSideTabs?.().some((t) => t.kind === "file" && t.key === key)) return false;
         // Follow an existing main tab in place, without duplicating its document.
         if (!workbench.getTabs().some((t) => t.kind === "file" && t.key === key)) return false;
         const active = workbench.getActive()?.key === key;
@@ -52,64 +70,83 @@ export function bindFileTabs(
         return true;
       },
       opened(tab, previousPath) {
-        if (side !== pane || !selected) return;
+        if (panes.get(id) !== pane || !pane.selected) return;
         const key = fileKey(root, tab.path);
-        if (key === selected) return;
+        if (key === pane.selected) return;
         const previous =
           previousPath &&
           workbench
-            .getSideTabs?.()
+            .getSideTabs?.(id)
             .find((t) => t.kind === "file" && t.key === fileKey(root, previousPath));
-        if (previousPath && (!previous || previous.key !== selected)) return;
-        workbench.openSide?.({
-          kind: "file",
-          key,
-          title: tab.name,
-          params: { root, path: tab.path, pinned: "1" },
-        });
+        if (previousPath && (!previous || previous.key !== pane.selected)) return;
+        workbench.openSide?.(
+          {
+            kind: "file",
+            key,
+            title: tab.name,
+            params: { root, path: tab.path, pinned: "1" },
+          },
+          id,
+        );
         if (previous) workbench.close(previous);
       },
     });
-    return side;
+    return pane;
   }
 
-  function syncPane() {
+  function syncPanes() {
     if (!workspace || !render || !workbench.openSide) return;
     const root = workspace.path;
-    const files = new Set(
-      workbench
-        .getSideTabs?.()
-        .filter((t) => t.kind === "file" && t.params.root === root)
-        .map((t) => t.params.path),
-    );
-    // Transfer only view coordinates. Pending reads still belong to the old editor.
+    owners.clear();
+    const occupied = new Set<PaneId>();
+    for (const id of workbench.getSideIds?.() ?? [undefined]) {
+      for (const resource of workbench.getSideTabs?.(id) ?? []) {
+        if (resource.kind !== "file" || resource.params.root !== root || !resource.params.path)
+          continue;
+        owners.set(resource.params.path, { id, resource });
+        occupied.add(id);
+      }
+    }
+    // Save all outgoing coordinates before restoring any incoming files. This
+    // also handles swaps and moves from a later pane to an earlier one.
     for (const tab of store.getSnapshot().tabs) {
-      if (!files.has(tab.path)) continue;
+      if (!owners.has(tab.path)) continue;
       remember(root, tab);
       if (store.getSnapshot().activeTabPath === tab.path) store.cancelLocationNavigation();
       store.closeTab(tab.path);
     }
-    for (const tab of pane?.getSnapshot().tabs ?? []) {
-      if (files.has(tab.path)) continue;
-      remember(root, tab);
-      pane?.closeTab(tab.path);
+    for (const [id, { editor }] of panes) {
+      for (const tab of editor.getSnapshot().tabs) {
+        const owner = owners.get(tab.path);
+        if (owner && owner.id === id) continue;
+        remember(root, tab);
+        editor.closeTab(tab.path);
+      }
+      if (!occupied.has(id)) {
+        panes.delete(id);
+        editor.dispose();
+      }
     }
-    const active = workbench.getSideActive?.();
-    const path =
-      active?.kind === "file" && active.params.root === root ? active.params.path : undefined;
-    if (selected && (selected !== active?.key || !path)) {
-      pane?.cancelLocationNavigation();
-      pane?.closePicker();
+    for (const id of occupied) {
+      const active = workbench.getSideActive?.(id);
+      const path =
+        active?.kind === "file" && active.params.root === root ? active.params.path : undefined;
+      let pane = panes.get(id);
+      if (pane?.selected && (pane.selected !== active?.key || !path)) {
+        pane.editor.cancelLocationNavigation();
+        pane.editor.closePicker();
+        pane.selected = undefined;
+      }
+      if (!path || owners.get(path)?.resource.key !== active?.key) continue;
+      if (!pane) {
+        pane = createPane(root, id);
+        panes.set(id, pane);
+      }
+      pane.selected = active?.key;
+      const { editor } = pane;
+      if (editor.getSnapshot().tabs.some((t) => t.path === path)) editor.selectTab(path);
+      else void editor.openFile(path, { pinned: true, fromWorkbench: true });
     }
-    selected = path ? active?.key : undefined;
-    if (!files.size) {
-      pane?.dispose();
-      pane = undefined;
-    }
-    if (!path || !files.has(path)) return;
-    pane ??= createPane(root);
-    if (pane.getSnapshot().tabs.some((t) => t.path === path)) pane.selectTab(path);
-    else void pane.openFile(path, { pinned: true, fromWorkbench: true });
   }
 
   function publish(tab: OpenEditorTab, previousPath?: string, background = false) {
@@ -139,13 +176,15 @@ export function bindFileTabs(
 
   function syncWorkspace() {
     const next = workbench.getWorkspace();
-    if (next?.id === workspace?.id && next?.path === workspace?.path) return syncPane();
+    if (sameWorkspace(next, workspace)) return syncPanes();
     if (workspace) {
       for (const tab of store.getSnapshot().tabs) remember(workspace.path, tab);
-      for (const tab of pane?.getSnapshot().tabs ?? []) remember(workspace.path, tab);
-      pane?.dispose();
-      pane = undefined;
-      selected = undefined;
+      for (const { editor } of panes.values()) {
+        for (const tab of editor.getSnapshot().tabs) remember(workspace.path, tab);
+        editor.dispose();
+      }
+      panes.clear();
+      owners.clear();
     }
     workspace = next;
     if (!next) {
@@ -154,20 +193,12 @@ export function bindFileTabs(
     }
     void store.setRoot(next.path, false);
     store.setFileNavigation({
-      redirect(path, range) {
-        const target = workbench
-          .getSideTabs?.()
-          .find((t) => t.kind === "file" && t.params.path === path);
-        if (!target || !workbench.openSide || !render) return false;
-        workbench.openSide(target);
-        if (range) pane?.jumpToRange(path, range);
-        return true;
-      },
+      redirect: redirectSide,
       opened: publish,
       savedView,
       scopedShortcuts: () => !!workbench.getSideActive?.(),
     });
-    syncPane();
+    syncPanes();
     // Transfer standalone tabs if the workbench was loaded after the explorer.
     for (const tab of store.getSnapshot().tabs) publish(tab, undefined, true);
   }
@@ -178,12 +209,13 @@ export function bindFileTabs(
     kind: "file",
     ...(render &&
       workbench.openSide && {
-        renderPane(resource: WorkbenchResource) {
+        renderPane(resource: WorkbenchResource, _runtime: unknown, id?: string) {
+          const pane = panes.get(id ?? owners.get(resource.params.path ?? "")?.id);
           return pane &&
             workspace &&
-            selected === resource.key &&
+            pane.selected === resource.key &&
             resource.params.root === workspace.path
-            ? render(pane, workspace)
+            ? render(pane.editor, workspace)
             : null;
         },
       }),
@@ -203,7 +235,7 @@ export function bindFileTabs(
       views.delete(key);
       if (path && workspace?.path === root) {
         store.closeTab(path);
-        pane?.closeTab(path);
+        for (const { editor } of panes.values()) editor.closeTab(path);
       }
     },
     pin({ params: { root, path } }) {
@@ -212,7 +244,9 @@ export function bindFileTabs(
   });
   return () => {
     unsubscribe();
-    pane?.dispose();
+    for (const { editor } of panes.values()) editor.dispose();
+    panes.clear();
+    owners.clear();
     unregister();
     store.setFileNavigation(undefined);
   };
